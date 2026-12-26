@@ -7,7 +7,7 @@ use std::ffi::{CStr, c_char};
 use std::mem::offset_of;
 use std::slice;
 
-use plugframe::{Parameter, Parameters, Range, panics, wrapper};
+use plugframe::{Parameter, Parameters, Range, Ring, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 use crate::glued::Glued;
@@ -29,6 +29,16 @@ pub const PF_PARAMETER_HIDDEN: u32 = 2;
 pub const PF_PARAMETER_WRAPPING: u32 = 4;
 /// A bit of `PfParameterInfo::flags`: normalized 0 is its most value.
 pub const PF_PARAMETER_REVERSED: u32 = 8;
+
+/// `PfParameterInfo::ring`: the lights around a control surface's knob show a dot at the value, as where the plugin says
+/// nothing of them.
+pub const PF_RING_DOT: u32 = 0;
+/// They light from the centre out to the value.
+pub const PF_RING_BOOST_CUT: u32 = 1;
+/// They light from the start of the knob's travel up to the value.
+pub const PF_RING_WRAP: u32 = 2;
+/// They light from the centre to both sides alike.
+pub const PF_RING_SPREAD: u32 = 3;
 
 /// A parameter as the glue describes it to its host.
 #[repr(C)]
@@ -60,6 +70,8 @@ pub struct PfParameterInfo {
     pub choices: u32,
     /// What else it is: `PF_PARAMETER_*`, a bit each.
     pub flags: u32,
+    /// How a control surface's ring of lights shows it: one of `PF_RING_*`.
+    pub ring: u32,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
@@ -76,6 +88,7 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, in_presets) == 40
         && offset_of!(PfParameterInfo, choices) == 44
         && offset_of!(PfParameterInfo, flags) == 48
+        && offset_of!(PfParameterInfo, ring) == 52
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -126,6 +139,7 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
                 _ => 0,
             },
             flags: flags(parameter),
+            ring: ring(parameter),
         }
     })
 }
@@ -143,6 +157,17 @@ fn flags(parameter: &Parameter) -> u32 {
     .fold(0, |flags, (_, flag)| flags | flag)
 }
 
+/// `PfParameterInfo::ring` of `parameter`.
+fn ring(parameter: &Parameter) -> u32 {
+    match parameter.ring() {
+        Some(Ring::BoostCut) => PF_RING_BOOST_CUT,
+        Some(Ring::Wrap) => PF_RING_WRAP,
+        Some(Ring::Spread) => PF_RING_SPREAD,
+        // `Ring` may gain a kind this format has no word for.
+        Some(_) | None => PF_RING_DOT,
+    }
+}
+
 /// What `plugframe_parameter_info` gives past the last parameter.
 fn missing() -> PfParameterInfo {
     PfParameterInfo {
@@ -158,6 +183,7 @@ fn missing() -> PfParameterInfo {
         in_presets: false,
         choices: 0,
         flags: 0,
+        ring: PF_RING_DOT,
     }
 }
 
@@ -634,9 +660,13 @@ mod tests {
             0.0,
         )
         .with_unit("dB"),
+        Parameter::new("angle", "Angle", Range::Steps { min: 0, max: 8 }, 0.0)
+            .reversed()
+            .wrapping()
+            .with_ring(Ring::BoostCut),
     ];
 
-    /// A level along a taper, −∞ at its least and Auto at its most, and a gain.
+    /// A level along a taper, −∞ at its least and Auto at its most, a gain, and an angle that says more than its range.
     struct Leveled;
 
     impl Plugin for Leveled {
@@ -727,6 +757,25 @@ mod tests {
                 assert!(!fit);
                 assert_eq!(name, "é".repeat(127), "as many whole characters as fit");
             }
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn what_a_parameter_says_beside_its_range_is_in_its_info() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            let info = |index| plugframe_parameter_info(plugin, index);
+            assert_eq!((info(0).flags, info(0).ring), (0, PF_RING_DOT));
+            assert_eq!(
+                (info(2).flags, info(2).ring),
+                (
+                    PF_PARAMETER_REVERSED | PF_PARAMETER_WRAPPING,
+                    PF_RING_BOOST_CUT
+                )
+            );
             plugframe_free(plugin);
         }
     }

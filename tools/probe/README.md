@@ -247,7 +247,8 @@ Pro Tools (AAX, Pro Tools Developer):
   though the probe tells nothing of it: Pro Tools counts a move or a resize of a plug-in's window as a change.
 - Fine Steps: the AAX Validator passes its parameters test, and automation reaches every one of its values.
 - A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole
-  range; Phase turns on past 360° to 0° and back.
+  range; Phase turns on past 360° to 0° and back; around the knob, Snap's lights go from the centre, 0 dB, out to
+  its value, and the gain's show a dot.
 - Scale (Windows, a screen at 150% and another at 100%): on the first the editor opens filling its window, neither cut
   nor with room beside it, its text sharp, and each zoom stays so; dragged to the other screen and back, it and its
   window keep the size they have beside Pro Tools' own windows.

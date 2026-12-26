@@ -372,6 +372,20 @@ impl Automation {
     }
 }
 
+/// How the ring of lights around a control surface's knob shows a parameter's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Ring {
+    /// A dot at the value.
+    Dot,
+    /// From the centre of the knob's travel out to the value, as the boost or cut of a gain whose 0 dB is there.
+    BoostCut,
+    /// From where the knob's travel starts up to the value, as a level's or a mix's.
+    Wrap,
+    /// From the centre to both sides alike, as a stereo width's or a filter's Q.
+    Spread,
+}
+
 /// What a parameter does that a host may find it by, to set it itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -442,6 +456,7 @@ pub struct Parameter {
     pub(crate) wrapping: bool,
     pub(crate) interval: Option<f64>,
     pub(crate) reversed: bool,
+    pub(crate) ring: Option<Ring>,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
 }
@@ -499,6 +514,7 @@ impl Parameter {
             wrapping: false,
             interval: None,
             reversed: false,
+            ring: None,
             group: "",
             function: None,
         }
@@ -581,6 +597,15 @@ impl Parameter {
     pub const fn reversed(self) -> Self {
         Self {
             reversed: true,
+            ..self
+        }
+    }
+
+    /// Shows the value on the ring of lights around a control surface's knob as `ring` says. AAX alone has a word for it;
+    /// without it Pro Tools' surfaces show a dot.
+    pub const fn with_ring(self, ring: Ring) -> Self {
+        Self {
+            ring: Some(ring),
             ..self
         }
     }
@@ -726,6 +751,11 @@ impl Parameter {
     /// Whether normalized 0 is the most value (`reversed`).
     pub const fn is_reversed(&self) -> bool {
         self.reversed
+    }
+
+    /// How a control surface's ring of lights shows it (`with_ring`); `None` where that is left to the surface.
+    pub const fn ring(&self) -> Option<Ring> {
+        self.ring
     }
 
     /// Whether hosts set it: neither a read-only parameter nor a hidden one.

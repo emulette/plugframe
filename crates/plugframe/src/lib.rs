@@ -69,7 +69,7 @@ pub use layout::{AuxBus, Buses, Layout, Speaker};
 pub use meter::{Meter, MeterKind};
 pub use notifier::{HostNotifier, Notice};
 pub use param::{Param, Value};
-pub use parameter::{Automation, Function, Parameter, Range, Segment, Taper};
+pub use parameter::{Automation, Function, Parameter, Range, Ring, Segment, Taper};
 pub use parameters::{BYPASS, Parameters, Values};
 pub use plugin::{Plugin, PluginError, ProcessMode, Processor, Role, Setup, StateKind, Tail};
 pub use preset::{Preset, Settings};

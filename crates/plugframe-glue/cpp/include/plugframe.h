@@ -66,6 +66,16 @@ const uint32_t PF_PARAMETER_WRAPPING = 4;
 /// A bit of PfParameterInfo's flags: normalized 0 is the parameter's most value.
 const uint32_t PF_PARAMETER_REVERSED = 8;
 
+/// PfParameterInfo's ring: the lights around a control surface's knob show a dot at the value, as where the plugin says
+/// nothing of them.
+const uint32_t PF_RING_DOT = 0;
+/// They light from the centre out to the value.
+const uint32_t PF_RING_BOOST_CUT = 1;
+/// They light from the start of the knob's travel up to the value.
+const uint32_t PF_RING_WRAP = 2;
+/// They light from the centre to both sides alike.
+const uint32_t PF_RING_SPREAD = 3;
+
 /// A parameter as the glue describes it to its host.
 struct PfParameterInfo {
 	/// The numeric id sessions save it by.
@@ -92,6 +102,8 @@ struct PfParameterInfo {
 	uint32_t choices;
 	/// What else it is: PF_PARAMETER_*, a bit each.
 	uint32_t flags;
+	/// How a control surface's ring of lights shows it: one of PF_RING_*.
+	uint32_t ring;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -584,5 +596,5 @@ static_assert(sizeof(PfParameterInfo) == 56 && offsetof(PfParameterInfo, steps) 
                   offsetof(PfParameterInfo, toggle) == 33 &&
                   offsetof(PfParameterInfo, logarithmic) == 34 && offsetof(PfParameterInfo, surface_steps) == 36 &&
                   offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44 &&
-                  offsetof(PfParameterInfo, flags) == 48,
+                  offsetof(PfParameterInfo, flags) == 48 && offsetof(PfParameterInfo, ring) == 52,
               "PfParameterInfo as the Rust side lays it out");

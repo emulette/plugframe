@@ -196,6 +196,22 @@ private:
 	T mMax;
 };
 
+/// How the lights around a control surface's knob show a parameter whose ring is one of PF_RING_*.
+AAX_EParameterOrientation Orientation(uint32_t ring)
+{
+	switch (ring)
+	{
+		case PF_RING_BOOST_CUT:
+			return AAX_eParameterOrientation_RotaryBoostCutMode;
+		case PF_RING_WRAP:
+			return AAX_eParameterOrientation_RotaryWrapMode;
+		case PF_RING_SPREAD:
+			return AAX_eParameterOrientation_RotarySpreadMode;
+		default:
+			return AAX_eParameterOrientation_Default;
+	}
+}
+
 /// The host's parameter for the plugin's parameter at index, which the host calls id.
 AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
 {
@@ -235,6 +251,7 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 		parameter->SetNumberOfSteps(SurfacePositions(info.surface_steps));
 		parameter->SetType(AAX_eParameterType_Continuous);
 	}
+	parameter->SetOrientation(Orientation(info.ring));
 	// Control surfaces show the short name where the name does not fit.
 	std::array<char, cPF_TextBytes> shortName{};
 	if (plugframe_parameter_label(plugin, index, PF_LABEL_SHORT_NAME, shortName.data(), shortName.size()) &&

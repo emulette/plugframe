@@ -19,6 +19,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Parameter::wrapping` tells VST3, CLAP and AAX hosts that a parameter's most value lies next to its least, as an angle's or a phase's.
 - `Parameter::with_interval` keeps a continuous parameter's values on multiples of an interval, as every 0.5 dB, for the processor, the text and the editor, while hosts have it continuous.
 - `Parameter::reversed` makes a control that runs from the most value to the least, as a threshold's that lowers as it is turned up, in VST3 and AAX hosts and in the editor; CLAP and AU hosts, which take plain values, have the range as it is.
+- AAX: `Parameter::with_ring` says how the lights around a control surface's knob show a value, as from the centre out for a gain's boost or cut, by a `Ring`.
 
 ### Changed
 

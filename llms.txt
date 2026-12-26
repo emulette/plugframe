@@ -55,7 +55,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `read_only` one is the processor's to set, with `Block::show`; AAX hosts have none. A `hidden` one is no host's, but
   its editor's, presets' and states' as any other: its edit reaches the host as a changed state. `with_interval` rounds a
   continuous range's values, which stay continuous to hosts. A `reversed` one's normalized 0 is its most value: code
-  that maps normalized values itself, as a drawn knob, takes `Parameter::plain` and `normalized`.
+  that maps normalized values itself, as a drawn knob, takes `Parameter::plain` and `normalized`. `with_ring` is for
+  the lights around a control surface's knob, in AAX alone.
 
 ## Model
 
@@ -110,7 +111,7 @@ Each type's documentation holds the rest:
   [`Setup`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Setup.html), [`Block`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Block.html), [`Tail`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Tail.html).
 - Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Layout.html), [`Buses`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.9/plugframe/struct.AuxBus.html).
 - Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Param.html),
-  [`Function`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Function.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/struct.RemoteControls.html).
+  [`Function`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Function.html), [`Ring`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Ring.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/struct.RemoteControls.html).
 - Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Message.html); what
   [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.

@@ -41,7 +41,7 @@ pub use seen::SeenRecord;
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
     HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin,
-    PluginError, Preset, ProcessMode, Processor, Range, Segment, Setup, Smoothed, Speaker,
+    PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed, Speaker,
     StateKind, Tail, Taper, Track, Values,
 };
 use plugframe_clap::features;
@@ -287,6 +287,7 @@ const PARAMETERS: [Parameter; 21] = [
     )
     .with_unit("dB")
     .with_interval(1.5)
+    .with_ring(Ring::BoostCut)
     .with_group("Checks/Range"),
     Parameter::new(
         "depth",
@@ -386,7 +387,8 @@ pub const GAIN_REDUCTION: Param<f64> = Param::new(&PARAMETERS, 16);
 pub const PHASE: Param<f64> = Param::new(&PARAMETERS, 17);
 /// A mark the editor's user sets, which changes nothing of the sound: hidden, it is in no host's list.
 pub const MARK: Param<bool> = Param::new(&PARAMETERS, 18);
-/// A level in dB that changes nothing of the sound, on every 1.5 dB alone.
+/// A level in dB that changes nothing of the sound, on every 1.5 dB alone, which a control surface's lights show from
+/// 0 dB out.
 pub const SNAP: Param<f64> = Param::new(&PARAMETERS, 19);
 /// A level in dB that changes nothing of the sound, whose control runs from its most down to its least.
 pub const DEPTH: Param<f64> = Param::new(&PARAMETERS, 20);
