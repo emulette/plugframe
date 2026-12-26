@@ -54,6 +54,10 @@ pub trait HostEdits {
     /// Asks the host to run the analysis over the clips selected, without rendering them, as the analysis AudioSuite
     /// plugin's Analyze does. Nothing by default.
     fn request_analysis(&self) {}
+    /// Asks the host to start or stop playing; whether it took the request. No host takes one by default.
+    fn request_transport(&self, _request: TransportRequest) -> bool {
+        false
+    }
     /// Asks the host to open its menu of the parameter at `index`, `x` and `y` logical pixels from the editor's top left
     /// corner; whether it did. It may return once the menu has closed. A host without one by default.
     fn open_menu(&self, _index: usize, _x: f64, _y: f64) -> bool {
@@ -71,6 +75,16 @@ pub trait HostEdits {
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         None
     }
+}
+
+/// What a plugin asks its host's transport to do, with `EditorContext::request_transport`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TransportRequest {
+    /// Start playing from where the transport is.
+    Start,
+    /// Stop where it is.
+    Stop,
 }
 
 /// What the mouse does on a parameter's control, as `EditorContext::offer_mouse` tells the host.
@@ -116,6 +130,8 @@ pub struct EditorContext {
     gestures: Option<Rc<edits::EditorGestures>>,
     /// The plugin, which takes back a factory preset's bytes; none for a context made without an instance.
     plugin: Option<Weak<dyn FactoryPresets>>,
+    /// Whether the plugin declares that it asks for the transport (`Plugin::REQUESTS_TRANSPORT`).
+    requests_transport: bool,
 }
 
 impl EditorContext {
@@ -130,6 +146,7 @@ impl EditorContext {
             configured: None,
             gestures: None,
             plugin: None,
+            requests_transport: false,
         }
     }
 
@@ -142,6 +159,12 @@ impl EditorContext {
     /// The context, reading the processing set-up and latency in `configured`.
     pub(crate) fn with_configured(mut self, configured: Arc<Configured>) -> Self {
         self.configured = Some(configured);
+        self
+    }
+
+    /// The context of a plugin that asks the host to play and stop, if `requests_transport`.
+    pub(crate) fn with_transport_requests(mut self, requests_transport: bool) -> Self {
+        self.requests_transport = requests_transport;
         self
     }
 
@@ -405,6 +428,16 @@ impl EditorContext {
     /// where nothing is selected. Nothing happens in an insert, in the other formats, or while the window is closed.
     pub fn request_analysis(&self) {
         self.host.request_analysis();
+    }
+
+    /// Asks the host to start or stop playing, as a play button of the editor's does; whether the host took the
+    /// request, which it may carry out later or not at all: `Transport::playing` tells. VST3 hosts from the SDK 3.8.1
+    /// on, CLAP hosts with the draft extension `transport-control` and Pro Tools take one; AU hosts take none. For a
+    /// plugin with `Plugin::REQUESTS_TRANSPORT` alone; false for another, and for a context made with `new`. On the
+    /// main thread, as every call here; outside the editor, through the context `Plugin::host_context` gives, which AAX
+    /// alone does.
+    pub fn request_transport(&self, request: TransportRequest) -> bool {
+        self.requests_transport && self.host.request_transport(request)
     }
 
     /// Asks the host to open its menu of the parameter at `index`, an index or a `Param`, as for its automation and its

@@ -59,6 +59,7 @@ mod run_loop;
 mod stream;
 mod strings;
 mod track;
+mod transport_control;
 mod units;
 mod view;
 

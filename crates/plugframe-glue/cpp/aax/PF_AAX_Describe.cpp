@@ -289,6 +289,8 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+	if (plugframe_requests_transport())
+		err = properties->AddProperty(AAX_eProperty_UsesTransportControl, true);
 #if PF_AAX_HAS_AUDIOSUITE
 	// AudioSuite renders through the host processor, which reads ahead by the latency: Pro Tools compensates no host
 	// processor's latency. Without handles it lengthens the clip by the tail, as Pro Tools renders past the selection

@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 use crate::block::{Block, Transport};
 use crate::bypass::Bypassable;
-use crate::editor::{EditorContext, HostEdits, NoHost};
+use crate::editor::{EditorContext, HostEdits, NoHost, TransportRequest};
 use crate::event::{Event, EventBuffer, Events};
 use crate::host::Host;
 use crate::layout::{Buses, Layout};
@@ -584,6 +584,8 @@ pub enum HostEdit {
     /// The editor asked for the host's menu of the parameter at this index, this far right and down of its top left
     /// corner, in logical pixels.
     Menu(usize, f64, f64),
+    /// The editor asked the host to start or stop playing, of a plugin with `Plugin::REQUESTS_TRANSPORT`.
+    Transport(TransportRequest),
 }
 
 /// What taking back a saved state changed, as `TestHost::take_back` gives it.
@@ -746,10 +748,10 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     }
 }
 
-/// A host that records each edit, size request, applied preset and menu request an editor's context tells it of, and
-/// each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every
-/// resize and menu, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's
-/// context made with `EditorContext::new`.
+/// A host that records each edit, size request, applied preset, menu request and transport request an editor's context
+/// tells it of, and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and
+/// refuses every resize, menu and transport request, as `NoHost` does. A test gives it to the instance with
+/// `TestHost::with_host`, or to an editor's context made with `EditorContext::new`.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -790,6 +792,11 @@ impl HostEdits for RecordingHost {
 
     fn open_menu(&self, index: usize, x: f64, y: f64) -> bool {
         self.record(HostEdit::Menu(index, x, y));
+        false
+    }
+
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.record(HostEdit::Transport(request));
         false
     }
 }
@@ -1519,6 +1526,25 @@ mod tests {
         assert!(recording.take().is_empty());
     }
 
+    #[test]
+    fn only_a_plugin_that_declares_it_asks_the_host_to_play() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = || Rc::clone(&recording) as Rc<dyn HostEdits>;
+        let undeclared = TestHost::<Started>::new().with_host(host());
+        undeclared
+            .editor_context()
+            .request_transport(TransportRequest::Start);
+        assert!(recording.take().is_empty());
+        let declared = TestHost::<Remote>::new().with_host(host());
+        declared
+            .editor_context()
+            .request_transport(TransportRequest::Stop);
+        assert_eq!(
+            recording.take(),
+            [HostEdit::Transport(TransportRequest::Stop)]
+        );
+    }
+
     /// Keeps the `ParameterEdits` it is given, noting whether it had them before its initial values.
     struct Remote {
         edits: OnceLock<ParameterEdits>,
@@ -1530,6 +1556,7 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const REQUESTS_TRANSPORT: bool = true;
         type Processor = Keyed;
 
         fn new() -> Self {

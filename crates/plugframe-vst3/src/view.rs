@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use plugframe::wrapper::KeptEditor;
-use plugframe::{HostEdits, OpenEditor, ParentWindow, Preset, panics};
+use plugframe::{HostEdits, OpenEditor, ParentWindow, Preset, TransportRequest, panics};
 #[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
 #[cfg(not(target_os = "macos"))]
@@ -45,6 +45,7 @@ use crate::Vst3Plugin;
 use crate::component::Shared;
 #[cfg(target_os = "linux")]
 use crate::run_loop::Calls;
+use crate::transport_control;
 
 /// The kind of view the editor opens in.
 #[cfg(target_os = "macos")]
@@ -473,6 +474,12 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
         self.shared.preset_applied(preset);
     }
 
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.shared
+            .handler()
+            .is_some_and(|handler| transport_control::request(&handler, request))
+    }
+
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let asking = Arc::clone(&self.asking);
@@ -522,6 +529,9 @@ mod tests {
     use super::*;
     use crate::component::{Component, Handler};
     use crate::stream::tests::Passing;
+    use crate::transport_control::{
+        ITransportControl, ITransportControlTrait, PLAYBACK_START, PLAYBACK_STOP,
+    };
 
     const LIST: [Parameter; 2] = [
         Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.5),
@@ -537,6 +547,7 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &LIST;
+        const REQUESTS_TRANSPORT: bool = true;
         type Processor = Passing;
 
         fn new() -> Self {
@@ -826,6 +837,85 @@ mod tests {
             "no such parameter"
         );
         assert_eq!(last(), None);
+        // SAFETY: the view is alive.
+        assert_eq!(unsafe { view.removed() }, kResultOk);
+    }
+
+    /// A host's component handler that has a transport, noting the actions asked of it, and does not take a stop.
+    struct Playing(Arc<Mutex<Vec<int32>>>);
+
+    impl Class for Playing {
+        type Interfaces = (IComponentHandler, ITransportControl);
+    }
+
+    impl IComponentHandlerTrait for Playing {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl ITransportControlTrait for Playing {
+        unsafe fn requestAction(&self, action: int32, position: *mut c_void) -> tresult {
+            assert!(position.is_null());
+            self.0.lock().expect("no test thread panicked").push(action);
+            if action == PLAYBACK_START {
+                kResultOk
+            } else {
+                kResultFalse
+            }
+        }
+
+        unsafe fn isActionSupported(&self, _action: int32) -> tresult {
+            kResultTrue
+        }
+    }
+
+    #[test]
+    fn the_editor_asks_a_host_with_a_transport_to_play_and_stop() {
+        let component = Component::<Controlled>::new();
+        let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
+        // SAFETY: `create` gives the view with one reference, which this takes.
+        let view =
+            unsafe { ComPtr::from_raw(view_of(editor, &component)) }.expect("the view is made");
+        // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
+        let attached =
+            unsafe { view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE) };
+        assert_eq!(attached, kResultOk);
+        let context = CONTEXT.take().expect("the editor opened with its context");
+        let requests = || {
+            [TransportRequest::Start, TransportRequest::Stop]
+                .map(|request| context.request_transport(request))
+        };
+        assert_eq!(requests(), [false, false], "no handler yet");
+
+        let menus = ComWrapper::new(Menus(Opened::default()))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        component.shared.set_handler(Some(Handler(menus)));
+        assert_eq!(requests(), [false, false], "a host without the interface");
+
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let playing = ComWrapper::new(Playing(Arc::clone(&asked)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        component.shared.set_handler(Some(Handler(playing)));
+        assert_eq!(requests(), [true, false]);
+        assert_eq!(
+            *asked.lock().expect("no test thread panicked"),
+            [PLAYBACK_START, PLAYBACK_STOP]
+        );
         // SAFETY: the view is alive.
         assert_eq!(unsafe { view.removed() }, kResultOk);
     }

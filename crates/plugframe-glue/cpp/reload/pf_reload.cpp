@@ -344,6 +344,8 @@ const char* DescriptionChange(PfImage* a, PfImage* b)
 	if (a->plugframe_shape() != b->plugframe_shape() || a->plugframe_sidechain() != b->plugframe_sidechain() ||
 	    a->plugframe_gain_reduction_meter() != b->plugframe_gain_reduction_meter())
 		return "the buses, MIDI or gain reduction meter changed";
+	if (a->plugframe_requests_transport() != b->plugframe_requests_transport())
+		return "whether the plugin asks the host to play and stop changed";
 	if (Listed([a](uint32_t* items, uint32_t capacity) { return a->plugframe_layouts(items, capacity); }) !=
 	    Listed([b](uint32_t* items, uint32_t capacity) { return b->plugframe_layouts(items, capacity); }))
 		return "the layouts changed";
@@ -483,10 +485,21 @@ void EditRequestAnalysis(void* context)
 		host.request_analysis(host.context);
 }
 
+bool EditRequestTransport(void* context, bool start)
+{
+	const PfEdits host = HostEdits(static_cast<PF_Handle*>(context));
+	return host.request_transport && host.request_transport(host.context, start);
+}
+
 /// The edits the handle's instances are given in place of the host's ones.
 PfEdits ForwardedEdits(PF_Handle* handle, const PfEdits& host)
 {
-	return PfEdits{ handle, EditBegin, EditPerform, EditEnd, host.request_analysis ? EditRequestAnalysis : nullptr };
+	return PfEdits{ handle,
+	                EditBegin,
+	                EditPerform,
+	                EditEnd,
+	                host.request_analysis ? EditRequestAnalysis : nullptr,
+	                host.request_transport ? EditRequestTransport : nullptr };
 }
 
 /// On the main thread: tells the host the gestures under way ended, as a swap closed the editor they were in.

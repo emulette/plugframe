@@ -491,6 +491,7 @@ impl Plugin for Probe {
         Curve::new(CurveKind::Reduction, (-60.0, 0.0), (0.0, 60.0)),
     ];
     const SIDECHAIN: bool = true;
+    const REQUESTS_TRANSPORT: bool = true;
     /// So that a processing AudioSuite render logs the clip it scanned before rendering it.
     const SCANS_CLIPS: bool = true;
     const LAYOUTS: &'static [Layout] = &LAYOUTS;

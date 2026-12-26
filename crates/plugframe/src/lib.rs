@@ -59,6 +59,7 @@ pub use block::{Block, FeetFrames, FrameRate, TimeSignature, Timecode, Transport
 pub use curve::{Curve, CurveKind};
 pub use editor::{
     Editor, EditorContext, HostEdits, MousePhase, NoHost, OpenEditor, ParentWindow, ResizeLimits,
+    TransportRequest,
 };
 pub use edits::ParameterEdits;
 pub use event::{

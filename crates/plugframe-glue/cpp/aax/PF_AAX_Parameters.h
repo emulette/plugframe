@@ -94,6 +94,8 @@ private:
 	/// The plugin's request to analyse the clips selected, which reaches the analysis plugin's host processor while
 	/// there is one, its window open, and is dropped while there is none.
 	static void RequestAnalysis(void* context);
+	/// The plugin's request that Pro Tools play, if start, or else stop; whether it took it.
+	static bool RequestTransport(void* context, bool start);
 
 	/// The index of the plugin's parameter the host calls id; -1 for none, as the master bypass.
 	int IndexOf(AAX_CParamID id) const;

@@ -375,7 +375,8 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	if (mTakesMIDI)
 		mSysEx.resize(cPF_MaxSysEx);
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
-	                                      &PF_AAX_Parameters::End, &PF_AAX_Parameters::RequestAnalysis });
+	                                      &PF_AAX_Parameters::End, &PF_AAX_Parameters::RequestAnalysis,
+	                                      &PF_AAX_Parameters::RequestTransport });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
 	for (uint32_t index = 0; index < count; index++)
 	{
@@ -1149,6 +1150,14 @@ void PF_AAX_Parameters::RequestAnalysis(void* context)
 	auto* const self = static_cast<PF_AAX_Parameters*>(context);
 	if (AAX_IHostProcessorDelegate* const analyser = self->mAnalyser.load(std::memory_order_acquire))
 		analyser->ForceAnalyze();
+}
+
+bool PF_AAX_Parameters::RequestTransport(void* context, bool start)
+{
+	AAX_ITransport* const transport = static_cast<PF_AAX_Parameters*>(context)->Transport();
+	if (!transport)
+		return false;
+	return (start ? transport->RequestTransportStart() : transport->RequestTransportStop()) == AAX_SUCCESS;
 }
 
 AAX_Result PF_AAX_Parameters::SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData)

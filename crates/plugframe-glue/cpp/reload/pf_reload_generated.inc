@@ -19,6 +19,7 @@ struct PfImage {
 	bool (*plugframe_gain_reduction_meter)();
 	bool (*plugframe_sidechain)();
 	bool (*plugframe_processor_per_channel)();
+	bool (*plugframe_requests_transport)();
 	uint32_t (*plugframe_aux_buses)(bool input, uint32_t* layouts, uint32_t capacity);
 	bool (*plugframe_aux_name)(bool input, uint32_t index, char* buffer, size_t capacity);
 	uint32_t (*plugframe_meter_count)();
@@ -129,6 +130,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_gain_reduction_meter = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_gain_reduction_meter"));
 	image.plugframe_sidechain = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_sidechain"));
 	image.plugframe_processor_per_channel = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_processor_per_channel"));
+	image.plugframe_requests_transport = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_requests_transport"));
 	image.plugframe_aux_buses = reinterpret_cast<uint32_t (*)(bool input, uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_aux_buses"));
 	image.plugframe_aux_name = reinterpret_cast<bool (*)(bool input, uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_aux_name"));
 	image.plugframe_meter_count = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_meter_count"));
@@ -254,6 +256,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_sidechain";
 	if (!image.plugframe_processor_per_channel)
 		return "plugframe_processor_per_channel";
+	if (!image.plugframe_requests_transport)
+		return "plugframe_requests_transport";
 	if (!image.plugframe_aux_buses)
 		return "plugframe_aux_buses";
 	if (!image.plugframe_aux_name)
@@ -517,6 +521,14 @@ bool plugframe_processor_per_channel()
 	if (!image)
 		return {};
 	return image->plugframe_processor_per_channel();
+}
+
+bool plugframe_requests_transport()
+{
+	PfImage* const image = PF_CurrentImage();
+	if (!image)
+		return {};
+	return image->plugframe_requests_transport();
 }
 
 uint32_t plugframe_aux_buses(bool input, uint32_t* layouts, uint32_t capacity)

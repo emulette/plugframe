@@ -117,6 +117,7 @@ Each type's documentation holds the rest:
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.
 - The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.9/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.9/plugframe/struct.ParameterEdits.html),
   [`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) (whose getters say which formats give what),
+  [`EditorContext`](https://docs.rs/plugframe/0.3.9/plugframe/struct.EditorContext.html) (which asks the host to play and stop, for a plugin with `REQUESTS_TRANSPORT`),
   [`Track`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Track.html), [`Host`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Host.html), [`Meter`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Meter.html).
 - State and presets: [`StateKind`](https://docs.rs/plugframe/0.3.9/plugframe/enum.StateKind.html), [`Preset`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Preset.html), [`state`](https://docs.rs/plugframe/0.3.9/plugframe/state/index.html).
 - AudioSuite analysis: [`Analysis`](https://docs.rs/plugframe/0.3.9/plugframe/trait.Analysis.html).

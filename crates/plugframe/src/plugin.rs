@@ -198,6 +198,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// `Setup::key` gives it: Pro Tools gives a mono key alone. Whether a key that is not routed reaches the processor
     /// as none or as silence is the host's. Not by default.
     const SIDECHAIN: bool = false;
+    /// Whether the plugin asks its host to start and stop playing (`EditorContext::request_transport`), which an AAX
+    /// plugin declares to Pro Tools. Not by default.
+    const REQUESTS_TRANSPORT: bool = false;
     /// The plugin's auxiliary inputs, beyond its main input and its key: signals it takes beside them, as a mixer's
     /// returns, each of its own fixed layout, the only one VST3 and CLAP hosts get for it, and the one the processor gets
     /// it in, though an AU host may give a mono one stereo and a stereo one mono (`AuxBus`); none by default.

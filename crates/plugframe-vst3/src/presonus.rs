@@ -17,7 +17,7 @@ use vst3::com_scrape_types::{
 };
 
 /// `id` as `com_scrape_types` has an interface's.
-const fn guid(id: TUID) -> Guid {
+pub(crate) const fn guid(id: TUID) -> Guid {
     // SAFETY: both are 16 bytes, of which every value is one of the other's.
     unsafe { std::mem::transmute(id) }
 }

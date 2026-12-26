@@ -33,6 +33,7 @@ use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 
 use crate::errors::SwapError;
+use crate::transport_control::{ITransportControl, ITransportControlTrait};
 
 mod forwarding;
 
@@ -800,7 +801,12 @@ struct Handler {
 }
 
 impl Class for Handler {
-    type Interfaces = (IComponentHandler, IComponentHandler2, IComponentHandler3);
+    type Interfaces = (
+        IComponentHandler,
+        IComponentHandler2,
+        IComponentHandler3,
+        ITransportControl,
+    );
 }
 
 impl Handler {
@@ -913,6 +919,26 @@ impl IComponentHandler3Trait for Handler {
         view.map_or(ptr::null_mut(), |view| unsafe {
             host.createContextMenu(view, paramID)
         })
+    }
+}
+
+impl ITransportControlTrait for Handler {
+    unsafe fn requestAction(&self, action: int32, position: *mut c_void) -> tresult {
+        // SAFETY: the host's handler, with the instance's arguments, on the main thread.
+        self.host()
+            .and_then(|host| host.cast::<ITransportControl>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.requestAction(action, position)
+            })
+    }
+
+    unsafe fn isActionSupported(&self, action: int32) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<ITransportControl>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.isActionSupported(action)
+            })
     }
 }
 

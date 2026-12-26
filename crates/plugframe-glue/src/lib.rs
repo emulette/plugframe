@@ -87,6 +87,12 @@ pub fn processor_per_channel<P: plugframe::Plugin>() -> bool {
     P::PROCESSOR_PER_CHANNEL
 }
 
+/// Whether `P` asks its host to play and stop (`Plugin::REQUESTS_TRANSPORT`), for `export!`.
+#[doc(hidden)]
+pub fn requests_transport<P: plugframe::Plugin>() -> bool {
+    P::REQUESTS_TRANSPORT
+}
+
 /// Writes the numbers of the layouts of `P`'s main output that come with an input of the same layout, or with none, in
 /// its order, up to `capacity`, to `layouts`, and gives how many there are, for `export!`: its `LAYOUTS` where it lists
 /// no `BUSES`, an instrument's outputs, and none for a MIDI effect.
@@ -174,10 +180,10 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
 /// `plugframe_gain_reduction_meter`, `plugframe_meter_count`, `plugframe_meter`, `plugframe_sidechain`,
-/// `plugframe_processor_per_channel`, `plugframe_layouts`, `plugframe_buses`, `plugframe_shape`, `plugframe_aux_buses`
-/// and `plugframe_aux_name`, which say what the plugin shows the host and takes before there is one. Where
-/// `cargo plugframe bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of
-/// its C ABI: the bundles export their formats' entry points alone.
+/// `plugframe_processor_per_channel`, `plugframe_requests_transport`, `plugframe_layouts`, `plugframe_buses`,
+/// `plugframe_shape`, `plugframe_aux_buses` and `plugframe_aux_name`, which say what the plugin shows the host and
+/// takes before there is one. Where `cargo plugframe bundle` builds the crate's VST3 and CLAP bundles, it exports
+/// nothing, as the glue exports none of its C ABI: the bundles export their formats' entry points alone.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -222,6 +228,12 @@ macro_rules! __export_glue {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugframe_processor_per_channel() -> bool {
             $crate::processor_per_channel::<$plugin>()
+        }
+
+        /// Whether the plugin asks its host to play and stop, as the AAX plugin is described.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_requests_transport() -> bool {
+            $crate::requests_transport::<$plugin>()
         }
 
         /// Writes the numbers of the layouts of the plugin's main output that come with an input of the same

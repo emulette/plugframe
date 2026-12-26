@@ -34,9 +34,9 @@ steady position, the blocks that started over, the track and the last state's ki
 tests read; and the Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the
 size that fits the screen and asks for no more, and whether the host last refused its size or the user dragged it; its
 Name field takes typing, an input method's included, and logs its text as it changes; its About button opens a window
-beside the host's, its Website button plugframe's web page in the browser, its Panel button a panel over the editor that
-takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside the editor, with a
-submenu.
+beside the host's, its Website button plugframe's web page in the browser, its Play and Stop buttons ask the host to
+play and stop, its Panel button a panel over the editor that takes Esc and leaves the host the other keys, and its Menu
+button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -246,6 +246,8 @@ Pro Tools (AAX, Pro Tools Developer):
   the meter too.
 - Key signature: with a D major and an E minor key signature on the key signature ruler, the panel shows each one's root
   and notes as the playhead passes it, and "none" stopped.
+- Play and stop: the editor's Play button starts the transport from where it is and its Stop button stops it, and the
+  log says Pro Tools took each.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
 - First latency: insert the Look ahead example; the track's delay compensation shows its latency, 960 samples at 48 kHz,
   as the insert appears, and as a session saved with it opens. An AudioSuite Render of the example lines up with the
@@ -315,6 +317,8 @@ Bitwig Studio (CLAP) and REAPER (VST3 and CLAP):
 - Timeline: while playing, the panel's seconds are the host's own clock; the steady position goes on as a loop wraps,
   where the position goes back. In CLAP the bar number is one less than the bar the host shows, and the loop in seconds
   is the host's.
+- Play and stop: where the log says the host took them, the editor's Play button starts the transport from where it is
+  and its Stop button stops it there; elsewhere they do nothing.
 
 Cubase (VST3):
 
@@ -322,6 +326,8 @@ Cubase (VST3):
 - Groups: the plug-in's parameters in the automation list show Snap and Depth under Range, within Checks.
 - Chord: with a chord track of C, C/E and no chord (X), the panel's chord is each one's root, bass and notes as the
   playhead passes it.
+- Play and stop: in a Cubase whose log line says it took them, the editor's Play button starts the transport from where
+  it is and its Stop button stops it.
 - Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
   on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
   Compensation is off.

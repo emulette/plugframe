@@ -21,7 +21,7 @@ use clack_extensions::params::HostParams;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::plugin::PluginError;
 use plugframe::wrapper::KeptEditor;
-use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
+use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits, TransportRequest};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
@@ -29,6 +29,7 @@ use crate::errors::GuiError;
 #[cfg(target_os = "linux")]
 use crate::notices::Waking;
 use crate::plugin::MainThread;
+use crate::transport_control::HostTransportControl;
 
 /// The kind of window the editor opens in.
 #[cfg(target_os = "macos")]
@@ -214,6 +215,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             edits: Arc::clone(&self.shared.edits),
             gui: self.host.get_extension::<HostGui>(),
             params: self.params,
+            transport: self.host.get_extension(),
             // SAFETY: the editor and what it holds close when the host destroys the editor or, at the latest, when this
             // main-thread part is dropped: before the host it names is released.
             host: unsafe { self.host.shared().with_arbitrary_lifetime() },
@@ -258,6 +260,7 @@ struct GuiHost {
     edits: Arc<Edits>,
     gui: Option<HostGui>,
     params: Option<HostParams>,
+    transport: Option<HostTransportControl>,
     host: HostSharedHandle<'static>,
     sizing: Rc<Sizing>,
     #[cfg(target_os = "linux")]
@@ -310,6 +313,11 @@ impl HostEdits for GuiHost {
         }
     }
 
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.transport
+            .is_some_and(|transport| transport.request(&self.host, request))
+    }
+
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let waking = Arc::clone(&self.waking);
@@ -323,6 +331,7 @@ mod tests {
     use std::ffi::{CStr, c_char, c_void};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    use clack_plugin::extensions::Extension;
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use clap_sys::host::clap_host;
@@ -334,6 +343,7 @@ mod tests {
     use super::*;
     use crate::plugin::Shared;
     use crate::testing::{BARE_HOST, Passing};
+    use crate::transport_control::tests::{ASKED, TRANSPORT};
 
     const NARROW: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();
     const WIDE: ResizeLimits = ResizeLimits::new((450.0, 300.0), (1200.0, 800.0)).unwrap();
@@ -413,6 +423,7 @@ mod tests {
         const NAME: &'static str = "Resizable";
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
+        const REQUESTS_TRANSPORT: bool = true;
         const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
         type Processor = Passing;
 
@@ -467,15 +478,18 @@ mod tests {
         closed: None,
     };
 
-    /// The host's gui extension, and no other.
+    /// The host's gui and transport control extensions, and no other.
     ///
     /// # Safety
     ///
     /// `id` is a nul-terminated string, as CLAP gives an extension's id.
     unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
         // SAFETY: clack passes an extension's nul-terminated id.
-        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_GUI {
+        let id = unsafe { CStr::from_ptr(id) };
+        if id == CLAP_EXT_GUI {
             std::ptr::from_ref(&HOST_GUI).cast()
+        } else if id == HostTransportControl::IDENTIFIERS[0] {
+            std::ptr::from_ref(TRANSPORT).cast()
         } else {
             std::ptr::null()
         }
@@ -498,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_is_told_the_limits_changed_and_gets_the_new_ones() {
+    fn the_host_is_told_the_limits_changed_and_gets_the_new_ones_and_is_asked_to_play() {
         let raw = NonNull::from(&HOST);
         let shared = Shared {
             instance: wrapper::Instance::<Resizable>::new(),
@@ -547,6 +561,13 @@ mod tests {
         LIMITS.set(WIDE);
         CONTEXT.with_borrow(|context| context.as_ref().map(EditorContext::resize_limits_changed));
         assert_eq!(HINTS_CHANGED.load(Ordering::Relaxed), 1);
+        CONTEXT.with_borrow(|context| {
+            let context = context
+                .as_ref()
+                .expect("the editor opened with its context");
+            assert!(context.request_transport(TransportRequest::Start));
+        });
+        assert_eq!(ASKED.take(), ["continue"]);
         assert_eq!(
             hints_and_least_size(&main_thread),
             (

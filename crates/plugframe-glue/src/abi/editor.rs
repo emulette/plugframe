@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", test))]
 use plugframe::Parameters;
-use plugframe::{HostEdits, MousePhase, OpenEditor, ParentWindow, panics};
+use plugframe::{HostEdits, MousePhase, OpenEditor, ParentWindow, TransportRequest, panics};
 
 use super::plugin::{PfEdits, PfPlugin};
 
@@ -315,6 +315,20 @@ impl HostEdits for GlueHost {
         }
     }
 
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        let start = match request {
+            TransportRequest::Start => true,
+            TransportRequest::Stop => false,
+            // One the C ABI has no word for is not taken.
+            _ => return false,
+        };
+        self.edits.get().is_some_and(|edits| {
+            edits
+                .request_transport
+                .is_some_and(|ask| ask(edits.context, start))
+        })
+    }
+
     fn mouse(&self, index: usize, phase: MousePhase, secondary: bool) -> bool {
         let Some(editor) = self.editor else {
             return false;
@@ -383,12 +397,19 @@ mod tests {
         EDITS.with(|edits| edits.borrow_mut().push(("analysis", 0)));
     }
 
+    /// Takes a start and no stop.
+    extern "C" fn request_transport(_context: *mut c_void, start: bool) -> bool {
+        EDITS.with(|edits| edits.borrow_mut().push(("transport", u32::from(start))));
+        start
+    }
+
     struct Connected;
 
     impl Plugin for Connected {
         const NAME: &'static str = "Connected";
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
+        const REQUESTS_TRANSPORT: bool = true;
         const PARAMETERS: &'static [Parameter] = &PARAMETERS;
         type Processor = Passing;
 
@@ -410,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_and_a_request_for_analysis_outside_the_editor_reach_the_host_as_the_editor_s_do() {
+    fn edits_and_requests_outside_the_editor_reach_the_host_as_the_editor_s_do() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Connected>(c"test".as_ptr(), PF_KIND_EFFECT);
@@ -422,6 +443,7 @@ mod tests {
                     perform,
                     end,
                     request_analysis: Some(request_analysis),
+                    request_transport: Some(request_transport),
                 },
             );
             plugframe_host_connected(plugin);
@@ -433,6 +455,8 @@ mod tests {
                 context.edit(GAIN, -6.0);
                 assert_eq!(context.value(GAIN), -6.0);
                 context.request_analysis();
+                assert!(context.request_transport(TransportRequest::Start));
+                assert!(!context.request_transport(TransportRequest::Stop));
             });
             plugframe_free(plugin);
         }
@@ -441,12 +465,20 @@ mod tests {
             if let Some(context) = kept.borrow_mut().take() {
                 context.edit(GAIN, 3.0);
                 context.request_analysis();
+                assert!(!context.request_transport(TransportRequest::Start));
             }
         });
         EDITS.with(|edits| {
             assert_eq!(
                 *edits.borrow(),
-                [("begin", 0), ("perform", 0), ("end", 0), ("analysis", 0)]
+                [
+                    ("begin", 0),
+                    ("perform", 0),
+                    ("end", 0),
+                    ("analysis", 0),
+                    ("transport", 1),
+                    ("transport", 0)
+                ]
             );
         });
     }
@@ -630,6 +662,7 @@ mod tests {
                     perform,
                     end,
                     request_analysis: None,
+                    request_transport: None,
                 },
             );
             EDITS.with(|edits| assert!(edits.borrow().is_empty(), "not before a call"));

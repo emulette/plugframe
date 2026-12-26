@@ -45,6 +45,7 @@ mod swap_activation;
 mod testing;
 mod text;
 mod track;
+mod transport_control;
 
 /// Counts the allocations of the tests' process calls, which `audit`'s tests find none of.
 #[cfg(test)]

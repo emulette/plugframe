@@ -543,6 +543,7 @@ impl<P: Plugin> Instance<P> {
         EditorContext::new(Arc::clone(&self.parameters), host)
             .with_reset_request(self.reset_request.clone())
             .with_configured(Arc::clone(&self.configured))
+            .with_transport_requests(P::REQUESTS_TRANSPORT)
             .with_instance(self.edits.downgrade(), plugin)
     }
 

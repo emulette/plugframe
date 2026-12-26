@@ -128,12 +128,15 @@ struct PfParameterInfo {
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
 /// bypass's being plugframe_parameter_count, perform with its normalized value too, on the host's main thread.
 /// request_analysis, null where the host cannot, asks the host to run the analysis over the clips selected.
+/// request_transport, null where the host takes no such request, asks it to start playing if start, or else to stop,
+/// and returns whether it took the request.
 struct PfEdits {
 	void* context;
 	void (*begin)(void* context, uint32_t index);
 	void (*perform)(void* context, uint32_t index, double normalized);
 	void (*end)(void* context, uint32_t index);
 	void (*request_analysis)(void* context);
+	bool (*request_transport)(void* context, bool start);
 };
 
 /// A size in logical pixels.
@@ -251,6 +254,8 @@ bool plugframe_sidechain();
 /// Whether an AU of the plugin may process a stream of more channels than it has a layout for with a processor for
 /// each, without an instance: plugframe_prepare_per_channel.
 bool plugframe_processor_per_channel();
+/// Whether the plugin asks its host to play and stop, without an instance: as the AAX plugin is described.
+bool plugframe_requests_transport();
 /// Writes the layouts of the plugin's auxiliary inputs if input, or of its auxiliary outputs, without an instance, in
 /// its order, up to capacity, and returns how many there are, at most PF_MAX_AUX: as the AU's elements and the AAX
 /// plugin's auxiliary output stems are described. Each takes its own layout only.
@@ -589,8 +594,9 @@ void plugframe_editor_close(PfEditor* editor);
 }
 
 // The Rust side asserts the same layouts, so that a field changed on one side only stops the build.
-static_assert(sizeof(PfEdits) == 40 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
-                  offsetof(PfEdits, end) == 24 && offsetof(PfEdits, request_analysis) == 32,
+static_assert(sizeof(PfEdits) == 48 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
+                  offsetof(PfEdits, end) == 24 && offsetof(PfEdits, request_analysis) == 32 &&
+                  offsetof(PfEdits, request_transport) == 40,
               "PfEdits as the Rust side lays it out");
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
 static_assert(sizeof(PfEditorHost) == 24 && offsetof(PfEditorHost, resize) == 8 && offsetof(PfEditorHost, mouse) == 16,

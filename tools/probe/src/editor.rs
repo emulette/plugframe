@@ -12,7 +12,9 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use plugframe::{FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport};
+use plugframe::{
+    FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport, TransportRequest,
+};
 use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
@@ -250,6 +252,15 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             // egui's own command, which its links send as well.
             if ui.button("Website").clicked() {
                 ui.open_url(egui::OpenUrl::new_tab(env!("CARGO_PKG_REPOSITORY")));
+            }
+            for (name, request) in [
+                ("Play", TransportRequest::Start),
+                ("Stop", TransportRequest::Stop),
+            ] {
+                if ui.button(name).clicked() {
+                    let taken = frame.context().request_transport(request);
+                    log::info!("{request:?} asked of the transport, taken: {taken}");
+                }
             }
         });
         sizes(ui, frame);
