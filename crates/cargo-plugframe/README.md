@@ -45,6 +45,12 @@ in a configuration file makes rustc refuse the two). The
   `build.rustflags`, as `CARGO_BUILD_RUSTFLAGS`, or, where a path has a space, as `--config build.rustflags`, which
   cargo refuses beside a `build.rustflags` given as a string. A configuration's `target.<triple>.rustflags` takes the
   place of `build.rustflags`, and of these with it.
+- The VST3 has what hosts read without loading the plugin: `Contents/Resources/moduleinfo.json`, the plugin's classes,
+  its vendor and the classes it takes the place of, and beside it the pictures of `vst3.snapshots`. For it, `bundle`
+  runs the plugin's code on the machine that builds: it opens the library cargo built and asks its VST3 factory, making
+  no instance of the plugin. Where the library does not open there, as one built for another processor, or its
+  `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
+  load the plugin to know it. A hot reload shell has none either, as its library changes.
 
 ## Hot reload
 
@@ -92,6 +98,12 @@ In `[package.metadata.plugframe]`:
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
 | `resources` | Files every bundle but the Windows and Linux CLAP files, which are one file each, carries, such as third-party notices |
+
+In `[package.metadata.plugframe.vst3]`:
+
+- `snapshots`, a table of pictures of the plugin's editor for hosts that show one, as Cubase's Media Bay: a PNG file in
+  the package's folder for each scale of a screen, as `1 = "images/editor.png"` and `"2.0" = "images/editor@2x.png"`, a
+  scale with a point quoted, as TOML reads `2.0` unquoted as a table 2 with a key 0. The VST3 bundle carries them
 
 In `[package.metadata.plugframe.au]`:
 

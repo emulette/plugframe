@@ -1,5 +1,6 @@
 //! The plugin factory the host gets from the bundle: the plugin's class, whose class info it gives in UTF-16 too, and
-//! after it, for a plugin that takes the place of older classes, the class that lists them.
+//! after it, for a plugin that takes the place of older classes, the class that lists them. cargo-plugframe asks it for
+//! what `describe.rs` gives.
 
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
@@ -20,6 +21,7 @@ use vst3::{Class, ComWrapper};
 
 use crate::Vst3Plugin;
 use crate::component::Component;
+use crate::describe::IDescribe;
 use crate::enums;
 use crate::replaced::Compatibility;
 #[cfg(target_os = "linux")]
@@ -66,7 +68,7 @@ impl<P: Vst3Plugin> Factory<P> {
 }
 
 impl<P: Vst3Plugin> Class for Factory<P> {
-    type Interfaces = (IPluginFactory3,);
+    type Interfaces = (IPluginFactory3, IDescribe);
 }
 
 /// What a host is told of one of the factory's classes, beside what is the same of each.

@@ -11,9 +11,12 @@ mod bundle;
 mod cargo;
 mod clap_validator;
 mod command;
+mod describe;
 mod errors;
 mod glue;
 mod hot_reload;
+mod library;
+mod module_info;
 mod package;
 mod pluginval;
 mod vst3_validator;
@@ -51,6 +54,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// Says `text` beside the command's output: something the user is to know of, though the command goes on.
+fn note(text: &str) {
+    // The work goes on without the note where it cannot be written.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the command says there what it leaves out"
+    )]
+    let _ = writeln!(io::stderr(), "note: {text}");
+}
+
 fn run() -> Result<(), Error> {
     let Some(arguments) = parse(env::args().skip(1).collect())? else {
         // A failure to write the usage leaves nothing else to report it.
@@ -65,12 +78,16 @@ fn run() -> Result<(), Error> {
     match arguments.command.as_str() {
         "bundle" => {
             let formats = bundle::formats(&package)?;
+            module_info::check_snapshots(&package)?;
             let mut library = cargo::build_library(&package, &arguments.build)?;
+            let mut module = None;
             if arguments.build.hot_reload {
                 library = hot_reload::build_shell(&package, &formats, &library)?;
+            } else if formats.iter().any(|format| matches!(format, Format::Vst3)) {
+                module = bundle::module(&library)?;
             }
             for format in formats {
-                bundle::write(&package, format, &library)?;
+                bundle::write(&package, format, &library, module.as_ref())?;
             }
         }
         #[cfg(target_os = "macos")]

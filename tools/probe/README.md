@@ -382,6 +382,8 @@ Logic Pro (AU):
 
 REAPER (VST3 and CLAP):
 
+- Module info (REAPER 7.34 or later): after a scan of the VST3 anew, the probe is listed by the name, the vendor and
+  the category it has without its `moduleinfo.json`, and opens.
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing, and Snap and Depth under Range
   within Checks, in VST3 and CLAP.
 - Dirty: type in the Name field only; the project is marked changed, in VST3 and CLAP. Changing the zoom alone does
@@ -420,6 +422,8 @@ Bitwig Studio (CLAP) and REAPER (VST3 and CLAP):
 Cubase (VST3):
 
 - The plug-in selector lists the probe and the probe instrument, and both open.
+- Picture: the Media Bay and the plug-in selector, where they show pictures of plug-ins, show an orange bar on a dark
+  ground for the probe.
 - Groups: the plug-in's parameters in the automation list show Snap and Depth under Range, within Checks.
 - Chord: with a chord track of C, C/E and no chord (X), the panel's chord is each one's root, bass and notes as the
   playhead passes it.

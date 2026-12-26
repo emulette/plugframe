@@ -31,7 +31,7 @@ Hosts get:
 - the older classes the plugin takes the place of (`IPluginCompatibility`), and where the parameters of each go
   (`IRemapParamID`), as `Vst3Plugin::REPLACES` lists them
 
-`cargo plugframe bundle` builds the `.vst3`.
+`cargo plugframe bundle` builds the `.vst3`, with a `moduleinfo.json` hosts know the plugin by without loading it.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.9/template/README.md) · [API docs](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/)
 

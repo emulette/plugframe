@@ -22,6 +22,8 @@ pub(crate) enum Error {
     Au(AuError),
     Aax(AaxError),
     Validation(ValidationError),
+    Snapshot(SnapshotError),
+    Description(DescriptionError),
 }
 
 impl fmt::Display for Error {
@@ -39,6 +41,8 @@ impl fmt::Display for Error {
             Self::Au(error) => error.fmt(f),
             Self::Aax(error) => error.fmt(f),
             Self::Validation(error) => error.fmt(f),
+            Self::Snapshot(error) => error.fmt(f),
+            Self::Description(error) => error.fmt(f),
         }
     }
 }
@@ -56,6 +60,8 @@ impl StdError for Error {
             Self::Au(error) => error.source(),
             Self::Aax(error) => error.source(),
             Self::Validation(error) => error.source(),
+            Self::Snapshot(error) => error.source(),
+            Self::Description(error) => error.source(),
         }
     }
 }
@@ -100,6 +106,18 @@ impl From<AaxError> for Error {
 impl From<ValidationError> for Error {
     fn from(error: ValidationError) -> Self {
         Self::Validation(error)
+    }
+}
+
+impl From<SnapshotError> for Error {
+    fn from(error: SnapshotError) -> Self {
+        Self::Snapshot(error)
+    }
+}
+
+impl From<DescriptionError> for Error {
+    fn from(error: DescriptionError) -> Self {
+        Self::Description(error)
     }
 }
 
@@ -408,6 +426,128 @@ impl fmt::Display for AaxManifestError {
 
 impl StdError for AaxManifestError {}
 
+/// What the manifest's `[package.metadata.plugframe.vst3.snapshots]` cannot have.
+#[derive(Debug)]
+pub(crate) enum SnapshotError {
+    /// The value, which is no table.
+    NoTable(Value),
+    /// A key that is no scale.
+    Scale(String),
+    /// The second key of one scale.
+    ScaleTwice(String),
+    /// The value of the key `scale`, which names no file.
+    NoFile {
+        scale: String,
+        value: Value,
+    },
+    Unread {
+        file: PathBuf,
+        error: io::Error,
+    },
+    NotPng(PathBuf),
+}
+
+impl fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const TABLE: &str = "[package.metadata.plugframe.vst3.snapshots]";
+        match self {
+            Self::NoTable(value) => write!(
+                f,
+                "{TABLE} is no table of a PNG file for each scale, as 1 = \"images/editor.png\": {value}"
+            ),
+            Self::Scale(key) => write!(
+                f,
+                "a key of {TABLE} is no scale of a picture, a number above 0 as 1 or \"2.0\": {key:?}"
+            ),
+            Self::ScaleTwice(key) => write!(f, "{TABLE} gives two pictures of one scale: {key:?}"),
+            Self::NoFile { scale, value } => write!(
+                f,
+                "{TABLE} names no file for a scale, which is quoted where it has a point, as \"2.0\" = \"images/editor@2x.png\": {scale:?} = {value}"
+            ),
+            Self::Unread { file, error } => write!(
+                f,
+                "a picture {TABLE} names could not be read: {}: {error}",
+                file.display()
+            ),
+            Self::NotPng(file) => {
+                write!(
+                    f,
+                    "a picture {TABLE} names is no PNG file: {}",
+                    file.display()
+                )
+            }
+        }
+    }
+}
+
+impl StdError for SnapshotError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Unread { error, .. } => Some(error),
+            Self::NoTable(_)
+            | Self::Scale(_)
+            | Self::ScaleTwice(_)
+            | Self::NoFile { .. }
+            | Self::NotPng(_) => None,
+        }
+    }
+}
+
+/// Why the package's library did not say what the plugin in it is.
+#[derive(Debug)]
+pub(crate) enum DescriptionError {
+    /// The library did not open, for what the system `said`.
+    NotOpened {
+        library: PathBuf,
+        said: String,
+    },
+    /// The library exports no VST3 factory, or gives none.
+    NoFactory(PathBuf),
+    /// The library's plugframe crate `by`, of an earlier version, does not describe the plugin.
+    NotDescribed {
+        library: PathBuf,
+        by: &'static str,
+    },
+    NotJson(serde_json::Error),
+}
+
+impl fmt::Display for DescriptionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotOpened { library, said } => write!(
+                f,
+                "the plugin's library does not open on this machine: {}: {said}",
+                library.display()
+            ),
+            Self::NoFactory(library) => write!(
+                f,
+                "the plugin's library has no VST3 factory, without which no host loads it: export it with plugframe_vst3::export!, or leave vst3 out of the manifest's formats: {}",
+                library.display()
+            ),
+            Self::NotDescribed { library, by } => write!(
+                f,
+                "the plugin's library does not say what it holds: build it with {by} 0.4.0 or later: {}",
+                library.display()
+            ),
+            Self::NotJson(error) => {
+                write!(
+                    f,
+                    "the plugin's library describes the plugin in no JSON: {error}"
+                )
+            }
+        }
+    }
+}
+
+impl StdError for DescriptionError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::NotJson(error) => Some(error),
+            Self::NotOpened { .. } | Self::NoFactory(_) | Self::NotDescribed { .. } => None,
+        }
+    }
+}
+
 /// Why the package's library or a bundle of it was not built, in what the formats share.
 #[derive(Debug)]
 pub(crate) enum BuildError {
@@ -432,6 +572,11 @@ pub(crate) enum BuildError {
     OldBundleNotRemoved(io::Error),
     ResourceNotCopied {
         resource: PathBuf,
+        error: io::Error,
+    },
+    /// The VST3 bundle's `moduleinfo.json`, or a picture it lists.
+    ModuleInfoNotWritten {
+        file: PathBuf,
         error: io::Error,
     },
     #[cfg(target_os = "macos")]
@@ -484,6 +629,11 @@ impl fmt::Display for BuildError {
                 "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {error}",
                 resource.display()
             ),
+            Self::ModuleInfoNotWritten { file, error } => write!(
+                f,
+                "what hosts read of the VST3 bundle without loading it could not be written: {}: {error}",
+                file.display()
+            ),
             #[cfg(target_os = "macos")]
             Self::LibraryNotNamed(error) => write!(
                 f,
@@ -512,7 +662,8 @@ impl StdError for BuildError {
             | Self::StaleBuildNotRemoved(error)
             | Self::BundleNotWritten { error, .. }
             | Self::OldBundleNotRemoved(error)
-            | Self::ResourceNotCopied { error, .. } => Some(error),
+            | Self::ResourceNotCopied { error, .. }
+            | Self::ModuleInfoNotWritten { error, .. } => Some(error),
             Self::NoLibrary(_) | Self::NoDynamicLibrary(_) | Self::NoGlue | Self::NoAdapter(_) => {
                 None
             }

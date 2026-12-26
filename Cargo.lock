@@ -1885,6 +1885,7 @@ dependencies = [
  "plugframe-test-host",
  "plugframe-ui",
  "plugframe-vst3",
+ "serde_json",
 ]
 
 [[package]]

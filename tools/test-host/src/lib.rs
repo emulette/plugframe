@@ -90,7 +90,8 @@ pub fn helper() -> PathBuf {
     target().join(format!("plughost/bin/plughost{EXE_SUFFIX}"))
 }
 
-fn path(bundle: &Bundle, extension: &str) -> PathBuf {
+/// Where cargo-plugframe builds what of `bundle` has `extension`.
+pub fn path(bundle: &Bundle, extension: &str) -> PathBuf {
     target().join(format!("bundles/{}.{extension}", bundle.name))
 }
 

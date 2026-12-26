@@ -197,6 +197,10 @@ const TESTS: &[Test] = &[
         "a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value",
         probe::a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value,
     ),
+    (
+        "the_module_info_is_what_the_factory_gives_and_lists_the_pictures",
+        probe::the_module_info_is_what_the_factory_gives_and_lists_the_pictures,
+    ),
 ];
 
 fn main() -> ExitCode {

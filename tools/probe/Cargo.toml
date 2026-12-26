@@ -13,6 +13,11 @@ publish = false
 name = "plugframe Probe"
 bundle-id = "dev.plugframe.probe"
 
+# Plain pictures, to check the module info with, not the editor's.
+[package.metadata.plugframe.vst3.snapshots]
+1 = "images/editor.png"
+"2.0" = "images/editor@2x.png"
+
 [package.metadata.plugframe.au]
 subtype = "PfPr"
 manufacturer = "Pfrm"
@@ -82,6 +87,7 @@ plugframe-vst3.workspace = true
 
 [dev-dependencies]
 plugframe-test-host.workspace = true
+serde_json = "1.0.154"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2.186"

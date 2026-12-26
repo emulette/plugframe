@@ -67,6 +67,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: `Frame::drag_files` drags files out of the editor, as a MIDI or an audio file the plugin made, for the user to drop on a host's track or in a folder; a test takes them with `Frame::take_dragged_files`.
 - `Plugin::URL`, `EMAIL`, `MANUAL_URL` and `SUPPORT_URL` give hosts the addresses of the plugin's page, its maker, its manual and its support page: VST3 hosts read the first two, CLAP hosts all but the e-mail address.
 - `Preset::with_creator`, `with_description` and `with_tags` say who made a factory preset, what it is for and by which instrument, style and character (`PresetTag`) a host's browser finds it: CLAP hosts read them through preset discovery, VST3 hosts as the attributes of the program (`getProgramInfo`).
+- cargo-plugframe: `bundle` writes the VST3's `moduleinfo.json`, by which a host knows the plugin without loading it, and carries the pictures of its editor that `[package.metadata.plugframe.vst3.snapshots]` names; for it, the command opens the library it built and asks its factory.
 
 ### Changed
 

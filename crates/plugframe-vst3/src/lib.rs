@@ -39,6 +39,7 @@
 
 mod component;
 mod controller;
+mod describe;
 mod entry;
 mod enums;
 mod errors;

@@ -2,7 +2,7 @@
 //!
 //! - VST3: on macOS the library as `Contents/MacOS/<name>`, with its `Info.plist` and `PkgInfo`, signed ad hoc; on
 //!   Windows as `Contents/x86_64-win/<name>.vst3`; on Linux as `Contents/<architecture>-linux/<name>.so`, the
-//!   architecture as `uname -m` names it.
+//!   architecture as `uname -m` names it. `module_info.rs` writes what hosts read of it without loading it.
 //! - CLAP: on macOS a bundle laid out as the VST3's; on Windows and Linux the library itself, renamed `<name>.clap`.
 
 use std::fs;
@@ -10,9 +10,13 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
+use serde_json::Value;
+
 #[cfg(target_os = "macos")]
 use crate::command;
-use crate::errors::{BuildError, ManifestError};
+use crate::describe::{self, What};
+use crate::errors::{BuildError, DescriptionError, ManifestError};
+use crate::module_info;
 use crate::package::Package;
 
 /// A plugin format the library is bundled as.
@@ -70,8 +74,33 @@ pub(crate) fn path(package: &Package, format: Format) -> PathBuf {
     ))
 }
 
-/// Wraps `library` as the package's bundle of `format`, replacing the one built before.
-pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result<(), BuildError> {
+/// What the VST3 plugin in `library`, as cargo built it, says of itself for the bundle's module info; `None`, said in a
+/// note, where it does not: hosts then load the plugin and ask it.
+///
+/// # Errors
+///
+/// An error for a library without a VST3 factory, which no host would load.
+pub(crate) fn module(library: &Path) -> Result<Option<Value>, DescriptionError> {
+    match describe::vst3(library, What::Module) {
+        Ok(module) => Ok(Some(module)),
+        Err(error @ DescriptionError::NoFactory(_)) => Err(error),
+        Err(error) => {
+            crate::note(&format!(
+                "the VST3 bundle has no moduleinfo.json, and hosts load the plugin to know it: {error}"
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// Wraps `library` as the package's bundle of `format`, replacing the one built before; a VST3 bundle with the module
+/// info of `module`, what the plugin says of itself, where it is given.
+pub(crate) fn write(
+    package: &Package,
+    format: Format,
+    library: &Path,
+    module: Option<&Value>,
+) -> Result<(), BuildError> {
     let bundle = path(package, format);
     let written = |result: std::io::Result<()>| {
         result.map_err(|error| BuildError::BundleNotWritten {
@@ -88,9 +117,24 @@ pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result
     #[cfg(target_os = "macos")]
     name_library(&binary(package, &bundle), &package.bundle_name)?;
     if let Some(resources) = resources(format, &bundle) {
-        copy_resources(package, &resources)?;
+        fill_resources(package, format, &resources, module)?;
     }
     sign(&bundle)
+}
+
+/// Fills `folder`, the resources of the package's bundle of `format`: the manifest's, and the module info of `module`
+/// in a VST3 bundle, where it is given.
+fn fill_resources(
+    package: &Package,
+    format: Format,
+    folder: &Path,
+    module: Option<&Value>,
+) -> Result<(), BuildError> {
+    copy_resources(package, folder)?;
+    match (format, module) {
+        (Format::Vst3, Some(module)) => module_info::write(package, module.clone(), folder),
+        _ => Ok(()),
+    }
 }
 
 /// Where the bundle of `format` keeps its resources; none for a CLAP plugin outside macOS, which is one file.
@@ -292,4 +336,30 @@ fn info_plist(package: &Package, format: Format) -> String {
 </plist>
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_vst3_bundle_of_a_plugin_that_describes_itself_has_a_module_info() {
+        let module = module_info::tests::module();
+        for (format, module, written) in [
+            (Format::Vst3, Some(&module), true),
+            (Format::Vst3, None, false),
+            (Format::Clap, Some(&module), false),
+        ] {
+            let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+            let notices = folder.path().join("NOTICES");
+            fs::write(&notices, "").expect("the test's temporary folder can be written");
+            let mut package = crate::package::tests::package(None, None);
+            package.resources = vec![notices];
+            let resources = folder.path().join("Resources");
+            fill_resources(&package, format, &resources, module)
+                .expect("the test's temporary folder can be written");
+            assert!(resources.join("NOTICES").exists());
+            assert_eq!(resources.join("moduleinfo.json").exists(), written);
+        }
+    }
 }

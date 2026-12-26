@@ -145,6 +145,19 @@ fn text([a, b, c, d]: [u32; 4]) -> String {
     format!("{a:08X}{b:08X}{c:08X}{d:08X}")
 }
 
+/// The classes `P` replaces, as the SDK's JSON lists them.
+pub(crate) fn json<P: Vst3Plugin>() -> String {
+    let old: Vec<String> = P::REPLACES
+        .iter()
+        .map(|replaced| format!("\"{}\"", text(replaced.class_id)))
+        .collect();
+    format!(
+        "[{{\"New\":\"{}\",\"Old\":[{}]}}]",
+        text(P::CLASS_ID),
+        old.join(",")
+    )
+}
+
 impl<P: Vst3Plugin> IPluginCompatibilityTrait for Compatibility<P> {
     unsafe fn getCompatibilityJSON(&self, stream: *mut IBStream) -> tresult {
         panics::caught(kInternalError, || {
@@ -152,16 +165,7 @@ impl<P: Vst3Plugin> IPluginCompatibilityTrait for Compatibility<P> {
             let Some(stream) = (unsafe { ComRef::from_raw(stream) }) else {
                 return kInvalidArgument;
             };
-            let old: Vec<String> = P::REPLACES
-                .iter()
-                .map(|replaced| format!("\"{}\"", text(replaced.class_id)))
-                .collect();
-            let json = format!(
-                "[{{\"New\":\"{}\",\"Old\":[{}]}}]",
-                text(P::CLASS_ID),
-                old.join(",")
-            );
-            stream::write_all(stream, json.as_bytes())
+            stream::write_all(stream, json::<P>().as_bytes())
         })
     }
 }

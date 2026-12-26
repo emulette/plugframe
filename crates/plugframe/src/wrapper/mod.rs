@@ -7,6 +7,7 @@ mod audio_slot;
 mod formats;
 pub mod hot_reload;
 mod instance;
+mod json;
 mod kept_editor;
 #[cfg(target_os = "linux")]
 mod pinned;
@@ -30,6 +31,7 @@ pub use formats::{
     host_plain, meter_level, range_shape, renders_offline, set_by_host, tail_samples,
 };
 pub use instance::{Active, ActiveChannels, Instance, Restored, ValueText};
+pub use json::json_string;
 pub use kept_editor::KeptEditor;
 #[cfg(target_os = "linux")]
 pub use pinned::pin;

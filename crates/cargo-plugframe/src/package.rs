@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::aax::AUDIOSUITE_PROPERTIES;
 use crate::cargo;
 use crate::errors::{Error, ManifestError, MetadataError};
+use crate::module_info::{self, Snapshot};
 
 /// A package whose library is a plugin.
 pub(crate) struct Package {
@@ -28,6 +29,8 @@ pub(crate) struct Package {
     pub(crate) copyright: Option<String>,
     /// Files every bundle carries in its resources, as third-party notices, from the package's folder.
     pub(crate) resources: Vec<PathBuf>,
+    /// The pictures of the plugin the VST3 bundle carries for hosts to show.
+    pub(crate) snapshots: Vec<Snapshot>,
     /// The AU's codes and names, when the manifest gives them.
     pub(crate) au: Option<Au>,
     /// Pro Tools' ids and names, when the manifest gives them.
@@ -412,6 +415,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                 .iter()
                 .map(|resource| directory.join(resource))
                 .collect(),
+            snapshots: module_info::snapshots(&plugframe["vst3"]["snapshots"], &directory)?,
             au,
             aax,
         });
@@ -580,6 +584,7 @@ pub(crate) mod tests {
             formats: None,
             copyright: None,
             resources: Vec::new(),
+            snapshots: Vec::new(),
             au,
             aax,
         }

@@ -8,6 +8,9 @@ use plugframe_probe::{
     SHOW_LEVELS, SNAP, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
+use plugframe_vst3::Vst3Plugin;
+use serde_json::json;
+
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
 use plugframe_test_host::{
     BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, scan_vst3, skip, state,
@@ -1404,4 +1407,60 @@ pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: For
         .value(gain.numeric_id())
         .expect("plughost reads the parameter's value");
     assert!((value - gain.normalized(0.0)).abs() < 1e-9, "{value}");
+}
+
+pub fn the_module_info_is_what_the_factory_gives_and_lists_the_pictures(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        skip("only VST3 has a file of what the plugin is");
+    }
+    let bundle = plugframe_test_host::path(&BUNDLE, "vst3");
+    let file = std::fs::read(bundle.join("Contents/Resources/moduleinfo.json"))
+        .expect("cargo plugframe bundle writes the bundle's module info");
+    let info: serde_json::Value = serde_json::from_slice(&file).expect("the file is JSON");
+    let id = |[a, b, c, d]: [u32; 4]| format!("{a:08X}{b:08X}{c:08X}{d:08X}");
+    let class_id = id(Probe::CLASS_ID);
+    assert_eq!(info["Name"], BUNDLE.name);
+    assert_eq!(info["Version"], Probe::VERSION);
+    let factory = &info["Factory Info"];
+    assert_eq!(factory["Vendor"], Probe::VENDOR);
+    assert_eq!(factory["URL"], Probe::URL);
+    assert_eq!(factory["E-Mail"], Probe::EMAIL);
+    assert_eq!(factory["Flags"]["Unicode"], true);
+    assert_eq!(
+        info["Compatibility"],
+        json!([{ "New": class_id, "Old": [id(OLD_CLASS)] }])
+    );
+    let class = &info["Classes"][0];
+    assert_eq!(class["CID"], class_id);
+    assert_eq!(class["Category"], "Audio Module Class");
+    assert_eq!(class["Name"], Probe::NAME);
+    assert_eq!(class["Vendor"], Probe::VENDOR);
+    assert_eq!(class["Version"], Probe::VERSION);
+    // A scan that reads the file finds the plugin as it was found without one.
+    let (_, found) = scan_vst3(&BUNDLE);
+    assert_eq!(found.name, Probe::NAME);
+    assert_eq!(found.vendor, Probe::VENDOR);
+    assert_eq!(found.version, Probe::VERSION);
+    assert_eq!(class["SDKVersion"], found.sdk_version);
+    assert_eq!(class["Sub Categories"], json!(found.categories));
+    assert_eq!(found.categories.join("|"), Probe::SUBCATEGORIES);
+    let snapshots = class["Snapshots"]
+        .as_array()
+        .expect("the manifest gives the probe pictures");
+    let scales: Vec<_> = snapshots
+        .iter()
+        .map(|snapshot| snapshot["Scale Factor"].as_f64())
+        .collect();
+    assert_eq!(scales, [Some(1.0), Some(2.0)]);
+    for (snapshot, picture) in snapshots.iter().zip([
+        &include_bytes!("../../images/editor.png")[..],
+        include_bytes!("../../images/editor@2x.png"),
+    ]) {
+        let path = snapshot["Path"].as_str().expect("a picture has a path");
+        assert_eq!(
+            std::fs::read(bundle.join(path)).ok().as_deref(),
+            Some(picture),
+            "{path}"
+        );
+    }
 }
