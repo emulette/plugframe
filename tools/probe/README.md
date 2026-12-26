@@ -234,6 +234,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Fine Steps: the AAX Validator passes its parameters test, and automation reaches every one of its values.
 - A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole
   range.
+- Scale (Windows, a screen at 150% and another at 100%): on the first the editor opens filling its window, neither cut
+  nor with room beside it, its text sharp, and each zoom stays so; dragged to the other screen and back, it and its
+  window keep the size they have beside Pro Tools' own windows.
 - A size refused (Windows): with About open, choose a zoom whose size Pro Tools does not take, as 200% on a screen
   where it does not fit; the zoom chosen still takes effect, About still closes on a click, and a drag stops at the
   least size of the zoom chosen.

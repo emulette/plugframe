@@ -20,6 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: a popup opened as a mouse button is pressed closes on the next press outside it, as one opened by a click does, where a press in the host's window left it open.
 - AAX: a changed latency reaches the processing while Pro Tools' delay compensation is off too, where the processor kept the earlier one.
 - AAX: an insert whose plugin has a latency at its defaults shows it to Pro Tools from the start, as the descriptions declare it at 48 kHz, where the host learned it only once the instance was made.
+- AAX on Windows: the editor opens in a window of its own size on a screen scaled past 100%, and follows the scale Pro Tools gives as its window moves to another screen, where the window was given the size at 100%.
 
 ## [0.3.9] - 2026-12-24
 

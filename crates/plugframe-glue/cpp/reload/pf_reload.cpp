@@ -24,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -155,6 +156,8 @@ struct PF_EditorHandle
 	PfEditor* inner;
 	void* parent;
 	PfEditorHost host;
+	/// The scale the glue gave last; none where it gave none.
+	std::optional<double> scale;
 };
 
 /// What the glue holds for an instance.
@@ -611,6 +614,8 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		editor->image = image;
 		editor->inner = image->plugframe_editor_open(inner, editor->parent, editor->host);
 		const PfSize size = image->plugframe_editor_size(inner);
+		if (editor->inner && editor->scale)
+			image->plugframe_editor_set_scale(editor->inner, *editor->scale);
 		if (editor->inner)
 			editor->host.resize(editor->host.context, size);
 	}
@@ -862,10 +867,20 @@ PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfEditorHo
 	if (!inner)
 		return nullptr;
 	PF_Handle* const handle = HandleOf(plugin);
-	auto* editor = new PF_EditorHandle{ handle, image, inner, parent, host };
+	auto* editor = new PF_EditorHandle{ handle, image, inner, parent, host, std::nullopt };
 	const std::lock_guard<std::mutex> lock(gHandlesLock);
 	handle->editors.push_back(editor);
 	return reinterpret_cast<PfEditor*>(editor);
+}
+
+void plugframe_editor_set_scale(PfEditor* editor, double scale)
+{
+	if (!editor)
+		return;
+	auto* own = reinterpret_cast<PF_EditorHandle*>(editor);
+	own->scale = scale;
+	if (own->inner)
+		own->image->plugframe_editor_set_scale(own->inner, scale);
 }
 
 void plugframe_editor_close(PfEditor* editor)

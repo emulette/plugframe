@@ -57,7 +57,7 @@ const _: () = assert!(
 
 /// An open editor's window, as the glue holds it; the editor stays with the instance.
 pub struct PfEditor {
-    pub(crate) _open: Box<dyn OpenEditor>,
+    pub(crate) open: Box<dyn OpenEditor>,
 }
 
 /// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
@@ -121,7 +121,7 @@ pub(super) unsafe extern "C" fn plugframe_editor_open(
         // SAFETY: the caller passes the host's view, alive until it closes the editor, on the main thread.
         let parent = unsafe { ParentWindow::new(parent) };
         match plugin.with_editor(|editor| editor.open(parent, None, context)) {
-            Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { _open: open })),
+            Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { open })),
             Some(Err(error)) => {
                 log::error!("{error}");
                 ptr::null_mut()
@@ -129,6 +129,28 @@ pub(super) unsafe extern "C" fn plugframe_editor_open(
             None => ptr::null_mut(),
         }
     })
+}
+
+/// Gives an open editor the scale of the host's view, the pixels in a logical one, as the editor opens and as it changes;
+/// the editor keeps its logical size. A scale that is not finite and above 0 is ignored.
+///
+/// # Safety
+///
+/// Called on the main thread. `editor` is null or comes from `plugframe_editor_open`, and is not closed.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_editor_set_scale(editor: *mut PfEditor, scale: f64) {
+    panics::caught((), || {
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        // SAFETY: the caller passes null or an open editor.
+        let Some(editor) = (unsafe { editor.as_ref() }) else {
+            return;
+        };
+        if let Err(error) = editor.open.set_scale(scale) {
+            log::error!("{error}");
+        }
+    });
 }
 
 /// Closes an editor.
@@ -339,6 +361,8 @@ mod tests {
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
         /// The size the editor asked the glue's host for; none before it does.
         static ASKED: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+        /// The scales the open editor was given.
+        static SCALES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     }
 
     extern "C" fn begin(_context: *mut c_void, index: u32) {
@@ -453,7 +477,8 @@ mod tests {
             Ok(())
         }
 
-        fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
+        fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
+            SCALES.with(|scales| scales.borrow_mut().push(scale));
             Ok(())
         }
 
@@ -533,6 +558,30 @@ mod tests {
             plugframe_free(plugin);
         }
         assert_eq!(ASKED.get(), Some((600.0, 400.0)));
+    }
+
+    #[test]
+    fn an_open_editor_gets_the_view_s_scale_and_no_scale_that_is_none() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below, after its editor is closed, and
+        // the editor takes any parent.
+        unsafe {
+            let plugin = new::<Resizing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let host = PfEditorHost {
+                context: ptr::null_mut(),
+                resize: take_size,
+                mouse: take_secondary_presses,
+            };
+            let parent = NonNull::<c_void>::dangling().as_ptr();
+            let editor = plugframe_editor_open(plugin, parent, host);
+            for scale in [1.5, 0.0, -1.0, f64::NAN, f64::INFINITY, 2.0] {
+                plugframe_editor_set_scale(editor, scale);
+            }
+            plugframe_editor_set_scale(ptr::null_mut(), 1.5);
+            CONTEXT.take();
+            plugframe_editor_close(editor);
+            plugframe_free(plugin);
+        }
+        assert_eq!(SCALES.take(), [1.5, 2.0]);
     }
 
     struct Remote;

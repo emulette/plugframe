@@ -511,6 +511,9 @@ PfSize plugframe_editor_size(const PfPlugin* plugin);
 /// On the main thread, opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one
 /// or one that did not open. host may be called until the editor is closed.
 PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfEditorHost host);
+/// On the main thread, gives an open editor the scale of the host's view, the pixels in a logical one, as the editor
+/// opens and as it changes; the editor keeps its logical size. A scale that is not finite and above 0 is ignored.
+void plugframe_editor_set_scale(PfEditor* editor, double scale);
 void plugframe_editor_close(PfEditor* editor);
 
 }

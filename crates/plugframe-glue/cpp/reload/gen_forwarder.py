@@ -22,6 +22,7 @@ SPECIAL = {
     "plugframe_timer_start",
     "plugframe_timer_stop",
     "plugframe_editor_open",
+    "plugframe_editor_set_scale",
     "plugframe_editor_close",
     "plugframe_take_notices",
     "plugframe_take_edits",

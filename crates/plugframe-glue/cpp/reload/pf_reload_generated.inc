@@ -95,6 +95,7 @@ struct PfImage {
 	bool (*plugframe_has_editor)(const PfPlugin* plugin);
 	PfSize (*plugframe_editor_size)(const PfPlugin* plugin);
 	PfEditor* (*plugframe_editor_open)(const PfPlugin* plugin, void* parent, PfEditorHost host);
+	void (*plugframe_editor_set_scale)(PfEditor* editor, double scale);
 	void (*plugframe_editor_close)(PfEditor* editor);
 #if defined(__APPLE__)
 	PfCocoaView (*plugframe_au_cocoa_view)();
@@ -200,6 +201,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_has_editor = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_has_editor"));
 	image.plugframe_editor_size = reinterpret_cast<PfSize (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_editor_size"));
 	image.plugframe_editor_open = reinterpret_cast<PfEditor* (*)(const PfPlugin* plugin, void* parent, PfEditorHost host)>(PF_Symbol(image.library, "plugframe_editor_open"));
+	image.plugframe_editor_set_scale = reinterpret_cast<void (*)(PfEditor* editor, double scale)>(PF_Symbol(image.library, "plugframe_editor_set_scale"));
 	image.plugframe_editor_close = reinterpret_cast<void (*)(PfEditor* editor)>(PF_Symbol(image.library, "plugframe_editor_close"));
 #if defined(__APPLE__)
 	image.plugframe_au_cocoa_view = reinterpret_cast<PfCocoaView (*)()>(PF_Symbol(image.library, "plugframe_au_cocoa_view"));
@@ -396,6 +398,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_editor_size";
 	if (!image.plugframe_editor_open)
 		return "plugframe_editor_open";
+	if (!image.plugframe_editor_set_scale)
+		return "plugframe_editor_set_scale";
 	if (!image.plugframe_editor_close)
 		return "plugframe_editor_close";
 	return nullptr;

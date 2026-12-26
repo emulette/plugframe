@@ -1,6 +1,7 @@
 #include "PF_AAX_GUI.h"
 
 #include <array>
+#include <cmath>
 
 #include "AAX_CEffectParameters.h"
 #include "AAX_IEffectParameters.h"
@@ -17,10 +18,10 @@ const AAX_EViewContainer_Type cPF_ViewType = AAX_eViewContainer_Type_HWND;
 const AAX_EViewContainer_Type cPF_ViewType = AAX_eViewContainer_Type_NSView;
 #endif
 
-/// size as the host takes it: height first.
-AAX_Point ToPoint(PfSize size)
+/// Whether a host's scale is one to draw at.
+bool IsScale(float scale)
 {
-	return AAX_Point(static_cast<float>(size.height), static_cast<float>(size.width));
+	return std::isfinite(scale) && scale > 0.0f;
 }
 
 } // namespace
@@ -32,6 +33,7 @@ AAX_IEffectGUI* AAX_CALLBACK PF_AAX_GUI::Create()
 
 PF_AAX_GUI::PF_AAX_GUI()
 	: mEditor(nullptr)
+	, mScale(1.0)
 {
 }
 
@@ -43,6 +45,19 @@ PF_AAX_GUI::~PF_AAX_GUI()
 const PfPlugin* PF_AAX_GUI::Plugin() const
 {
 	return PF_AAX_PluginOf(GetEffectParameters());
+}
+
+AAX_Point PF_AAX_GUI::ToPoint(PfSize size) const
+{
+	double width = size.width * mScale;
+	double height = size.height * mScale;
+#if defined(_WIN32)
+	// Whole pixels, as the editor's window has.
+	width = std::round(width);
+	height = std::round(height);
+#endif
+	// Height first.
+	return AAX_Point(static_cast<float>(height), static_cast<float>(width));
 }
 
 AAX_Result PF_AAX_GUI::GetViewSize(AAX_Point* oViewSize) const
@@ -73,6 +88,10 @@ void PF_AAX_GUI::CreateViewContainer()
 	const PfPlugin* const plugin = Plugin();
 	if (!parent || !plugin)
 		return;
+	// Before the editor opens, as it may ask for a size within. A host before the scale was added says none.
+	float scale = 0.0f;
+	const bool scaled = GetViewContainer()->GetScalingFactor(&scale) == AAX_SUCCESS && IsScale(scale);
+	mScale = scaled ? scale : 1.0;
 	mSize = plugframe_editor_size(plugin);
 	mEditor = plugframe_editor_open(plugin, parent, PfEditorHost{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse });
 	if (!mEditor)
@@ -80,8 +99,24 @@ void PF_AAX_GUI::CreateViewContainer()
 		mSize.reset();
 		return;
 	}
+	if (scaled)
+		plugframe_editor_set_scale(mEditor, mScale);
 	AAX_Point size = ToPoint(*mSize);
 	GetViewContainer()->SetViewSize(size);
+}
+
+AAX_Result PF_AAX_GUI::UpdateScalingFactor(IACFUnknown* /*inViewContainer*/, float inScalingFactor)
+{
+	if (!IsScale(inScalingFactor))
+		return AAX_ERROR_INVALID_ARGUMENT;
+	mScale = inScalingFactor;
+	AAX_IViewContainer* const container = GetViewContainer();
+	// An editor that opens later asks for the scale itself.
+	if (!mEditor || !mSize || !container)
+		return AAX_SUCCESS;
+	plugframe_editor_set_scale(mEditor, mScale);
+	AAX_Point size = ToPoint(*mSize);
+	return container->SetViewSize(size);
 }
 
 void PF_AAX_GUI::DeleteViewContainer()
@@ -102,7 +137,7 @@ bool PF_AAX_GUI::Resize(void* context, PfSize size)
 	// The host may ask for the view's size while resizing.
 	const std::optional<PfSize> previous = gui->mSize;
 	gui->mSize = size;
-	AAX_Point point = ToPoint(size);
+	AAX_Point point = gui->ToPoint(size);
 	if (container->SetViewSize(point) == AAX_SUCCESS)
 		return true;
 	gui->mSize = previous;

@@ -1,5 +1,6 @@
 // The plugin's window in Pro Tools: its editor, opened in the view container's view, an NSView on macOS and an HWND on
-// Windows. The editor sets its own size and asks the view container for each new one.
+// Windows. The editor sets its own size and asks the view container for each new one. Its sizes are logical; the view
+// container's are logical on macOS and pixels on Windows, where it says the scale between them.
 
 #pragma once
 
@@ -21,6 +22,8 @@ public:
 	PF_AAX_GUI& operator=(const PF_AAX_GUI&) = delete;
 
 	AAX_Result GetViewSize(AAX_Point* oViewSize) const AAX_OVERRIDE;
+	/// The view moved to a screen of another scale: the editor draws at it and asks for its size again.
+	AAX_Result UpdateScalingFactor(IACFUnknown* inViewContainer, float inScalingFactor) AAX_OVERRIDE;
 
 protected:
 	void CreateViewContents() AAX_OVERRIDE;
@@ -36,7 +39,12 @@ private:
 	/// The Rust instance, from the data model; null if it does not give it.
 	const PfPlugin* Plugin() const;
 
+	/// size as the host takes it.
+	AAX_Point ToPoint(PfSize size) const;
+
 	PfEditor* mEditor;
+	/// The host's pixels in a logical one: 1 on macOS, and until the view container says another.
+	double mScale;
 	/// The size the editor has, or is asking for, from its opening until it is closed; none otherwise.
 	std::optional<PfSize> mSize;
 };

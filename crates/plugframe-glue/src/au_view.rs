@@ -241,7 +241,7 @@ unsafe extern "C-unwind" fn view_for_unit(
             }
             None => return ptr::null_mut(),
         };
-        let editor = Box::into_raw(Box::new(PfEditor { _open: open }));
+        let editor = Box::into_raw(Box::new(PfEditor { open }));
         // SAFETY: the view is of the class with the editor's instance variable, a pointer, and nothing else holds it yet.
         unsafe { *editor_slot(&view) = editor.cast() };
         Retained::autorelease_return(view).cast()
