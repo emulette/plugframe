@@ -3,6 +3,7 @@
 //! window beside the editor.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
@@ -199,6 +200,8 @@ pub(crate) struct Asked<S> {
     pub(crate) shortcuts: Vec<KeyboardShortcut>,
     /// The parameters' controls the frame drew, in order.
     pub(crate) controls: Vec<Control>,
+    /// The files to drag out of the editor.
+    pub(crate) dragged_files: Vec<PathBuf>,
 }
 
 /// One frame of the editor whose state is `S`.
@@ -238,6 +241,7 @@ pub struct Frame<'a, S> {
     controls: RefCell<Vec<Control>>,
     waker: Waker,
     raw_keys: &'a [RawKey],
+    dragged_files: Vec<PathBuf>,
 }
 
 /// The largest size an editor in the view `view` can have within a screen's work area `work`, its window being `outer`
@@ -319,17 +323,18 @@ impl<'a, S: 'static> Frame<'a, S> {
             controls: RefCell::new(Vec::new()),
             waker: Waker::new(),
             raw_keys: &[],
+            dragged_files: Vec::new(),
         }
     }
 
     /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
     /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `asked_after`, `opened_windows`,
     /// `closed_windows` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as
-    /// `with_zoom` and `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test
-    /// has no host.
-    /// Nothing it asks for is done until the test does it: no window or popup opens or closes, and no menu, dialog or
-    /// `after` runs, but `take_menus`, `run_after`, `take_windows` and `take_popup` give the test what it asked for. egui
-    /// leaves the font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
+    /// `with_zoom` and `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the
+    /// test has no host. Nothing it asks for is done until the test does it: no window or popup opens or closes, and no
+    /// menu, dialog or `after` runs, but `take_menus`, `run_after`, `take_windows`, `take_popup` and
+    /// `take_dragged_files` give the test what it asked for. egui leaves the font atlas in the output of the test's run
+    /// for a renderer, which a test without one clears (`textures_delta`).
     pub fn detached(context: &'a EditorContext, size: Vec2) -> Self {
         Self::new(context, size, None, 1.0)
     }
@@ -669,6 +674,21 @@ impl<'a, S: 'static> Frame<'a, S> {
         })));
     }
 
+    /// Drags `files` out of the editor once this frame is drawn, for the user to drop where they let the button go: on a
+    /// track of the host's, or in a folder. Asked as a drag starts (`Response::drag_started`), while the primary button is
+    /// held; without it, or without files, nothing. The last files a frame asks for count.
+    ///
+    /// The files are to exist by then, by absolute paths; one that does not, or by a relative path, is logged and left
+    /// out. They are to stay after the drop, as a host reads them when it will: write them to a folder of the plugin's
+    /// own, as `plugframe::support_folder` gives, not to one that is emptied behind the drop. The target copies them.
+    ///
+    /// egui has the button's release as the drag starts, as the system keeps the rest of it. A window beside the editor
+    /// and a popup drag files out as the editor does. Esc ends the drag without a drop. On Windows a finger drags
+    /// nothing out, and a pen does where Windows makes a mouse's button of it. On Linux nothing is dragged out.
+    pub fn drag_files(&mut self, files: Vec<PathBuf>) {
+        self.dragged_files = files;
+    }
+
     /// Tells the host that `response` is the control of the parameter at `index`, an index or a `Param`: for a widget the
     /// editor draws itself, in each frame it draws it. The `widgets` do so on their own.
     ///
@@ -905,6 +925,11 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.popup.take()
     }
 
+    /// The files the frame asked `drag_files` to drag out, as it gave them, taken from it; empty if it asked for none.
+    pub fn take_dragged_files(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dragged_files)
+    }
+
     /// The popups the frame asked to close, the most if it asked more than once.
     pub fn asked_popups_closed(&self) -> Option<PopupsClosed> {
         self.popups_closed
@@ -935,6 +960,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             keys: self.keys,
             shortcuts: self.shortcuts,
             controls: self.controls.into_inner(),
+            dragged_files: self.dragged_files,
         }
     }
 }
@@ -1111,6 +1137,19 @@ mod tests {
         // The most it asked to close counts.
         assert_eq!(child_frame.asked_popups_closed(), Some(PopupsClosed::All));
         assert_eq!(menu.chosen, Some("Large"));
+    }
+
+    #[test]
+    fn a_test_takes_the_files_a_frame_drags_out_which_are_the_last_it_asked_for() {
+        let context = context();
+        let mut frame = Frame::detached(&context, vec2(400.0, 300.0));
+        run(&mut frame, &mut (), |_, (), frame| {
+            frame.drag_files(vec!["/a.wav".into()]);
+            frame.drag_files(vec!["/b.wav".into(), "/b.mid".into()]);
+        });
+        let files = ["/b.wav", "/b.mid"].map(PathBuf::from);
+        assert_eq!(frame.take_dragged_files(), files);
+        assert!(frame.take_dragged_files().is_empty());
     }
 
     #[test]

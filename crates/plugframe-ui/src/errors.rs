@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 
 /// The GPU refused the texture `id` for good, as `why` says: the editor draws without it.
 #[cfg(not(target_os = "linux"))]
@@ -48,6 +49,42 @@ impl fmt::Display for PopupNotPlaced {
 }
 
 impl std::error::Error for PopupNotPlaced {}
+
+/// A file the editor asked to drag out that is left out of the drag.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotDragged {
+    /// Its path is relative, which the program it is dropped on may take from another folder.
+    Relative(PathBuf),
+    /// Nothing is there.
+    Missing(PathBuf),
+}
+
+impl fmt::Display for NotDragged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (path, why) = match self {
+            Self::Relative(path) => (path, "its path is relative"),
+            Self::Missing(path) => (path, "there is no such file"),
+        };
+        write!(f, "{} is not dragged out: {why}", path.display())
+    }
+}
+
+impl std::error::Error for NotDragged {}
+
+/// The system did not start a drag of files, with what it says.
+#[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct DragNotStarted<E>(pub(crate) E);
+
+#[cfg(windows)]
+impl<E: fmt::Display> fmt::Display for DragNotStarted<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor's files are not dragged out: {}", self.0)
+    }
+}
+
+#[cfg(windows)]
+impl<E: fmt::Debug + fmt::Display> std::error::Error for DragNotStarted<E> {}
 
 /// The host did not resize its window to the editor's new size.
 #[derive(Debug)]

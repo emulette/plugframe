@@ -22,14 +22,17 @@
 //! has it without either, and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts
 //! with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. On Windows
 //! a window takes touch: the first finger moves the pointer, and egui has every finger as `Event::Touch`. Files dragged
-//! over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
+//! over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`. Files dragged out of a
+//! window end its press for egui and the host as the drag starts: the system has the pointer until the drop.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a link, a window
-//! beside it, a popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
-//! the window may draw meanwhile. The windows an editor opens close with the window that opened them. No frame is drawn
-//! within another, as within the resize a frame asks for: the size that resize brings is drawn once the frame is done.
+//! beside it, a popup, a drag of files out of it) is done once the frame is drawn, outside egui and the editor's own
+//! state: a menu or a dialog waits for the user, and the window may draw meanwhile. The windows an editor opens close
+//! with the window that opened them. No frame is drawn within another, as within the resize a frame asks for: the size
+//! that resize brings is drawn once the frame is done.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
@@ -50,6 +53,7 @@ use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimi
 
 use crate::accessibility::Accessibility;
 use crate::controls::{self, Controls, HostPress, Hover};
+use crate::drag_out::{self, EndedPress};
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors::{CursorNotShown, PopupNotPlaced, ResizeRefused};
@@ -58,6 +62,7 @@ use crate::host_keys::HostKeys;
 use crate::input::{self, RawKey, Typed};
 use crate::links;
 use crate::platform::clipboard;
+use crate::platform::drag_out as system_drag;
 use crate::platform::renderer::Renderer;
 #[cfg(windows)]
 use crate::platform::subclass;
@@ -502,6 +507,11 @@ struct EditorWindow<S> {
     composer: Option<Rc<typing::Composer>>,
     /// The editor's waker, which wakes this window while it is open; none for a window beside the editor or a popup.
     waker: Option<(Waker, Connection)>,
+    /// The press a drag of files ended, whose release may still come.
+    ended_press: EndedPress,
+    /// What AppKit begins a drag of files from.
+    #[cfg(target_os = "macos")]
+    last_event: system_drag::LastEvent,
 }
 
 impl<S: 'static> EditorWindow<S> {
@@ -612,6 +622,9 @@ impl<S: 'static> EditorWindow<S> {
             accessibility: RefCell::new(accessibility),
             composer,
             waker,
+            ended_press: EndedPress::default(),
+            #[cfg(target_os = "macos")]
+            last_event: system_drag::LastEvent::default(),
         };
         // The view is in its window already, and shows with this frame.
         if let Framed::Failed(failed) = editor_window.frame(Presenting::Always) {
@@ -787,6 +800,7 @@ impl<S: 'static> EditorWindow<S> {
             keys: false,
             shortcuts: Vec::new(),
             controls: Vec::new(),
+            dragged_files: Vec::new(),
         };
         let mut clicked = None;
         let mut output = {
@@ -878,6 +892,10 @@ impl<S: 'static> EditorWindow<S> {
                 asked.shortcuts.extend(pass.shortcuts);
                 // The last pass is the one shown.
                 asked.controls = pass.controls;
+                // The pass that saw the drag start asks alone.
+                if !pass.dragged_files.is_empty() {
+                    asked.dragged_files = pass.dragged_files;
+                }
                 clicked = controls::secondary_click(ui.ctx()).or(clicked);
             })
         };
@@ -1018,7 +1036,7 @@ impl<S: 'static> EditorWindow<S> {
         // waits for the user: on Windows the timer runs meanwhile, and the menu's window is not theirs.
         let group = self.popup_group().map(|(group, _)| group);
         if let Some(group) = &group {
-            group.set_waiting(!asked.after.is_empty());
+            group.set_waiting(!asked.after.is_empty() || !asked.dragged_files.is_empty());
         }
         for after in asked.after {
             match after {
@@ -1032,6 +1050,10 @@ impl<S: 'static> EditorWindow<S> {
                 }
             }
             self.window.request_redraw();
+        }
+        // After what may have written them.
+        if !asked.dragged_files.is_empty() {
+            self.drag_files(asked.dragged_files);
         }
         if let Some(group) = &group {
             group.set_waiting(false);
@@ -1272,6 +1294,11 @@ impl<S: 'static> EditorWindow<S> {
     }
 
     fn on_mouse(&self, event: MouseEvent) -> EventStatus {
+        #[cfg(target_os = "macos")]
+        self.last_event.follow();
+        if self.ended_press.takes(&event) {
+            return EventStatus::Captured;
+        }
         match event {
             MouseEvent::CursorMoved {
                 position,
@@ -1389,6 +1416,50 @@ impl<S: 'static> EditorWindow<S> {
             let index = self.pointer.get().and_then(|at| controls.at(at));
             hover.follow(&self.context, index);
         }
+    }
+
+    /// Drags `files` out of the window, if the primary button is held and files are there: the press ends first, as the
+    /// system has the pointer from here on. On Windows it returns once they are dropped, the window drawing meanwhile.
+    fn drag_files(&self, files: Vec<PathBuf>) {
+        #[cfg(target_os = "macos")]
+        let held = self.last_event.is_held();
+        #[cfg(not(target_os = "macos"))]
+        let held = system_drag::is_held();
+        if !held || !self.egui.input(|input| input.pointer.primary_down()) {
+            return;
+        }
+        let files = drag_out::there(files);
+        if files.is_empty() {
+            return;
+        }
+        self.end_press();
+        #[cfg(target_os = "macos")]
+        system_drag::start(&self.window, &self.last_event, &files);
+        #[cfg(not(target_os = "macos"))]
+        system_drag::run(&files);
+    }
+
+    /// Ends the press of the window, whose rest the system keeps: egui gets the release of every button it has held, the
+    /// host that of a press it took, and the pointer is nowhere until it moves in the window again.
+    fn end_press(&self) {
+        let at = self
+            .pointer
+            .get()
+            .or_else(|| self.egui.pointer_latest_pos())
+            .unwrap_or_default();
+        for event in drag_out::releases(&self.egui, at, self.modifiers.get()) {
+            self.push(event);
+        }
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            self.host_press.release(&self.context, button);
+        }
+        self.pointer.set(None);
+        if let Kind::Hosted { hover, .. } = &self.kind {
+            hover.release_all();
+        }
+        self.tell_hover();
+        self.ended_press.end();
+        self.window.request_redraw();
     }
 
     /// Moves the pointer to `position`.

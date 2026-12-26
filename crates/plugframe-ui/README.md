@@ -19,6 +19,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 - widgets bound to parameters, whose changes reach the host as edits
 - zoom, and resizing by the edges within limits
 - the system's menus and file dialogs, and windows and popups beside the editor
+- files dragged out of the editor on macOS and Windows, into the host's tracks or a folder
 - egui's links, which open in the user's browser
 - text fields that show an input method's composition, such as Korean, as it is typed
 - the keys the editor names, while the host's other shortcuts go on working

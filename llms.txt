@@ -121,6 +121,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
   menu of the parameter and for what it does with the one under the pointer; one of several parameters, as an XY pad,
   with `Frame::control_of_several`.
+  Files go out of the editor with `Frame::drag_files`, on macOS and Windows, as onto a host's track; files dropped on an
+  app's window come in as egui's `dropped_files`, and a host keeps those dropped on its own.
 - **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
   `Frame::detached` run an editor's update without a window.
 

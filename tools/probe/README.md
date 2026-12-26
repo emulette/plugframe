@@ -44,7 +44,8 @@ its text as it changes; its About button opens a window beside the host's, its W
 the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a panel over the editor that
 takes Esc and leaves the host the other keys, its Key and Send buttons ask the host to turn the key input and Send on,
 and off again, showing whether it took the request, its Work button works for three seconds with a progress a VST3 host
-shows, and its Menu button a menu of its own in popups outside the editor, with a submenu.
+shows, its Menu button a menu of its own in popups outside the editor, with a submenu, and its strip drags a short WAV
+and a small MIDI file out of it, which it writes to the probe's folder among the user's application data.
 
 ## Building
 
@@ -163,6 +164,14 @@ Every host:
   follow it where the host gives them.
 - Duplicate (CLAP, where the host tells it): duplicate the probe's track at 150% and bypassed; the copy's panel says the
   last state taken back was a duplicate's, and its editor opens at 150%, bypassed.
+- Files dragged out (Pro Tools, Logic, Cubase and REAPER, on macOS and Windows): dragged from the strip of
+  the probe's editor, both files show their icons at the pointer; dropped on a track, or on the empty part of the
+  arrangement, the host brings in half a second of a tone and four notes, or the one of them the track takes; dropped in
+  a folder of the Finder or Explorer, both are copied there. The strip is not shown
+  pressed while the drag goes on.
+- A drag out ended: Esc during it, and a drop where nothing takes the files, bring nothing in and leave the editor
+  usable: the gain's slider follows the next drag, a click on a button clicks it once, and nothing follows the pointer
+  with no button held.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering at
   100% first.
 - About: the About button opens a window to the right of the host's window, as large as the editor's zoom makes it (at

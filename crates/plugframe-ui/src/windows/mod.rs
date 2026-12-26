@@ -3,6 +3,7 @@
 pub(crate) mod accessibility;
 pub(crate) mod clipboard;
 pub(crate) mod dialogs;
+pub(crate) mod drag_out;
 mod errors;
 pub(crate) mod menu;
 pub(crate) mod renderer;

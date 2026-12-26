@@ -8,23 +8,26 @@
 //! size it last asked for, gave it another, or the user dragged it, and whether the host took its last request to turn
 //! the key input or Send on or off. While Move Gain is on, it moves the gain itself. Its first row is a Name field,
 //! typed in with the system's input methods, whose text goes to the log; the system's Hangul font shows a Korean name.
+//! A strip drags two files out of it.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use plugframe::{
-    AuxDirection, FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport,
-    TransportRequest,
+    AuxDirection, FeetFrames, FrameRate, HostNotifier, Layout, Notice, Plugin, Timecode, Transport,
+    TransportRequest, support_folder,
 };
 use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
+use crate::dragged;
 use crate::popup_menu::{self, Menu};
 use crate::seen::{Seen, location_text};
 use crate::work::Work;
 use crate::{
-    BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SEND, SOLO,
+    BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, Probe,
+    SEND, SOLO,
 };
 
 /// The editor's base size in points, its size at 100%.
@@ -302,6 +305,7 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             widgets::toggle(ui, frame, OFFLINE_FAIL);
         });
         ui.horizontal(|ui| asks(ui, shown, frame));
+        dragged::strip(ui, frame, || support_folder::path(Probe::NAME, "Dragged"));
         shown.drawn = report(shown);
         let (analysed, host) = shown.drawn.split_at(1);
         ui.label(&analysed[0]);

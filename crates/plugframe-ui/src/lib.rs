@@ -2,8 +2,10 @@
 //! Windows, OpenGL on Linux), and baseview gives it a view in the host's window, or a window of its own, and its input.
 //! The editor can open windows beside it, and popups outside it that it draws with egui, as its own menus; the system's
 //! menus, which on Linux the editor draws, open over the host's windows, its dialogs ask for files, and egui's links
-//! open in the user's browser. Screen readers see the editor's widgets as egui describes them, and work them, once one
-//! asks for them (VoiceOver on macOS, Narrator on Windows, Orca on Linux).
+//! open in the user's browser. Files go into an app's window as the user drops them on it (egui's `dropped_files`), and
+//! on macOS and Windows out of any of the editor's windows into the host or a folder with `Frame::drag_files`. Screen
+//! readers see the editor's widgets as egui describes them, and work them, once one asks for them (VoiceOver on macOS,
+//! Narrator on Windows, Orca on Linux).
 //!
 //! The host learns which parameter a control in its view sets, for its own menu of it, its own clicks on it and what it
 //! does with the one under the pointer: of the `widgets` on its own, and of a widget an editor draws itself with
@@ -25,6 +27,7 @@ mod accessibility;
 #[cfg(not(target_os = "macos"))]
 mod composition;
 mod controls;
+mod drag_out;
 mod drawing;
 mod edges;
 mod editor;

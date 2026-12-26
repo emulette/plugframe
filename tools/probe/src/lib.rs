@@ -31,6 +31,7 @@
 //! which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log
 //! says on which threads.
 mod analysis;
+mod dragged;
 mod editor;
 mod errors;
 mod popup_menu;
