@@ -624,6 +624,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     .audio
                     .process_host(block, buffers, parameters, transport, mode)
             };
+            if P::GAIN_REDUCTION_METER && block > 0 && outcome != Outcome::NotProcessed {
+                self.reduction.add(self.shared.audio.gain_reduction());
+            }
             // The output channels the processor did not write hold whatever the host left in them: they are silence.
             if frames > 0 && outputs_given {
                 // SAFETY: the host passes `numOutputs` valid buses of `frames` samples, at least one, in an array

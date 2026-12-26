@@ -25,6 +25,9 @@
 //! first value of 0 does not reach the plugin: take every controller as 0 until an event says otherwise. Channel mode
 //! messages, 120 to 127, as All Notes Off, reach it each time the host sends them.
 //!
+//! A plugin with a gain reduction meter (`Plugin::GAIN_REDUCTION_METER`) offers PreSonus' `IGainReductionInfo`, which
+//! hosts read the most of the blocks since they last asked from.
+//!
 //! Export a plugin from its `cdylib` crate with `plugframe_vst3::export!(MyPlugin);`, its type implementing
 //! [`Vst3Plugin`].
 
@@ -41,10 +44,12 @@ mod events;
 mod expressions;
 mod factory;
 mod functions;
+mod gain_reduction;
 #[doc(hidden)]
 pub mod hot_reload;
 mod midi;
 mod parameters;
+mod presonus;
 mod processor;
 mod programs;
 mod replaced;

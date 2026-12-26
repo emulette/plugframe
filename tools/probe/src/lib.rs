@@ -390,7 +390,7 @@ impl Plugin for Probe {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    /// The gain below 0 dB shows in Pro Tools' gain reduction meter.
+    /// The gain below 0 dB shows in the host's gain reduction meter.
     const GAIN_REDUCTION_METER: bool = true;
     /// The input's level and the output's, beside the gain reduction, in Pro Tools' meters.
     const METERS: &'static [Meter] = &[

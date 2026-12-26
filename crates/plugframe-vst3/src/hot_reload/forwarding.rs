@@ -1,4 +1,5 @@
-// Written by gen_forwarding.py beside it, from the vst3 crate's bindings; edit that, not this.
+// Written by gen_forwarding.py beside it, from the vst3 crate's bindings and the interfaces
+// plugframe-vst3 declares; edit that, not this.
 
 #![allow(
     non_snake_case,
@@ -11,8 +12,102 @@ use vst3::Steinberg::Vst::CString;
 use vst3::Steinberg::Vst::ChannelContext::*;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
+use vst3::com_scrape_types::Guid;
+use vst3::{ComPtr, Interface};
 
-use super::{Proxy, ViewProxy};
+use super::{Image, Proxy, ViewProxy};
+use crate::presonus::*;
+
+/// Every interface the shell's component has.
+pub(super) type All = (
+    IComponent,
+    IAudioProcessor,
+    IProcessContextRequirements,
+    IEditController,
+    IUnitInfo,
+    IParameterFunctionName,
+    IInfoListener,
+    IRemapParamID,
+    IMidiMapping,
+    INoteExpressionController,
+    INoteExpressionPhysicalUIMapping,
+    IGainReductionInfo,
+);
+
+/// The interfaces a component may lack, as bits of `OFFERED`.
+pub(super) const OPTIONAL: [Guid; 11] = [
+    IAudioProcessor::IID,
+    IProcessContextRequirements::IID,
+    IEditController::IID,
+    IUnitInfo::IID,
+    IParameterFunctionName::IID,
+    IInfoListener::IID,
+    IRemapParamID::IID,
+    IMidiMapping::IID,
+    INoteExpressionController::IID,
+    INoteExpressionPhysicalUIMapping::IID,
+    IGainReductionInfo::IID,
+];
+
+/// An instance of an image, with each of its interfaces.
+pub(super) struct Instance {
+    /// The copy of the library the instance comes from.
+    pub(super) image: &'static Image,
+    pub(super) component: Option<ComPtr<IComponent>>,
+    pub(super) processor: Option<ComPtr<IAudioProcessor>>,
+    pub(super) context_requirements: Option<ComPtr<IProcessContextRequirements>>,
+    pub(super) controller: Option<ComPtr<IEditController>>,
+    pub(super) unit_info: Option<ComPtr<IUnitInfo>>,
+    pub(super) function_name: Option<ComPtr<IParameterFunctionName>>,
+    pub(super) info_listener: Option<ComPtr<IInfoListener>>,
+    pub(super) remap: Option<ComPtr<IRemapParamID>>,
+    pub(super) midi_mapping: Option<ComPtr<IMidiMapping>>,
+    pub(super) note_expression: Option<ComPtr<INoteExpressionController>>,
+    pub(super) note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
+    pub(super) gain_reduction: Option<ComPtr<IGainReductionInfo>>,
+}
+
+impl Instance {
+    /// The instance of `image` that `component` is, with the interfaces it has.
+    pub(super) fn of(image: &'static Image, component: ComPtr<IComponent>) -> Self {
+        Self {
+            image,
+            processor: component.cast(),
+            context_requirements: component.cast(),
+            controller: component.cast(),
+            unit_info: component.cast(),
+            function_name: component.cast(),
+            info_listener: component.cast(),
+            remap: component.cast(),
+            midi_mapping: component.cast(),
+            note_expression: component.cast(),
+            note_expression_mapping: component.cast(),
+            gain_reduction: component.cast(),
+            component: Some(component),
+        }
+    }
+
+    /// The optional interfaces the instance has, as bits of `OFFERED`.
+    pub(super) fn offered(&self) -> u32 {
+        [
+            self.processor.is_some(),
+            self.context_requirements.is_some(),
+            self.controller.is_some(),
+            self.unit_info.is_some(),
+            self.function_name.is_some(),
+            self.info_listener.is_some(),
+            self.remap.is_some(),
+            self.midi_mapping.is_some(),
+            self.note_expression.is_some(),
+            self.note_expression_mapping.is_some(),
+            self.gain_reduction.is_some(),
+        ]
+        .iter()
+        .enumerate()
+        .filter(|(_, has)| **has)
+        .fold(0, |bits, (bit, _)| bits | (1 << bit))
+    }
+}
 
 impl IComponentTrait for Proxy {
     unsafe fn getControllerClassId(&self, classId: *mut TUID) -> tresult {
@@ -623,6 +718,18 @@ impl INoteExpressionPhysicalUIMappingTrait for Proxy {
         };
         // SAFETY: the instance's own interface, with the host's arguments.
         unsafe { target.getPhysicalUIMapping(busIndex, channel, list) }
+    }
+}
+
+impl IGainReductionInfoTrait for Proxy {
+    unsafe fn getGainReductionValueInDb(&self) -> f64 {
+        let instance = self.hold();
+        let target = instance.gain_reduction.as_ref();
+        let Some(target) = target else {
+            return Default::default();
+        };
+        // SAFETY: the instance's own interface, with the host's arguments.
+        unsafe { target.getGainReductionValueInDb() }
     }
 }
 

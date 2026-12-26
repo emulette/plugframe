@@ -20,7 +20,8 @@ pub use crate::midi2::{PacketReader, PacketWriter, packet_words, write_midi_1_0}
 pub use crate::notifier::Notices;
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
-    RangeShape, aax_meter_type, host_plain, meter_level, range_shape, renders_offline, tail_samples,
+    RangeShape, aax_meter_type, gain_adjustment, host_plain, meter_level, range_shape,
+    renders_offline, tail_samples,
 };
 pub use instance::{Active, Instance, Restored, ValueText};
 pub use kept_editor::KeptEditor;

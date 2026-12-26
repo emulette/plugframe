@@ -26,6 +26,7 @@ Hosts get:
 - the parameters, in a unit for each group, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor
+- the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (PreSonus' `IGainReductionInfo`)
 - the older classes the plugin takes the place of (`IPluginCompatibility`), and where the parameters of each go
   (`IRemapParamID`), as `Vst3Plugin::REPLACES` lists them
 

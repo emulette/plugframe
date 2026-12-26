@@ -45,7 +45,9 @@ use vst3::{Class, ComPtr, ComRef, Interface};
 use crate::Vst3Plugin;
 use crate::enums;
 use crate::events::{Incoming, Outgoing};
+use crate::gain_reduction::ReductionMeter;
 use crate::midi;
+use crate::presonus::IGainReductionInfo;
 use crate::programs;
 use crate::replaced;
 #[cfg(target_os = "linux")]
@@ -138,6 +140,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     /// each as the host last set it or as the processor last got it. For a plugin that takes notes and MIDI, which has
     /// them.
     pub(crate) controllers: Box<[AtomicU64]>,
+    /// The gain reduction the host reads, for a plugin with `GAIN_REDUCTION_METER`.
+    pub(crate) reduction: ReductionMeter,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
     pub(crate) editor: RefCell<Option<Rc<KeptEditor>>>,
@@ -149,7 +153,7 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
 }
 
-/// Every interface the class has, those for notes and MIDI last.
+/// Every interface the class has, those only some plugins offer last.
 type All = (
     IComponent,
     IAudioProcessor,
@@ -162,10 +166,11 @@ type All = (
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
+    IGainReductionInfo,
 );
 
-/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, so
-/// that another is the class it would be without them.
+/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, and
+/// the gain reduction's only for one that shows it, so that another is the class it would be without them.
 pub(crate) struct Interfaces<P>(PhantomData<fn() -> P>);
 
 // SAFETY: the header is `All`'s, and `query` gives `All`'s offsets within it, or none.
@@ -179,6 +184,9 @@ unsafe impl<P: Vst3Plugin> InterfaceList for Interfaces<P> {
             INoteExpressionPhysicalUIMapping::IID,
         ];
         if !P::MIDI_INPUT && midi.contains(iid) {
+            return None;
+        }
+        if !P::GAIN_REDUCTION_METER && *iid == IGainReductionInfo::IID {
             return None;
         }
         All::query(iid)
@@ -231,6 +239,7 @@ impl<P: Vst3Plugin> Component<P> {
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
             outgoing: Mutex::new(Outgoing::new(P::MIDI_OUTPUT)),
             controllers,
+            reduction: ReductionMeter::default(),
             editor: RefCell::new(None),
             notices: RefCell::new(None),
             #[cfg(target_os = "linux")]

@@ -169,7 +169,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// their own. None by default; other crates log only their warnings and errors.
     const LOG_CRATES: &'static [&'static str] = &[];
     /// Whether the plugin shows the host the gain its processor lowers, `Processor::gain_reduction`, in the host's gain
-    /// reduction meter: Pro Tools' in its mixer and inserts, for AAX. Not by default.
+    /// reduction meter: Pro Tools' in its mixer and inserts, for AAX, and that of a VST3 host that reads PreSonus'
+    /// `IGainReductionInfo`, as REAPER does, which gets the most of the blocks since it last asked. Not by default.
     const GAIN_REDUCTION_METER: bool = false;
     /// The meters the plugin shows the host beside `GAIN_REDUCTION_METER`'s, in their order, each of a name and a
     /// `MeterKind`, their values the processor's (`Processor::meters`): Pro Tools' meters in its mixer and on the

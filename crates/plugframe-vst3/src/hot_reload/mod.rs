@@ -26,7 +26,7 @@ use plugframe::wrapper::MainTimer;
 use plugframe::wrapper::hot_reload::{
     HOT_RELOAD_PERIOD, Held, Library, NOTICE_SYMBOL, Notice, Retired, Slot,
 };
-use vst3::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
+use vst3::Steinberg::Vst::ChannelContext::IInfoListenerTrait;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
@@ -35,6 +35,8 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 use crate::errors::SwapError;
 
 mod forwarding;
+
+use forwarding::{All, Instance, OPTIONAL};
 
 pub use plugframe::wrapper::hot_reload::Shell;
 
@@ -396,36 +398,8 @@ impl IPluginFactory3Trait for Factory {
     }
 }
 
-/// The interfaces a component may lack, as bits of `OFFERED`.
-const OPTIONAL: [Guid; 10] = [
-    IAudioProcessor::IID,
-    IProcessContextRequirements::IID,
-    IEditController::IID,
-    IUnitInfo::IID,
-    IParameterFunctionName::IID,
-    IInfoListener::IID,
-    IRemapParamID::IID,
-    IMidiMapping::IID,
-    INoteExpressionController::IID,
-    INoteExpressionPhysicalUIMapping::IID,
-];
 /// The bit of `OFFERED` that says it was noted, as a component without an optional interface would leave it 0.
 const OFFERS_NOTED: u32 = 1 << 31;
-
-/// Every interface the shell's component has.
-type All = (
-    IComponent,
-    IAudioProcessor,
-    IProcessContextRequirements,
-    IEditController,
-    IUnitInfo,
-    IParameterFunctionName,
-    IInfoListener,
-    IRemapParamID,
-    IMidiMapping,
-    INoteExpressionController,
-    INoteExpressionPhysicalUIMapping,
-);
 
 /// The component's interfaces as hosts find them: the first instance's, so that the shell is the class the plugin is.
 struct Interfaces(PhantomData<()>);
@@ -453,23 +427,6 @@ where
     All: MakeHeader<C, W>,
 {
     const HEADER: Self::Header = <All as MakeHeader<C, W>>::HEADER;
-}
-
-/// An instance of an image, with each of its interfaces.
-struct Instance {
-    /// The copy of the library the instance comes from.
-    image: &'static Image,
-    component: Option<ComPtr<IComponent>>,
-    processor: Option<ComPtr<IAudioProcessor>>,
-    context_requirements: Option<ComPtr<IProcessContextRequirements>>,
-    controller: Option<ComPtr<IEditController>>,
-    unit_info: Option<ComPtr<IUnitInfo>>,
-    function_name: Option<ComPtr<IParameterFunctionName>>,
-    info_listener: Option<ComPtr<IInfoListener>>,
-    remap: Option<ComPtr<IRemapParamID>>,
-    midi_mapping: Option<ComPtr<IMidiMapping>>,
-    note_expression: Option<ComPtr<INoteExpressionController>>,
-    note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
 }
 
 // SAFETY: plugframe's component, which VST3 has its host call from the threads it calls a component from; the shell
@@ -500,46 +457,13 @@ impl Instance {
         }
         // SAFETY: the reference the factory took for us.
         let component = unsafe { ComPtr::from_raw(object.cast::<IComponent>()) }?;
-        Some(Self {
-            image,
-            processor: component.cast(),
-            context_requirements: component.cast(),
-            controller: component.cast(),
-            unit_info: component.cast(),
-            function_name: component.cast(),
-            info_listener: component.cast(),
-            remap: component.cast(),
-            midi_mapping: component.cast(),
-            note_expression: component.cast(),
-            note_expression_mapping: component.cast(),
-            component: Some(component),
-        })
+        Some(Self::of(image, component))
     }
 
     fn component(&self) -> &ComPtr<IComponent> {
         self.component
             .as_ref()
             .expect("an instance has its component")
-    }
-
-    /// The optional interfaces the instance has, as bits of `OFFERED`.
-    fn offered(&self) -> u32 {
-        [
-            self.processor.is_some(),
-            self.context_requirements.is_some(),
-            self.controller.is_some(),
-            self.unit_info.is_some(),
-            self.function_name.is_some(),
-            self.info_listener.is_some(),
-            self.remap.is_some(),
-            self.midi_mapping.is_some(),
-            self.note_expression.is_some(),
-            self.note_expression_mapping.is_some(),
-        ]
-        .iter()
-        .enumerate()
-        .filter(|(_, has)| **has)
-        .fold(0, |bits, (bit, _)| bits | (1 << bit))
     }
 
     fn latency(&self) -> Option<u32> {

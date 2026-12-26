@@ -52,6 +52,20 @@ pub fn meter_level(kind: MeterKind, value: f32) -> f32 {
     }
 }
 
+/// The most a gain reduction shows, in decibels: the range of 24-bit audio, past which nothing is left to lower.
+const MOST_REDUCTION_DB: f32 = 144.0;
+
+/// `reduction`, as `Processor::gain_reduction` gives it, as VST3 and CLAP hosts take a change of the gain: in decibels,
+/// below 0 for a gain lowered, 0 for none or a value that is no number, and finite, a gain lowered to nothing at
+/// `MOST_REDUCTION_DB`.
+pub fn gain_adjustment(reduction: f32) -> f64 {
+    if reduction > 0.0 {
+        -f64::from(reduction.min(MOST_REDUCTION_DB))
+    } else {
+        0.0
+    }
+}
+
 /// `plain`, a value of `parameter`, as a format that takes plain values gives it to its host: within the parameter's
 /// bounds, a taper's −∞ at its least, which the parameter reads back as −∞.
 pub fn host_plain(parameter: &Parameter, plain: f64) -> f64 {
@@ -113,6 +127,15 @@ mod tests {
             meter_level(MeterKind::CompressorReduction, f32::INFINITY),
             1.0
         );
+    }
+
+    #[test]
+    fn a_gain_reduction_is_a_finite_change_of_the_gain_never_above_0() {
+        assert_eq!(gain_adjustment(6.0), -6.0);
+        assert_eq!(gain_adjustment(-6.0), 0.0);
+        assert_eq!(gain_adjustment(f32::NAN), 0.0);
+        let silenced = gain_adjustment(f32::INFINITY);
+        assert!(silenced.is_finite() && silenced < gain_adjustment(100.0));
     }
 
     #[test]
