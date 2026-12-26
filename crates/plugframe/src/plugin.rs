@@ -25,6 +25,7 @@ use crate::edits::ParameterEdits;
 use crate::host::Host;
 use crate::layout::{AuxBus, Buses, Layout};
 use crate::meter::Meter;
+use crate::note_expressions::NoteExpressionLane;
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -278,6 +279,15 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// An AU host may map messages to the plugin's parameters, as its MIDI Learn, which then change as by automation; the
     /// processor gets the messages too.
     const MIDI_INPUT: bool = false;
+    /// The note expressions a VST3 host lists for the plugin's notes, in this order; an empty list for none. The other
+    /// formats' hosts do not ask. The seven plugframe names by default.
+    ///
+    /// The host gives, and is given, changes of those listed alone, and turns MPE into the tuning, the brightness and
+    /// the pressure where they are listed. A note's poly pressure and the tuning it starts with, which VST3 says
+    /// without a note expression, come and go whatever is listed. A plugin that lists an expression twice, one without
+    /// a name, one whose default is out of its range, or one of a parameter it has not or hides (`Parameter::hidden`),
+    /// does not build.
+    const NOTE_EXPRESSIONS: &'static [NoteExpressionLane] = &NoteExpressionLane::ALL;
     /// Whether the processor looks over each clip an AAX processing AudioSuite plugin renders before it renders it
     /// (`Processor::scan_clip`): to measure the clip's level or other statistics and process it from its first sample
     /// with them, with Render alone, no Analyze. The clip is read twice, so a plugin that does not scan leaves it off.

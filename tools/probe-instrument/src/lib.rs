@@ -2,7 +2,8 @@
 //! not to learn from. It plays up to `VOICES` notes at once, a new note past them taking the place of the oldest. Its
 //! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 //! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
-//! and its Gain all of it, from the frame a change comes at. It takes a key, which its Key set to Listen adds to the
+//! and its Gain all of it, from the frame a change comes at; a VST3 host lists the two and the probe's own, Note Gain,
+//! a note's own value of Gain. It takes a key, which its Key set to Listen adds to the
 //! output, a mono key to every channel. Its state holds a level, which multiplies the output: the factory preset Soft
 //! halves it, through the bytes the preset keeps beside its values. A state saved while Mark is on is marked: the
 //! plugin refuses to take it back, before any of its parameters is set.
@@ -26,8 +27,8 @@ use std::time::Duration;
 
 use plugframe::{
     Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
-    Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor,
-    Range, Scale, Setup, StateKind, Worker, units,
+    NoteExpressionLane, Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
+    Preset, Processor, Range, Scale, Setup, StateKind, Worker, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -84,6 +85,9 @@ pub const SOFT_LEVEL: f32 = 0.5;
 
 /// How many notes play at once.
 pub const VOICES: usize = 8;
+
+/// The number of the probe's own note expression, a note's own Gain in place of the parameter's.
+pub const NOTE_GAIN: u8 = 0;
 
 /// How often the worker looks for a note, a scale or a chord to log.
 const LOG_INTERVAL: Duration = Duration::from_millis(100);
@@ -230,6 +234,11 @@ impl Plugin for ProbeInstrument {
     ];
     const SIDECHAIN: bool = true;
     const MIDI_INPUT: bool = true;
+    const NOTE_EXPRESSIONS: &'static [NoteExpressionLane] = &[
+        NoteExpressionLane::new(Expression::Volume),
+        NoteExpressionLane::new(Expression::Tuning),
+        NoteExpressionLane::custom(NOTE_GAIN, "Note Gain").with_parameter("gain"),
+    ];
     const VOICES: u32 = VOICES as u32;
 
     type Processor = InstrumentProcessor;
@@ -331,6 +340,8 @@ struct Voice {
     volume: f32,
     /// Its tuning expression, in semitones.
     tuning: f32,
+    /// Its own Gain, a linear gain, once its expression sets it.
+    gain: Option<f32>,
     /// Where its sine is, in turns.
     phase: f64,
     /// When it started, among the notes the processor started: the oldest gives its place to a new note.
@@ -389,6 +400,7 @@ impl InstrumentProcessor {
             velocity: note.velocity,
             volume: 1.0,
             tuning: 0.0,
+            gain: None,
             phase: 0.0,
             started: self.started,
         });
@@ -420,6 +432,10 @@ impl InstrumentProcessor {
                     match expression.kind {
                         Expression::Volume => voice.volume = expression.value,
                         Expression::Tuning => voice.tuning = expression.value,
+                        Expression::Custom(NOTE_GAIN) => {
+                            let db = PARAMETERS[GAIN.index()].plain(f64::from(expression.value));
+                            voice.gain = Some(units::db_to_gain(db) as f32);
+                        }
                         _ => {}
                     }
                 }
@@ -449,14 +465,14 @@ impl InstrumentProcessor {
         }
     }
 
-    /// The voices' sum at the next frame, each advanced by it.
-    fn next(&mut self, level: bool) -> f32 {
+    /// The voices' sum at the next frame, each advanced by it and at `gain`, or its own.
+    fn next(&mut self, level: bool, gain: f32) -> f32 {
         let sample_rate = self.sample_rate;
         self.voices
             .iter_mut()
             .flatten()
             .map(|voice| {
-                let amplitude = voice.velocity * voice.volume;
+                let amplitude = voice.velocity * voice.volume * voice.gain.unwrap_or(gain);
                 if level {
                     return amplitude * (voice.pitch() as f32 + 1.0) / 128.0;
                 }
@@ -489,7 +505,7 @@ impl Processor for InstrumentProcessor {
             }
             // The quiet controller changes the level at its frame.
             let sample =
-                gain * f32::from_bits(self.level.load(Ordering::Relaxed)) * self.next(level);
+                f32::from_bits(self.level.load(Ordering::Relaxed)) * self.next(level, gain);
             for (index, channel) in channels.iter_mut().enumerate() {
                 let keyed = key
                     .get(index.min(key.len().saturating_sub(1)))

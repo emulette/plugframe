@@ -121,7 +121,8 @@ Each type's documentation holds the rest:
   [`units`](https://docs.rs/plugframe/0.3.9/plugframe/units/index.html); values as text:
   [`text`](https://docs.rs/plugframe/0.3.9/plugframe/text/index.html).
 - Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Message.html), a scale's and a chord's
-  events among them; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
+  events among them; [`NoteExpressionLane`](https://docs.rs/plugframe/0.3.9/plugframe/struct.NoteExpressionLane.html), the note
+  expressions a VST3 host lists; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.
 - The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.9/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.9/plugframe/struct.ParameterEdits.html),
   [`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) (whose getters say which formats give what),

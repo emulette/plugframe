@@ -4,7 +4,8 @@ The instrument probe is an instrument, notes in and audio out, to check plugfram
 bundle tests, not to learn from. It plays up to eight notes at once, a new note past them taking the oldest's place. Its
 Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
-from the frame each comes at. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
+from the frame each comes at. A VST3 host lists the two and the probe's own, Note Gain, which is linked to Gain and sets
+the note's own in its place. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
 holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
 the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is set;
 Mark is not automatable. Two MIDI controllers stand for what changes an instrument outside its editor, each turned on by
@@ -55,6 +56,9 @@ Pro Tools (AAX): an instrument plugin on an instrument track, mono and stereo; t
 AudioSuite and no multi-mono. Remote's edit, controller 85, reaches Pro Tools as a touch, a value and a release of the
 Gain: it lights Compare, and with the track's automation in Touch or Latch it writes the Gain's lane. Quiet, controller
 86, marks the session changed.
+
+Cubase and Nuendo (VST3): the note expression inspector lists Volume, Tuning and Note Gain, and no other; a curve of
+Note Gain reads in dB, as Gain does, and changes its note alone.
 
 Cubase (VST3): with a chord track of C and C/E and a scale of C major on it, the log gives the chords as root 0 with
 notes 0x091, the second with bass 4, and the scale as root 0 with notes 0xab5, as the playhead passes each.

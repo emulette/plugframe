@@ -187,7 +187,8 @@ impl NoteExpression {
     }
 }
 
-/// An expression of a single note, in CLAP's ranges, which VST3's note expressions map onto.
+/// An expression of a single note, in CLAP's ranges, which VST3's note expressions map onto. A VST3 host gives those
+/// the plugin lists (`Plugin::NOTE_EXPRESSIONS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Expression {
@@ -205,6 +206,10 @@ pub enum Expression {
     Brightness,
     /// How hard its key is pressed, 0 to 1: MIDI's poly pressure.
     Pressure,
+    /// One of the plugin's own, by the number it gives it (`Plugin::NOTE_EXPRESSIONS`), 0 to 1. From VST3 hosts alone,
+    /// which list the plugin's own beside the others; one a plugin sends is left out in the other formats, which have
+    /// no way to say it.
+    Custom(u8),
 }
 
 impl Expression {
@@ -213,9 +218,12 @@ impl Expression {
         match self {
             Self::Volume => 0.0..=4.0,
             Self::Tuning => -120.0..=120.0,
-            Self::Pan | Self::Vibrato | Self::Expression | Self::Brightness | Self::Pressure => {
-                0.0..=1.0
-            }
+            Self::Pan
+            | Self::Vibrato
+            | Self::Expression
+            | Self::Brightness
+            | Self::Pressure
+            | Self::Custom(_) => 0.0..=1.0,
         }
     }
 }

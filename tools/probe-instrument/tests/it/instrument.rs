@@ -2,8 +2,8 @@
 
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_instrument::{
-    GAIN, KEY, KEY_LISTEN, MARK, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL, REMOTE_CONTROLLER,
-    REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
+    GAIN, KEY, KEY_LISTEN, MARK, NOTE_GAIN, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL,
+    REMOTE_CONTROLLER, REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
 };
 
 use plugframe_test_host::plughost::{
@@ -174,6 +174,29 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
         200..300 => 0.5 * level(72) + level(60),
         300..400 => level(60),
         _ => 0.0,
+    });
+}
+
+pub fn a_note_s_own_gain_takes_the_place_of_the_parameter_s(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        plugframe_test_host::skip("VST3 hosts alone give a plugin's own note expressions");
+    }
+    let mut plugin = instrument(format);
+    // VST3 names the plugin's own past the pressure's id, the first a plugin may have.
+    let kind = ExpressionKind::Custom(100_001 + u32::from(NOTE_GAIN));
+    let own = parameter(GAIN).normalized(-6.0);
+    let played = events(&[
+        Event::new(0, EventData::NoteOn(Note::new(0, 60, 1.0).with_id(7))),
+        Event::new(0, EventData::NoteOn(Note::new(0, 48, 1.0).with_id(8))),
+        Event::new(
+            100,
+            EventData::Expression(NoteExpression::new(0, 60, kind, own).with_id(7)),
+        ),
+    ]);
+    let output = plugin.play_with(Play::new(LENGTH).events(&played)).channels;
+    assert_levels(&output, |frame| match frame {
+        0..100 => level(60) + level(48),
+        _ => level(60) * gain(-6.0) + level(48),
     });
 }
 

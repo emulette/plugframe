@@ -30,6 +30,10 @@ const TESTS: &[Test] = &[
         instrument::note_expressions_shape_the_note_of_their_id,
     ),
     (
+        "a_note_s_own_gain_takes_the_place_of_the_parameter_s",
+        instrument::a_note_s_own_gain_takes_the_place_of_the_parameter_s,
+    ),
+    (
         "mpe_s_bend_tunes_the_notes_of_its_channel_alone",
         instrument::mpe_s_bend_tunes_the_notes_of_its_channel_alone,
     ),

@@ -310,8 +310,9 @@ impl PacketWriter {
 
     /// Gives `give` the packets of `message`, of group 0, each of `packet_words` words with the rest 0. A controller
     /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0's messages of a channel cannot
-    /// say: a scale, a chord, the expressions of volume and vibrato, one of a single note's id, and a channel, key,
-    /// controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48. Allocates nothing.
+    /// say: a scale, a chord, the expressions of volume and vibrato and the plugin's own, one of a single note's id,
+    /// and a channel, key, controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48.
+    /// Allocates nothing.
     pub fn write(&mut self, message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
         let mut send = |opcode: u8, channel: u8, index: u8, extra: u8, value: u32| {
             let head = (MIDI2 as u8) << 4;

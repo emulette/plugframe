@@ -56,12 +56,12 @@ cargo plugframe bundle --hot-reload    # once, then install the bundles as usual
 cargo build -p <package> --lib         # after each change: the plugin in the host takes the new build
 ```
 
-Each instance the host has is swapped for one of the new build, which takes the old one's state, processing set-up
-and editor; the host is told the new latency, tail and parameter names. The swap is not seamless: the audio may click
-at the block where the new build takes over, and an edit made during the swap may be lost. A build that changes what
-the host keeps of the plugin, its parameters' ids, ranges and flags, its buses, MIDI and meters, is not swapped in:
-build the bundle again and load the plugin again in the host. Build the library with the features the bundle was
-built with.
+Each instance the host has is swapped for one of the new build, which takes the old one's state, processing set-up and
+editor; the host is told the new latency, tail, parameter names and note expressions. The swap is not seamless: the
+audio may click at the block where the new build takes over, and an edit made during the swap may be lost. A build that
+changes what the host keeps of the plugin, its parameters' ids, ranges and flags, its buses, MIDI and meters, is not
+swapped in: build the bundle again and load the plugin again in the host. Build the library with the features the bundle
+was built with.
 
 An editor drawn with plugframe-ui shows a badge in a corner, the top right at first, with the generation of the library
 it runs, which stands out for a moment as a new build comes in, and the last build that was not swapped in, with why.

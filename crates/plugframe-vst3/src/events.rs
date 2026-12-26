@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use plugframe::wrapper::to_midi;
 use plugframe::{
-    Chord, Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression, Scale,
+    Chord, Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression,
+    NoteExpressionLane, Scale,
 };
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kCtrlProgramChange, kPitchBend};
@@ -67,11 +68,14 @@ pub(crate) struct Incoming {
     values: Box<[f64]>,
     /// The notes playing that the host gave ids, oldest first: their id, channel and key.
     notes: Vec<(i32, u8, u8)>,
+    /// The note expressions the plugin lists; another's change is left out.
+    lanes: &'static [NoteExpressionLane],
 }
 
 impl Incoming {
-    /// The room a plugin that takes notes and MIDI (`midi_input`) needs; none for another. Allocates.
-    pub(crate) fn new(midi_input: bool) -> Self {
+    /// The room a plugin that takes notes and MIDI (`midi_input`), and the changes of the note expressions `lanes`,
+    /// needs; none for another. Allocates.
+    pub(crate) fn new(midi_input: bool, lanes: &'static [NoteExpressionLane]) -> Self {
         let room = |capacity| if midi_input { capacity } else { 0 };
         Self {
             controllers: Vec::with_capacity(room(MAX_BLOCK_EVENTS)),
@@ -80,6 +84,7 @@ impl Incoming {
                 .map(midi::default_normalized)
                 .collect(),
             notes: Vec::with_capacity(room(KEPT_NOTES)),
+            lanes,
         }
     }
 
@@ -309,7 +314,8 @@ impl Incoming {
                 noteId,
                 value,
             } = unsafe { event.__field0.noteExpressionValue };
-            let kind = expressions::expression(typeId)?;
+            let kind = expressions::expression(typeId)
+                .filter(|&kind| expressions::lists(self.lanes, kind))?;
             let (channel, key) = self.note(noteId)?;
             Message::Expression(
                 NoteExpression::new(channel, key, kind, expression_value(kind, value))
@@ -401,14 +407,18 @@ pub(crate) struct Outgoing {
     /// The id the next note goes out under, unless a note playing has it: each in turn, so that an ended note's is
     /// taken again as late as can be.
     next: i32,
+    /// The note expressions the plugin lists; another's change is left out.
+    lanes: &'static [NoteExpressionLane],
 }
 
 impl Outgoing {
-    /// The room a plugin that sends notes and MIDI (`midi_output`) needs; none for another. Allocates.
-    pub(crate) fn new(midi_output: bool) -> Self {
+    /// The room a plugin that sends notes and MIDI (`midi_output`), and the changes of the note expressions `lanes`,
+    /// needs; none for another. Allocates.
+    pub(crate) fn new(midi_output: bool, lanes: &'static [NoteExpressionLane]) -> Self {
         Self {
             notes: Vec::with_capacity(if midi_output { KEPT_NOTES } else { 0 }),
             next: *SENT_IDS.start(),
+            lanes,
         }
     }
 
@@ -419,7 +429,8 @@ impl Outgoing {
 
     /// Gives `list` the events the processor sent, at their frames: system exclusive data points into `events`, whose
     /// bytes the host reads before the next process call. An event VST3 cannot say is dropped: an expression other than
-    /// pressure of no note playing, and one out of MIDI's range. Allocates nothing.
+    /// pressure that the plugin does not list or that is of no note playing, and one out of MIDI's range. Allocates
+    /// nothing.
     pub(crate) fn send(&mut self, events: Events<'_>, list: ComRef<'_, IEventList>) {
         for event in events {
             self.each(event, |mut event| {
@@ -456,6 +467,11 @@ impl Outgoing {
                 !ends
             }),
             Message::Expression(change) => {
+                if change.kind != Expression::Pressure
+                    && !expressions::lists(self.lanes, change.kind)
+                {
+                    return;
+                }
                 for sent in &self.notes {
                     if sent.is_named(change.id, change.channel, change.key) {
                         say(sent.number);
@@ -1247,7 +1263,12 @@ mod tests {
         ])
         .to_com_ptr::<IEventList>()
         .expect("the class implements the interface it is cast to");
-        let (given, _) = given(&mut Incoming::new(true), None, Some(&events), usize::MAX);
+        let (given, _) = given(
+            &mut Incoming::new(true, &NoteExpressionLane::ALL),
+            None,
+            Some(&events),
+            usize::MAX,
+        );
         assert_eq!(
             given,
             [
@@ -1261,7 +1282,7 @@ mod tests {
 
     #[test]
     fn a_note_s_id_is_kept_while_it_plays_and_its_tuning_follows_it() {
-        let mut incoming = Incoming::new(true);
+        let mut incoming = Incoming::new(true, &NoteExpressionLane::ALL);
         let tuning = crate::expressions::type_id(Expression::Tuning)
             .expect("the note expression is one VST3 hosts give the plugin");
         let expression = |offset| {
@@ -1338,21 +1359,26 @@ mod tests {
         let events = list(vec![live, other])
             .to_com_ptr::<IEventList>()
             .expect("the class implements the interface it is cast to");
-        let mut outgoing = Outgoing::new(true);
+        let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
         let mut given = Vec::new();
         let mut sent = Vec::new();
-        Incoming::new(true).take(None, Some(events.as_com_ref()), &[], |event| {
-            given.push(event.live);
-            outgoing.each(event, |event| sent.push(event.flags));
-            true
-        });
+        Incoming::new(true, &NoteExpressionLane::ALL).take(
+            None,
+            Some(events.as_com_ref()),
+            &[],
+            |event| {
+                given.push(event.live);
+                outgoing.each(event, |event| sent.push(event.flags));
+                true
+            },
+        );
         assert_eq!(given, [true, true, false], "the note, its tuning, its end");
         assert_eq!(sent, [live.flags, live.flags, 0]);
     }
 
     #[test]
     fn controllers_past_a_block_s_room_reach_the_processor_last_which_drops_them() {
-        let mut incoming = Incoming::new(true);
+        let mut incoming = Incoming::new(true, &NoteExpressionLane::ALL);
         let modulation = midi::id(0, 1).expect("the controller has a parameter of its own");
         let volume = midi::id(0, 7).expect("the controller has a parameter of its own");
         // Each point changes its controller's value.
@@ -1399,7 +1425,7 @@ mod tests {
 
     #[test]
     fn a_host_s_hold_points_and_repeated_values_are_no_events() {
-        let mut incoming = Incoming::new(true);
+        let mut incoming = Incoming::new(true, &NoteExpressionLane::ALL);
         let noted: Vec<AtomicU64> = (0..midi::COUNT)
             .filter_map(midi::id_at)
             .map(|id| AtomicU64::new(midi::default_normalized(id).to_bits()))
@@ -1540,7 +1566,7 @@ mod tests {
     #[test]
     fn the_processor_s_scales_chords_and_events_out_of_midi_s_range_are_dropped_and_its_values_kept_within_it()
      {
-        let mut outgoing = Outgoing::new(true);
+        let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
         let mut send = |message| sent(&mut outgoing, &[message]).pop();
         assert!(send(Message::NoteOn(Note::new(16, 60, 1.0))).is_none());
         assert!(send(Message::NoteOff(Note::new(0, 128, 1.0))).is_none());
@@ -1623,13 +1649,21 @@ mod tests {
         let tune = ids.map(|id| change(Expression::Tuning, id));
         let press = ids.map(|id| change(Expression::Pressure, id));
         let off = ids.map(|id| Message::NoteOff(sixty(id)));
-        let sent = sent(&mut Outgoing::new(true), &[on, tune, press, off].concat());
+        let sent = sent(
+            &mut Outgoing::new(true, &NoteExpressionLane::ALL),
+            &[on, tune, press, off].concat(),
+        );
         let numbers: Vec<i32> = sent[..3].iter().map(note_id).collect();
         assert!(numbers.iter().all(|number| SENT_IDS.contains(number)));
         let events = list(sent)
             .to_com_ptr::<IEventList>()
             .expect("the class implements the interface it is cast to");
-        let (given, _) = given(&mut Incoming::new(true), None, Some(&events), usize::MAX);
+        let (given, _) = given(
+            &mut Incoming::new(true, &NoteExpressionLane::ALL),
+            None,
+            Some(&events),
+            usize::MAX,
+        );
         let ids: Vec<Option<u32>> = given
             .iter()
             .map(|(_, message)| match message {
@@ -1647,8 +1681,67 @@ mod tests {
     }
 
     #[test]
+    fn an_expression_the_plugin_does_not_list_neither_comes_nor_goes() {
+        const LANES: &[NoteExpressionLane] = &[
+            NoteExpressionLane::new(Expression::Volume),
+            NoteExpressionLane::custom(2, "Grain"),
+        ];
+        let [volume, grain] = LANES else {
+            unreachable!("two lanes");
+        };
+        let note = Some(7);
+        let own = change(grain.expression(), note);
+        let messages = [
+            Message::NoteOn(sixty(note)),
+            change(Expression::Pan, note),
+            change(volume.expression(), note),
+            change(Expression::Custom(3), note),
+            own,
+            change(Expression::Pressure, note),
+        ];
+        let every = sent(
+            &mut Outgoing::new(true, &NoteExpressionLane::ALL),
+            &messages,
+        );
+        assert_eq!(every.len(), 4, "the plugin's own are not of the seven");
+        let listed = sent(&mut Outgoing::new(true, LANES), &messages);
+        assert_eq!(listed.len(), 4, "neither the pan nor another of its own");
+
+        // What another plugin that lists the seven, and one that lists these, sends this one.
+        for (events, kinds) in [
+            (every, vec![Expression::Volume, Expression::Pressure]),
+            (
+                listed,
+                vec![
+                    Expression::Volume,
+                    Expression::Custom(2),
+                    Expression::Pressure,
+                ],
+            ),
+        ] {
+            let events = list(events)
+                .to_com_ptr::<IEventList>()
+                .expect("the class implements the interface it is cast to");
+            let (given, _) = given(
+                &mut Incoming::new(true, LANES),
+                None,
+                Some(&events),
+                usize::MAX,
+            );
+            let came: Vec<Expression> = given
+                .iter()
+                .filter_map(|(_, message)| match message {
+                    Ok(Message::Expression(expression)) => Some(expression.kind),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(came, kinds);
+        }
+    }
+
+    #[test]
     fn what_a_plugin_sends_without_an_id_is_of_every_note_of_its_key() {
-        let mut outgoing = Outgoing::new(true);
+        let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
         let on = |id| Message::NoteOn(sixty(id));
         let off = |id| Message::NoteOff(sixty(id));
         let press = |id| change(Expression::Pressure, id);
@@ -1740,7 +1833,7 @@ mod tests {
 
     #[test]
     fn a_note_playing_keeps_its_id_to_itself_and_the_oldest_past_the_most_is_forgotten() {
-        let mut outgoing = Outgoing::new(true);
+        let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
         let ends = |outgoing: &mut Outgoing, id| -> Vec<i32> {
             let off = Message::NoteOff(sixty(Some(id)));
             sent(outgoing, &[off]).iter().map(note_id).collect()

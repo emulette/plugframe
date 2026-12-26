@@ -16,6 +16,7 @@ use crate::errors::{NotSetUp, StateNotRestored};
 use crate::hashes::Hashes;
 use crate::layout::{self, Buses, Layout};
 use crate::meter;
+use crate::note_expressions;
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Tail};
@@ -89,7 +90,8 @@ impl<P: Plugin> Instance<P> {
 
     /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values`
     /// sets them, the plugin given its `HostNotifier` and its `ParameterEdits` before. A plugin whose declarations fail
-    /// the checks its build makes, of its parameters, layouts, buses, meters and presets, does not build.
+    /// the checks its build makes, of its parameters, layouts, buses, meters, presets and note expressions, does not
+    /// build.
     pub fn new() -> Self {
         let instance = Self::at_defaults();
         instance.plugin.initial_values(&instance.parameters);
@@ -122,6 +124,7 @@ impl<P: Plugin> Instance<P> {
         const { meter::check(P::METERS) };
         const { curve::check(P::CURVES, P::METERS.len()) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
+        const { note_expressions::check(P::NOTE_EXPRESSIONS, P::PARAMETERS, &Self::IDS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
         let instance = Self {

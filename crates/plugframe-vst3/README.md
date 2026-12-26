@@ -20,8 +20,8 @@ Hosts get:
 - one class that is both the processor and its edit controller
 - the audio buses of the plugin's layouts: an instrument's output alone, none for a MIDI effect
 - event buses for a plugin that takes or sends notes and MIDI, its controllers, pressure and pitch bend as hidden
-  parameters (`IMidiMapping`), and its note expressions, with MPE's pitch bend, CC74 and pressure mapped to the tuning,
-  the brightness and the pressure (`INoteExpressionPhysicalUIMapping`); the
+  parameters (`IMidiMapping`), and the note expressions it lists (`Plugin::NOTE_EXPRESSIONS`), with MPE's pitch bend,
+  CC74 and pressure mapped to the tuning, the brightness and the pressure (`INoteExpressionPhysicalUIMapping`); the
   [crate's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) says how a controller reaches the plugin
 - the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
 - the factory presets as a program list

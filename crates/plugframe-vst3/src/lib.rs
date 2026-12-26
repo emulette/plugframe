@@ -6,12 +6,13 @@
 //! alone, and a MIDI effect no main bus. A key input (`Plugin::SIDECHAIN`) is an auxiliary input bus after the main
 //! input, off until the user picks a key, and each of the plugin's auxiliary inputs and outputs (`Plugin::AUX_INPUTS`,
 //! `Plugin::AUX_OUTPUTS`) an auxiliary bus after those, off until the user routes it. A plugin that takes notes and
-//! MIDI (`Plugin::MIDI_INPUT`) has an event input bus, its note expressions, and a hidden parameter, not automatable,
-//! for each controller, the pressure and the pitch bend of each channel, which hosts send them as (`IMidiMapping`) and
-//! which reach the processor as events: these 2,080 parameters have the ids from 2^31 - 2,080 to 2^31 - 1, controller
-//! `c` of channel `n`, from 0, `2^31 - 2,080 + 130 n + c` (128 the pressure, 129 the pitch bend), and such a plugin one
-//! of whose own parameters' ids falls among them does not build. A host that ignores `kIsHidden` lists them with the
-//! plugin's own. A plugin that sends notes and MIDI (`Plugin::MIDI_OUTPUT`) has an event output bus.
+//! MIDI (`Plugin::MIDI_INPUT`) has an event input bus, the note expressions it lists (`Plugin::NOTE_EXPRESSIONS`), and
+//! a hidden parameter, not automatable, for each controller, the pressure and the pitch bend of each channel, which
+//! hosts send them as (`IMidiMapping`) and which reach the processor as events: these 2,080 parameters have the ids
+//! from 2^31 - 2,080 to 2^31 - 1, controller `c` of channel `n`, from 0, `2^31 - 2,080 + 130 n + c` (128 the pressure,
+//! 129 the pitch bend), and such a plugin one of whose own parameters' ids falls among them does not build. A host that
+//! ignores `kIsHidden` lists them with the plugin's own. A plugin that sends notes and MIDI (`Plugin::MIDI_OUTPUT`) has
+//! an event output bus.
 //!
 //! The notes a plugin sends reach the host under ids plugframe gives them, of the range VST3 leaves to plugins, -10,000
 //! to -1,000, which no note of the host's has; `Note::id` stays the plugin's own name of a note. An expression, poly

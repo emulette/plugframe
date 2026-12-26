@@ -1392,7 +1392,42 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, SwapError> {
             }
         }
     }
+    // SAFETY: as above.
+    if !unsafe { same_note_expressions(old, new) } {
+        flags |= RestartFlags_::kNoteExpressionChanged;
+    }
     Ok(flags as int32)
+}
+
+/// Whether `old` and `new` list the same note expressions, on the first channel of the event input bus, as each
+/// channel's are the same.
+///
+/// # Safety
+///
+/// As `compare`'s.
+unsafe fn same_note_expressions(old: &Instance, new: &Instance) -> bool {
+    let (Some(a), Some(b)) = (&old.note_expression, &new.note_expression) else {
+        return old.note_expression.is_none() && new.note_expression.is_none();
+    };
+    // SAFETY: each instance's own functions, as the caller says.
+    unsafe {
+        let count = a.getNoteExpressionCount(0, 0);
+        count == b.getNoteExpressionCount(0, 0)
+            && (0..count).all(|index| {
+                // SAFETY: zeroed, a note expression's info is all numbers and arrays of them.
+                let mut p: NoteExpressionTypeInfo = std::mem::zeroed();
+                let mut q: NoteExpressionTypeInfo = std::mem::zeroed();
+                a.getNoteExpressionInfo(0, 0, index, &mut p)
+                    == b.getNoteExpressionInfo(0, 0, index, &mut q)
+                    && p.typeId == q.typeId
+                    && p.title == q.title
+                    && p.shortTitle == q.shortTitle
+                    && p.units == q.units
+                    && p.valueDesc.defaultValue == q.valueDesc.defaultValue
+                    && p.associatedParameterId == q.associatedParameterId
+                    && p.flags == q.flags
+            })
+    }
 }
 
 /// Swaps `proxy`'s instance for one of `image`; why not, leaving it as it is, where the new one cannot take its place.
