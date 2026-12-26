@@ -17,6 +17,22 @@ impl fmt::Display for NotSetUp {
 
 impl Error for NotSetUp {}
 
+/// A path asked for in the plugin's folder, or the folder's name, that leads out of where it is joined.
+#[derive(Debug)]
+pub(crate) struct LeadsOut(pub(crate) String);
+
+impl fmt::Display for LeadsOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a path in the plugin's folder is relative, with no root, drive or .. in it: {:?}",
+            self.0
+        )
+    }
+}
+
+impl Error for LeadsOut {}
+
 /// Why a saved state changed nothing of the plugin.
 #[derive(Debug)]
 pub(crate) enum StateNotRestored {
