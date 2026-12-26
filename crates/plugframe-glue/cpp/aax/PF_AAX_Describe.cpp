@@ -327,17 +327,15 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	}
 	for (uint32_t index = 0; index < MeterCount(); index++)
 	{
-		uint32_t type = AAX_eMeterType_Other;
+		PfMeter shown{ AAX_eMeterType_Other, AAX_eMeterOrientation_Default, AAX_eMeterBallisticType_Host };
 		std::array<char, 256> name{};
-		plugframe_meter(index, &type, name.data(), name.size());
+		plugframe_meter(index, &shown, name.data(), name.size());
 		AAX_IPropertyMap* const meter = effect->NewPropertyMap();
 		if (!meter)
 			return AAX_ERROR_NULL_OBJECT;
-		err = meter->AddProperty(AAX_eProperty_Meter_Type, static_cast<AAX_CPropertyValue>(type));
-		// A gain reduction grows from the top, as the gain reduction meter's does.
-		const bool reduction = type == AAX_eMeterType_CLGain || type == AAX_eMeterType_EGGain;
-		err = meter->AddProperty(AAX_eProperty_Meter_Orientation,
-		                         reduction ? AAX_eMeterOrientation_TopRight : AAX_eMeterOrientation_Default);
+		err = meter->AddProperty(AAX_eProperty_Meter_Type, static_cast<AAX_CPropertyValue>(shown.kind));
+		err = meter->AddProperty(AAX_eProperty_Meter_Orientation, static_cast<AAX_CPropertyValue>(shown.orientation));
+		err = meter->AddProperty(AAX_eProperty_Meter_Ballistics, static_cast<AAX_CPropertyValue>(shown.ballistics));
 		err = effect->AddMeterDescription(cPF_FirstMeterID + index, name.data(), meter);
 	}
 	err = outCollection->AddEffect(cPF_EffectID, effect);

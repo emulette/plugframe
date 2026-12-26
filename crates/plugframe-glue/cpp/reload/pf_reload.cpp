@@ -385,14 +385,15 @@ const char* DescriptionChange(PfImage* a, PfImage* b)
 		return "the meters changed";
 	for (uint32_t index = 0; index < meters; ++index)
 	{
-		uint32_t kindA = 0, kindB = 0;
-		const auto nameA = Written([a, index, &kindA](char* text, size_t capacity) {
-			return a->plugframe_meter(index, &kindA, text, capacity);
+		PfMeter shownA{}, shownB{};
+		const auto nameA = Written([a, index, &shownA](char* text, size_t capacity) {
+			return a->plugframe_meter(index, &shownA, text, capacity);
 		});
-		const auto nameB = Written([b, index, &kindB](char* text, size_t capacity) {
-			return b->plugframe_meter(index, &kindB, text, capacity);
+		const auto nameB = Written([b, index, &shownB](char* text, size_t capacity) {
+			return b->plugframe_meter(index, &shownB, text, capacity);
 		});
-		if (kindA != kindB || nameA != nameB)
+		if (shownA.kind != shownB.kind || shownA.orientation != shownB.orientation ||
+		    shownA.ballistics != shownB.ballistics || nameA != nameB)
 			return "the meters changed";
 	}
 	return nullptr;

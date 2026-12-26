@@ -59,25 +59,43 @@ pub fn meter_count<P: plugframe::Plugin>() -> u32 {
     P::METERS.len() as u32
 }
 
-/// Writes the AAX meter type of `P`'s meter at `index` to `kind` and its name into `buffer`, `capacity` bytes,
+/// How an AAX host shows a meter, by AAX's numbers: its type (`AAX_EMeterType`), its orientation
+/// (`AAX_EMeterOrientation`) and its ballistics (`AAX_EMeterBallisticType`), the host's own or, 1, none.
+#[doc(hidden)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PfMeter {
+    pub kind: u32,
+    pub orientation: u32,
+    pub ballistics: u32,
+}
+
+// The layout `plugframe.h` gives it.
+const _: () = assert!(size_of::<PfMeter>() == 12 && std::mem::offset_of!(PfMeter, ballistics) == 8);
+
+/// Writes how an AAX host shows `P`'s meter at `index` to `shown` and its name into `buffer`, `capacity` bytes,
 /// nul-terminated, and gives whether there is one and its name fit, for `export!`.
 ///
 /// # Safety
 ///
-/// `kind` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
+/// `shown` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
 #[doc(hidden)]
 pub unsafe fn meter<P: plugframe::Plugin>(
     index: u32,
-    kind: *mut u32,
+    shown: *mut PfMeter,
     buffer: *mut std::ffi::c_char,
     capacity: usize,
 ) -> bool {
     let Some(meter) = P::METERS.get(index as usize) else {
         return false;
     };
-    if !kind.is_null() {
-        // SAFETY: the caller passes one writable value.
-        unsafe { *kind = plugframe::wrapper::aax_meter_type(meter.kind()) };
+    // SAFETY: the caller passes one writable value or null.
+    if let Some(shown) = unsafe { shown.as_mut() } {
+        *shown = PfMeter {
+            kind: plugframe::wrapper::aax_meter_type(meter.kind()),
+            orientation: plugframe::wrapper::aax_meter_orientation(meter.kind()),
+            ballistics: u32::from(!meter.decays()),
+        };
     }
     // SAFETY: the caller passes `capacity` writable bytes or null.
     unsafe { abi::write_text(meter.name(), buffer, capacity) }
@@ -321,22 +339,22 @@ macro_rules! __export_glue {
             $crate::meter_count::<$plugin>()
         }
 
-        /// Writes the AAX meter type of the plugin's meter at `index` to `kind` and its name into `buffer`,
+        /// Writes how an AAX host shows the plugin's meter at `index` to `shown` and its name into `buffer`,
         /// `capacity` bytes, nul-terminated, and gives whether there is one and its name fit, as the AAX plugin is
         /// described.
         ///
         /// # Safety
         ///
-        /// `kind` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
+        /// `shown` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn plugframe_meter(
             index: u32,
-            kind: *mut u32,
+            shown: *mut $crate::PfMeter,
             buffer: *mut ::std::ffi::c_char,
             capacity: usize,
         ) -> bool {
             // SAFETY: the caller passes one writable value or null, and `capacity` writable bytes or null.
-            unsafe { $crate::meter::<$plugin>(index, kind, buffer, capacity) }
+            unsafe { $crate::meter::<$plugin>(index, shown, buffer, capacity) }
         }
     };
 }

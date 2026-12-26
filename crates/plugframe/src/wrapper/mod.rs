@@ -18,14 +18,14 @@ mod timer;
 
 pub use crate::bypass::{Bypassable, ResetRequest};
 pub use crate::event::{from_midi, to_midi};
-pub use crate::meter::MAX_METERS;
+pub use crate::meter::{MAX_METERS, join as join_meters, rest as rest_meters};
 pub use crate::midi2::{PacketReader, PacketWriter, packet_words, tuned, write_midi_1_0};
 pub use crate::notifier::Notices;
 pub use crate::on_stack::{AuxPointers, OnStack};
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
-    RangeShape, aax_meter_type, gain_adjustment, host_may_write, host_plain, meter_level,
-    range_shape, renders_offline, set_by_host, tail_samples,
+    RangeShape, aax_meter_orientation, aax_meter_type, gain_adjustment, host_may_write, host_plain,
+    meter_level, range_shape, renders_offline, set_by_host, tail_samples,
 };
 pub use instance::{Active, ActiveChannels, Instance, Restored, ValueText};
 pub use kept_editor::KeptEditor;

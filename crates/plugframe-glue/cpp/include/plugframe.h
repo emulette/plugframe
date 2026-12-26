@@ -306,9 +306,17 @@ const uint32_t PF_MAX_METERS = 16;
 /// How many meters the plugin shows the host besides the gain reduction's, without an instance, at most PF_MAX_METERS:
 /// as the AAX plugin is described.
 uint32_t plugframe_meter_count();
-/// Writes the AAX meter type (AAX_EMeterType) of the plugin's meter at index to kind and its name into buffer, capacity
-/// bytes, nul-terminated, without an instance; whether there is one and its name fit.
-bool plugframe_meter(uint32_t index, uint32_t* kind, char* buffer, size_t capacity);
+/// How an AAX host shows a meter, by AAX's numbers: AAX_EMeterType, AAX_EMeterOrientation and AAX_EMeterBallisticType.
+struct PfMeter
+{
+	uint32_t kind;
+	uint32_t orientation;
+	uint32_t ballistics;
+};
+static_assert(sizeof(PfMeter) == 12 && offsetof(PfMeter, ballistics) == 8, "PfMeter is laid out as Rust's");
+/// Writes how an AAX host shows the plugin's meter at index to shown and its name into buffer, capacity bytes,
+/// nul-terminated, without an instance; whether there is one and its name fit.
+bool plugframe_meter(uint32_t index, PfMeter* shown, char* buffer, size_t capacity);
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);

@@ -41,6 +41,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `voices::VoiceAllocator` says which of a synthesizer's voices plays which note: it takes a voice for a note past them, ends notes by id or key, holds those the sustain pedal does and follows a polyphony setting.
 - `Plugin::voices` says how many voices a plugin plays now, as a polyphony setting leaves it, and `Notice::Voices` that it changed: CLAP hosts read it, where they read `Plugin::VOICES` alone.
 - `Plugin::OVERLAPPING_NOTES` tells CLAP hosts that a plugin plays a key again while an earlier note of it sounds, telling the two apart by `Note::id`; an event of the host's for several notes, as a choke of a channel, then reaches each of them.
+- AAX: `MeterKind::GainChange` meters a gain that goes up or down, from the middle of the host's meter, `MeterKind::Phase` the correlation of two channels, and `Meter::without_decay` makes a meter that shows each value as it comes, without the fall a host gives its meters.
 
 ### Changed
 

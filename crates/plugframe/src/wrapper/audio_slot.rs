@@ -587,9 +587,8 @@ impl<T: Processor> AudioSlot<T> {
     }
 
     /// On the audio thread, after `process`: each of the plugin's meters over the block (`Bypassable::meters`), into
-    /// `values`, as many as both have; 0 while processing is not active, or is being set up.
+    /// `values`, as many as both have; `values` stay as they are while processing is not active, or is being set up.
     pub fn meters(&self, values: &mut [f32]) {
-        values.fill(0.0);
         if let Ok(slot) = self.slot.try_borrow()
             && let Some(active) = slot.as_ref()
         {

@@ -51,6 +51,7 @@ use crate::editor::{EditorContext, HostEdits, NoHost, TransportRequest};
 use crate::event::{Event, EventBuffer, Events};
 use crate::host::Host;
 use crate::layout::{Buses, Layout};
+use crate::meter;
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
@@ -474,11 +475,15 @@ impl<P: Plugin> TestHost<P> {
             .map_or(0.0, |(active, _)| active.gain_reduction())
     }
 
-    /// Each of the plugin's meters (`Plugin::METERS`) over the last block, in their order, as the host reads them: the
-    /// most of the block's parts heard; all 0 while the instance is not active.
+    /// Each of the plugin's meters (`Plugin::METERS`) over the last block, in their order, as `Processor::meters` gives
+    /// them, the block's parts heard joined as it says; all at rest while the instance is not active.
     pub fn meters(&self) -> Vec<f32> {
         self.active.borrow().as_ref().map_or_else(
-            || vec![0.0; P::METERS.len()],
+            || {
+                let mut meters = vec![0.0; P::METERS.len()];
+                meter::rest(P::METERS, &mut meters);
+                meters
+            },
             |(active, _)| active.meters().to_vec(),
         )
     }

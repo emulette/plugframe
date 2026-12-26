@@ -530,7 +530,7 @@ impl<P: Plugin> Instance<P> {
             active = active.with_aux(P::AUX_INPUTS, P::AUX_OUTPUTS);
         }
         if !P::METERS.is_empty() {
-            active = active.with_meters(P::METERS.len());
+            active = active.with_meters(P::METERS);
         }
         // A role that renders offline has no automation to line up with: its bypass is on or off for the whole render.
         if !wrapper::renders_offline(prepared.role) {

@@ -552,10 +552,15 @@ impl Plugin for Probe {
     const PRESETS: &'static [Preset] = &PRESETS;
     /// The gain below 0 dB shows in the host's gain reduction meter.
     const GAIN_REDUCTION_METER: bool = true;
-    /// The input's level and the output's, beside the gain reduction, in Pro Tools' meters.
+    /// The input's level and the output's, beside the gain reduction, in Pro Tools' meters, how far the gain changes
+    /// either, up or down, the correlation of the output's first two channels, and the output's level again as it is,
+    /// without the fall of Pro Tools' meters.
     const METERS: &'static [Meter] = &[
         Meter::new("Input", MeterKind::Input),
         Meter::new("Output", MeterKind::Output),
+        Meter::new("Gain Change", MeterKind::GainChange),
+        Meter::new("Correlation", MeterKind::Phase),
+        Meter::new("Output, No Fall", MeterKind::Output).without_decay(),
     ];
     /// A bell of the gain at the frequency, and a compressor of `CURVE_RATIO` over the threshold: what an equalizer and
     /// a compressor with these parameters would show, though the probe is neither.
@@ -640,6 +645,8 @@ impl Plugin for Probe {
             reduction: 0.0,
             input_peak: 0.0,
             output_peak: 0.0,
+            gain_change: 0.0,
+            correlation: 1.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
             edits: self.edits.get().cloned().unwrap_or_default(),
@@ -839,6 +846,14 @@ impl ClapPlugin for Probe {
 /// How long the gain takes to move to a new value.
 pub const RAMP_SECONDS: f64 = 0.01;
 
+/// The correlation of `left` and `right`, from -1 to 1; not a number where either is silent.
+fn correlation(left: &[f32], right: &[f32]) -> f32 {
+    let product = |one: &[f32], other: &[f32]| -> f32 {
+        one.iter().zip(other).map(|(one, other)| one * other).sum()
+    };
+    product(left, right) / (product(left, left) * product(right, right)).sqrt()
+}
+
 /// The gain, ramped, through a delay line as long as the latency it was made with, then Echo, then Solo.
 pub struct GainProcessor {
     gain: Smoothed,
@@ -857,6 +872,11 @@ pub struct GainProcessor {
     /// The input's peak in the last block, as the delay line took it, and the output's.
     input_peak: f32,
     output_peak: f32,
+    /// How far from 0 dB the gain went in the last block, up or down, in decibels.
+    gain_change: f32,
+    /// The correlation of the output's first two channels in the last block: 1 for one channel, and not a number for
+    /// silence.
+    correlation: f32,
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
@@ -960,11 +980,12 @@ impl Processor for GainProcessor {
             position = next;
         }
         let channels = block.channels();
-        let mut lowest = 1.0f32;
+        let (mut lowest, mut highest) = (1.0f32, 1.0f32);
         let (mut input_peak, mut output_peak) = (0.0f32, 0.0f32);
         for frame in 0..frames {
             let gain = self.gain.advance();
             lowest = lowest.min(gain);
+            highest = highest.max(gain);
             let next = (self.position + 1) % slots;
             for (index, (line, channel)) in
                 self.lines.iter_mut().zip(channels.iter_mut()).enumerate()
@@ -986,6 +1007,16 @@ impl Processor for GainProcessor {
             self.echo_position = (self.echo_position + 1) % echo_slots;
         }
         self.reduction = -units::gain_to_db(f64::from(lowest)) as f32;
+        let raised = units::gain_to_db(f64::from(highest)) as f32;
+        self.gain_change = if raised > self.reduction {
+            raised
+        } else {
+            -self.reduction
+        };
+        self.correlation = match channels {
+            [left, right, ..] => correlation(left, right),
+            _ => 1.0,
+        };
         (self.input_peak, self.output_peak) = (input_peak, output_peak);
         // Silence's decibels are none; its peak is the least.
         let peak = f64::from(output_peak.max(f32::MIN_POSITIVE));
@@ -998,7 +1029,13 @@ impl Processor for GainProcessor {
     }
 
     fn meters(&self, values: &mut [f32]) {
-        values.copy_from_slice(&[self.input_peak, self.output_peak]);
+        values.copy_from_slice(&[
+            self.input_peak,
+            self.output_peak,
+            self.gain_change,
+            self.correlation,
+            self.output_peak,
+        ]);
     }
 
     fn scan_clip(&mut self, channels: &[&[f32]], _key: Option<&[&[f32]]>) {
@@ -1090,6 +1127,30 @@ mod tests {
     use plugframe::{Layout, ProcessMode, Transport};
 
     use super::*;
+
+    #[test]
+    fn the_meters_read_the_gain_either_way_and_the_correlation_of_the_output() {
+        let host = TestHost::<Probe>::new();
+        host.activate(48_000.0, 64, ProcessMode::Realtime).unwrap();
+        let play = |gain: f64, right: f32| {
+            host.parameters().set_value(GAIN, gain);
+            for _ in 0..100 {
+                host.process(
+                    &mut [&mut [0.5; 64], &mut [0.5 * right; 64]],
+                    Transport::default(),
+                );
+            }
+            let meters = host.meters();
+            assert_eq!(meters[1], meters[4], "the output's, twice");
+            (meters[2], meters[3])
+        };
+        let near = |(change, correlation): (f32, f32), expected: (f32, f32)| {
+            assert!((change - expected.0).abs() < 0.01, "{change}");
+            assert!((correlation - expected.1).abs() < 0.01, "{correlation}");
+        };
+        near(play(6.0, 1.0), (6.0, 1.0));
+        near(play(-6.0, -1.0), (-6.0, -1.0));
+    }
 
     #[test]
     fn a_run_s_end_sets_the_gain_through_the_context_outside_the_editor() {

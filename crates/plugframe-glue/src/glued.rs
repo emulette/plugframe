@@ -764,15 +764,14 @@ impl<P: Plugin> Glued for Glue<P> {
     fn meter_levels(&self, levels: &mut [f32]) {
         let count = levels.len().min(P::METERS.len());
         let levels = &mut levels[..count];
-        levels.fill(0.0);
+        wrapper::rest_meters(P::METERS, levels);
         self.try_further(|further| {
             self.audio.meters(levels);
             for slot in further.iter().flat_map(|further| &further.slots) {
                 let mut own = [0.0; MAX_METERS];
+                wrapper::rest_meters(P::METERS, &mut own);
                 slot.meters(&mut own);
-                for (level, own) in levels.iter_mut().zip(own) {
-                    *level = level.max(own);
-                }
+                wrapper::join_meters(P::METERS, levels, &own);
             }
         });
         for (level, meter) in levels.iter_mut().zip(P::METERS) {

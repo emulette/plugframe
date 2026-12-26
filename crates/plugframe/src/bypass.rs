@@ -40,6 +40,7 @@ use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
 use crate::event::{Event, EventBuffer, Events, Message, Note};
 use crate::layout::{AuxBus, MAX_AUX, MAX_CHANNELS};
+use crate::meter::{self, Meter};
 use crate::on_stack::{AUX_CHANNELS, OnStack};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -263,8 +264,9 @@ pub struct Bypassable<T: Processor> {
     reduction: f32,
     /// Whether the processor could not process a part of the last block that was not bypassed (`Block::fail`).
     failed: bool,
-    /// The most each of the plugin's meters read over the last block's parts processed unbypassed, and the room their
-    /// values for one part are read into.
+    /// The plugin's meters, what each read over the last block's parts processed unbypassed, joined as its kind says,
+    /// and the room their values for one part are read into.
+    metered: &'static [Meter],
     meters: Vec<f32>,
     part_meters: Vec<f32>,
     /// The key input's channels for the next block, as `hold_key` copied them.
@@ -486,6 +488,7 @@ impl<T: Processor> Bypassable<T> {
             transports: Vec::with_capacity(TRANSPORTS),
             reduction: 0.0,
             failed: false,
+            metered: &[],
             meters: Vec::new(),
             part_meters: Vec::new(),
             key: vec![vec![0.0; max_frames]; key_channels.min(MAX_CHANNELS)],
@@ -556,11 +559,12 @@ impl<T: Processor> Bypassable<T> {
         self
     }
 
-    /// The processor read for `count` meters after each part of a block (`meters`). Allocates; make it before processing
-    /// starts.
-    pub(crate) fn with_meters(mut self, count: usize) -> Self {
-        self.meters = vec![0.0; count];
-        self.part_meters = vec![0.0; count];
+    /// The processor read for `meters` after each part of a block. Allocates; make it before processing starts.
+    pub(crate) fn with_meters(mut self, meters: &'static [Meter]) -> Self {
+        self.metered = meters;
+        self.meters = vec![0.0; meters.len()];
+        self.part_meters = vec![0.0; meters.len()];
+        meter::rest(meters, &mut self.meters);
         self
     }
 
@@ -1085,11 +1089,9 @@ impl<T: Processor> Bypassable<T> {
                 self.failed |= failed;
                 self.reduction = self.reduction.max(self.processor.gain_reduction());
                 if !self.meters.is_empty() {
-                    self.part_meters.fill(0.0);
+                    meter::rest(self.metered, &mut self.part_meters);
                     self.processor.meters(&mut self.part_meters);
-                    for (most, &part) in self.meters.iter_mut().zip(&self.part_meters) {
-                        *most = most.max(part);
-                    }
+                    meter::join(self.metered, &mut self.meters, &self.part_meters);
                 }
             }
             if let Some(output) = &mut self.output {
@@ -1177,7 +1179,7 @@ impl<T: Processor> Bypassable<T> {
             .sort_unstable_by_key(|change| (change.frame, change.order));
         self.reduction = 0.0;
         self.failed = false;
-        self.meters.fill(0.0);
+        meter::rest(self.metered, &mut self.meters);
         self.progress = Progress {
             starts_over,
             transport: *transport,
@@ -1360,9 +1362,9 @@ impl<T: Processor> Bypassable<T> {
         self.failed
     }
 
-    /// Each of the plugin's meters over the last block, as `Processor::meters` gives them: the most of the block's
-    /// parts, 0 for the parts processed while bypassed, which take the plugin out of the signal. None for a plugin
-    /// without meters.
+    /// Each of the plugin's meters over the last block, as `Processor::meters` gives them, the block's parts joined as
+    /// the meter's kind says, and at rest for the parts processed while bypassed, which take the plugin out of the
+    /// signal. None for a plugin without meters.
     pub fn meters(&self) -> &[f32] {
         &self.meters
     }
@@ -1412,6 +1414,7 @@ impl<T: Processor> Bypassable<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meter::MeterKind;
     use crate::parameter::Parameter;
 
     const LIST: [Parameter; 0] = [];
@@ -1653,6 +1656,8 @@ mod tests {
     }
 
     /// Lowers the gain by as many decibels as its level reads, in each part.
+    /// Its meters are the reduction, one it leaves, how far the level is above 30, and a correlation, which falls from 1
+    /// at 0 to -1 at 100.
     struct Reducing(f32);
 
     impl Processor for Reducing {
@@ -1668,14 +1673,23 @@ mod tests {
 
         fn meters(&self, values: &mut [f32]) {
             values[0] = self.0;
+            values[2] = self.0 - 30.0;
+            values[3] = 1.0 - self.0 / 50.0;
         }
     }
 
     #[test]
-    fn a_block_s_meters_are_the_most_of_its_parts_heard() {
+    fn a_block_s_meters_join_its_parts_heard_as_their_kinds_say() {
+        const METERS: [Meter; 5] = [
+            Meter::new("Reduction", MeterKind::CompressorReduction),
+            Meter::new("Left", MeterKind::Output),
+            Meter::new("Change", MeterKind::GainChange),
+            Meter::new("Phase", MeterKind::Phase),
+            Meter::new("Phase Left", MeterKind::Phase),
+        ];
         let parameters = Parameters::new(&LEVEL);
         let mut processor =
-            Bypassable::new(Reducing(0.0), 1, 0, 0, 64, 48_000.0, false).with_meters(2);
+            Bypassable::new(Reducing(0.0), 1, 0, 0, 64, 48_000.0, false).with_meters(&METERS);
         let play = |processor: &mut Bypassable<Reducing>| {
             let mut samples = [0.0; 32];
             process(processor, &mut [samples.as_mut_slice()], &parameters);
@@ -1684,13 +1698,15 @@ mod tests {
         processor.change_at(&parameters, 0, 0, 0.25);
         processor.change_at(&parameters, 0, 10, 0.5);
         processor.change_at(&parameters, 0, 20, 0.1);
-        // The second meter, which the processor leaves, at 0.
-        assert_eq!(play(&mut processor), [50.0, 0.0]);
-        assert_eq!(play(&mut processor), [10.0, 0.0], "each block's own");
+        // The second meter and the last, which the processor leaves, at rest.
+        assert_eq!(play(&mut processor), [50.0, 0.0, 20.0, 0.0, 1.0]);
+        let last = play(&mut processor);
+        assert_eq!(last[..3], [10.0, 0.0, -20.0], "each block's own");
+        assert!((last[3] - 0.8).abs() < 1e-6, "{last:?}");
         processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
         assert_eq!(
             play(&mut processor),
-            [0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0, 1.0],
             "a bypassed block's is not heard"
         );
     }

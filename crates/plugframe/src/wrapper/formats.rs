@@ -25,7 +25,8 @@ pub fn renders_offline(role: Role) -> bool {
     }
 }
 
-/// AAX's meter type (`AAX_EMeterType`) of a meter of `kind`, which the glue's C ABI gives as its `PF_METER_*`.
+/// AAX's meter type (`AAX_EMeterType`) of a meter of `kind`. A change of the gain is of another type than a reduction's,
+/// whose scale a host turns round.
 pub fn aax_meter_type(kind: MeterKind) -> u32 {
     match kind {
         MeterKind::Input => 0,
@@ -33,24 +34,35 @@ pub fn aax_meter_type(kind: MeterKind) -> u32 {
         MeterKind::CompressorReduction => 2,
         MeterKind::GateReduction => 3,
         MeterKind::Analysis => 4,
-        MeterKind::Other => 5,
+        MeterKind::Other | MeterKind::GainChange | MeterKind::Phase => 5,
+    }
+}
+
+/// AAX's orientation (`AAX_EMeterOrientation`) of a meter of `kind`: a level from the bottom, a gain reduction from the
+/// top, as the gain reduction meter's, a change of the gain from the centre, and a correlation as a phase meter's dot.
+pub fn aax_meter_orientation(kind: MeterKind) -> u32 {
+    match kind {
+        MeterKind::Input | MeterKind::Output | MeterKind::Analysis | MeterKind::Other => 0,
+        MeterKind::CompressorReduction | MeterKind::GateReduction => 1,
+        MeterKind::GainChange => 2,
+        MeterKind::Phase => 3,
     }
 }
 
 /// A meter's value, as `Processor::meters` gives it for `kind`, as a host's meter takes it, from 0 for none to 1 for
-/// full: a level as it is, and a gain reduction as 1 less the gain, as Pro Tools takes them.
+/// full: a level as it is, a gain reduction as 1 less the gain, as Pro Tools takes them, a change of the gain from 0.5
+/// for none by half of what a reduction as far takes, up or down, and a correlation from 0 for -1. A value that is no
+/// number is the meter's at rest.
 pub fn meter_level(kind: MeterKind, value: f32) -> f32 {
+    let value = if value.is_nan() { kind.rest() } else { value };
+    let lowered = |decibels: f32| 1.0 - 10f32.powf(-decibels / 20.0);
     let level = match kind {
         MeterKind::Input | MeterKind::Output | MeterKind::Analysis | MeterKind::Other => value,
-        MeterKind::CompressorReduction | MeterKind::GateReduction => {
-            1.0 - 10f32.powf(-value / 20.0)
-        }
+        MeterKind::CompressorReduction | MeterKind::GateReduction => lowered(value),
+        MeterKind::GainChange => 0.5 + 0.5 * lowered(value.abs()).copysign(value),
+        MeterKind::Phase => (value + 1.0) / 2.0,
     };
-    if level.is_nan() {
-        0.0
-    } else {
-        level.clamp(0.0, 1.0)
-    }
+    level.clamp(0.0, 1.0)
 }
 
 /// The most a gain reduction shows, in decibels: the range of 24-bit audio, past which nothing is left to lower.
@@ -144,6 +156,22 @@ mod tests {
             meter_level(MeterKind::CompressorReduction, f32::INFINITY),
             1.0
         );
+    }
+
+    #[test]
+    fn a_change_of_the_gain_shows_from_the_middle_and_a_correlation_from_opposite_to_the_same() {
+        let change = |decibels| meter_level(MeterKind::GainChange, decibels);
+        assert_eq!(change(0.0), 0.5);
+        assert_eq!(change(f32::NAN), 0.5);
+        // 6 dB down or up: half of half the scale, near enough.
+        assert!((change(-6.0206) - 0.25).abs() < 1e-4);
+        assert!((change(6.0206) - 0.75).abs() < 1e-4);
+        assert_eq!(change(f32::NEG_INFINITY), 0.0);
+        assert_eq!(change(f32::INFINITY), 1.0);
+        let phase = |correlation| meter_level(MeterKind::Phase, correlation);
+        assert_eq!([phase(-1.0), phase(0.0), phase(1.0)], [0.0, 0.5, 1.0]);
+        assert_eq!([phase(-2.0), phase(2.0)], [0.0, 1.0]);
+        assert_eq!(phase(f32::NAN), 1.0, "silence, which has none");
     }
 
     #[test]

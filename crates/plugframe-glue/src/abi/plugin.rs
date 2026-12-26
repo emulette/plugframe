@@ -2155,7 +2155,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Meters its output's peak, and a gate's reduction of 6 dB, half the gain.
+    /// Meters its output's peak, and a gate's reduction of 6 dB, half the gain, and leaves a change of the gain and a
+    /// correlation at rest.
     struct Metered;
 
     impl Plugin for Metered {
@@ -2166,6 +2167,8 @@ pub(crate) mod tests {
         const METERS: &'static [plugframe::Meter] = &[
             plugframe::Meter::new("Output", plugframe::MeterKind::Output),
             plugframe::Meter::new("Gate", plugframe::MeterKind::GateReduction),
+            plugframe::Meter::new("Change", plugframe::MeterKind::GainChange),
+            plugframe::Meter::new("Phase", plugframe::MeterKind::Phase).without_decay(),
         ];
         type Processor = Peak;
 
@@ -2193,7 +2196,7 @@ pub(crate) mod tests {
         fn reset(&mut self) {}
 
         fn meters(&self, values: &mut [f32]) {
-            values.copy_from_slice(&[self.0, 6.0206]);
+            values[..2].copy_from_slice(&[self.0, 6.0206]);
         }
 
         fn gain_reduction(&self) -> f32 {
@@ -2204,7 +2207,28 @@ pub(crate) mod tests {
     #[test]
     fn each_meter_is_described_and_read_after_a_block_as_a_host_takes_it() {
         let mut name = [0 as std::ffi::c_char; 8];
-        assert_eq!(crate::meter_count::<Metered>(), 2);
+        assert_eq!(crate::meter_count::<Metered>(), 4);
+        // AAX's types, orientations and ballistics: an output's from the bottom; a gate's from the top; one from the
+        // centre; and a phase's dot without decay.
+        for (index, (kind, orientation, ballistics)) in [(1, 0, 0), (3, 1, 0), (5, 2, 0), (5, 3, 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut shown = crate::PfMeter {
+                kind: 9,
+                orientation: 9,
+                ballistics: 9,
+            };
+            // SAFETY: `shown` is writable, and `name` holds 8 writable bytes.
+            assert!(unsafe {
+                crate::meter::<Metered>(index as u32, &mut shown, name.as_mut_ptr(), name.len())
+            });
+            assert_eq!(
+                (shown.kind, shown.orientation, shown.ballistics),
+                (kind, orientation, ballistics),
+                "meter {index}"
+            );
+        }
         // SAFETY: `name` holds 8 writable bytes.
         unsafe {
             assert!(crate::meter::<Metered>(
@@ -2214,7 +2238,7 @@ pub(crate) mod tests {
                 name.len()
             ));
             assert!(!crate::meter::<Metered>(
-                2,
+                4,
                 ptr::null_mut(),
                 name.as_mut_ptr(),
                 name.len()
@@ -2224,12 +2248,18 @@ pub(crate) mod tests {
         assert_eq!(unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }, c"Gate");
         let input = [0.5f32, -0.75, 0.25, 0.0];
         let mut output = [0.0f32; 4];
-        // The third value is past the plugin's meters, and left as it is.
-        let mut levels = [9.0f32; 3];
+        // The last value is past the plugin's meters, and left as it is.
+        let mut levels = [9.0f32; 5];
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
-        // buffer holds the block's 4 frames, and `levels` 3 values.
+        // buffer holds the block's 4 frames, and `levels` 5 values.
         unsafe {
             let plugin = new::<Metered>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_meter_levels(plugin, levels.as_mut_ptr(), 4);
+            assert_eq!(
+                levels,
+                [0.0, 0.0, 0.5, 1.0, 9.0],
+                "at rest while not set up"
+            );
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
@@ -2253,7 +2283,7 @@ pub(crate) mod tests {
                 0,
                 transport(),
             );
-            plugframe_meter_levels(plugin, levels.as_mut_ptr(), 3);
+            plugframe_meter_levels(plugin, levels.as_mut_ptr(), 5);
             assert_eq!(
                 plugframe_gain_reduction_level(plugin),
                 0.0,
@@ -2262,7 +2292,7 @@ pub(crate) mod tests {
             plugframe_free(plugin);
         }
         assert_eq!(levels[0], 0.75);
-        assert_eq!(levels[2], 9.0);
+        assert_eq!(levels[2..], [0.5, 1.0, 9.0]);
     }
 
     #[test]

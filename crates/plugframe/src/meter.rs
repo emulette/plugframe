@@ -7,12 +7,26 @@
 pub struct Meter {
     name: &'static str,
     kind: MeterKind,
+    decays: bool,
 }
 
 impl Meter {
     /// A meter named `name`, as hosts show it to the user, of `kind`.
     pub const fn new(name: &'static str, kind: MeterKind) -> Self {
-        Self { name, kind }
+        Self {
+            name,
+            kind,
+            decays: true,
+        }
+    }
+
+    /// Shows each value as it comes, without the fall a host gives its meters.
+    #[must_use]
+    pub const fn without_decay(self) -> Self {
+        Self {
+            decays: false,
+            ..self
+        }
     }
 
     /// The meter's name, as hosts show it to the user.
@@ -23,6 +37,11 @@ impl Meter {
     /// What the meter measures.
     pub const fn kind(&self) -> MeterKind {
         self.kind
+    }
+
+    /// Whether the host lets the meter fall as it does its own: unless it is `without_decay`.
+    pub const fn decays(&self) -> bool {
+        self.decays
     }
 }
 
@@ -44,6 +63,66 @@ pub enum MeterKind {
     Analysis,
     /// Anything else the plugin measures, from 0 to 1.
     Other,
+    /// How far the plugin changes the gain, up or down, over the block, in decibels: 6 for a gain 6 dB up, -6 for one
+    /// 6 dB down, 0 for none; of a block with both, the one farther from none. As a compressor's that also raises. The
+    /// host's meter shows it from its middle, up or down.
+    GainChange,
+    /// The correlation of two channels, from -1, opposite, to 1, the same: the least over the block. One that is no
+    /// number, as silence has none, shows as 1.
+    Phase,
+}
+
+impl MeterKind {
+    /// What a meter of the kind reads while the plugin changes and measures nothing, as over a bypassed block.
+    pub(crate) fn rest(self) -> f32 {
+        match self {
+            MeterKind::Input
+            | MeterKind::Output
+            | MeterKind::CompressorReduction
+            | MeterKind::GateReduction
+            | MeterKind::Analysis
+            | MeterKind::Other
+            | MeterKind::GainChange => 0.0,
+            MeterKind::Phase => 1.0,
+        }
+    }
+
+    /// What a meter of the kind reads over two parts of a block, or two groups of channels, that read `one` and
+    /// `other`: the most, but of `GainChange` the one farther from none, and of `Phase` the least. One that is no
+    /// number leaves the other.
+    pub(crate) fn joined(self, one: f32, other: f32) -> f32 {
+        match self {
+            MeterKind::Input
+            | MeterKind::Output
+            | MeterKind::CompressorReduction
+            | MeterKind::GateReduction
+            | MeterKind::Analysis
+            | MeterKind::Other => one.max(other),
+            MeterKind::GainChange => {
+                if one.is_nan() || other.abs() > one.abs() {
+                    other
+                } else {
+                    one
+                }
+            }
+            MeterKind::Phase => one.min(other),
+        }
+    }
+}
+
+/// Puts each of `values`, one for each of `meters`, at its meter's rest.
+pub fn rest(meters: &[Meter], values: &mut [f32]) {
+    for (value, meter) in values.iter_mut().zip(meters) {
+        *value = meter.kind.rest();
+    }
+}
+
+/// Joins to each of `values`, one for each of `meters`, what another part of the block or another group of channels
+/// read, `others`, as its meter's kind says.
+pub fn join(meters: &[Meter], values: &mut [f32], others: &[f32]) {
+    for ((value, &other), meter) in values.iter_mut().zip(others).zip(meters) {
+        *value = meter.kind.joined(*value, other);
+    }
 }
 
 /// The most meters a plugin shows.
@@ -79,6 +158,19 @@ mod tests {
     fn named_meters_up_to_the_most_pass() {
         check(&[]);
         check(&[LEVEL; MAX_METERS]);
+    }
+
+    #[test]
+    fn a_part_that_reads_no_number_leaves_what_the_others_read() {
+        for kind in [
+            MeterKind::Output,
+            MeterKind::CompressorReduction,
+            MeterKind::GainChange,
+            MeterKind::Phase,
+        ] {
+            assert_eq!(kind.joined(-0.5, f32::NAN), -0.5, "{kind:?}");
+            assert_eq!(kind.joined(f32::NAN, -0.5), -0.5, "{kind:?}");
+        }
     }
 
     #[test]

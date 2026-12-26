@@ -228,6 +228,10 @@ Pro Tools (AAX, Pro Tools Developer):
   bypassed or at 0 dB and above.
 - Meters: the insert's meters show Input and Output beside Gain Reduction; with the gain at -6 dB, Output reads half
   of Input, and with Solo on a speaker the track lacks, Output reads nothing while Input goes on.
+- Kinds of meters: on the insert, in the mixer and on a control surface, Gain Change stands at its middle at 0 dB, below
+  it at -6 dB and above it at +6 dB, by as much; Correlation reads its most for the same signal on both channels, its
+  least with one of them inverted, and its middle for noise of its own on each; Output, No Fall drops at once as the
+  sound stops, where Output falls as the host's meters do. Note how each shows on which.
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the
   clip's end in it, where it overlaps the clip after; with a lookahead too, the render stays aligned and no longer. The
   log names its processing Offline from the first render on.

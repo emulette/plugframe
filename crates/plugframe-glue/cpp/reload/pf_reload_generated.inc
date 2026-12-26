@@ -23,7 +23,7 @@ struct PfImage {
 	uint32_t (*plugframe_aux_buses)(bool input, uint32_t* layouts, uint32_t capacity);
 	bool (*plugframe_aux_name)(bool input, uint32_t index, char* buffer, size_t capacity);
 	uint32_t (*plugframe_meter_count)();
-	bool (*plugframe_meter)(uint32_t index, uint32_t* kind, char* buffer, size_t capacity);
+	bool (*plugframe_meter)(uint32_t index, PfMeter* shown, char* buffer, size_t capacity);
 	uint32_t (*plugframe_parameter_count)(const PfPlugin* plugin);
 	PfParameterInfo (*plugframe_parameter_info)(const PfPlugin* plugin, uint32_t index);
 	bool (*plugframe_parameter_label)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
@@ -142,7 +142,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_aux_buses = reinterpret_cast<uint32_t (*)(bool input, uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_aux_buses"));
 	image.plugframe_aux_name = reinterpret_cast<bool (*)(bool input, uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_aux_name"));
 	image.plugframe_meter_count = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_meter_count"));
-	image.plugframe_meter = reinterpret_cast<bool (*)(uint32_t index, uint32_t* kind, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_meter"));
+	image.plugframe_meter = reinterpret_cast<bool (*)(uint32_t index, PfMeter* shown, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_meter"));
 	image.plugframe_parameter_count = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_parameter_count"));
 	image.plugframe_parameter_info = reinterpret_cast<PfParameterInfo (*)(const PfPlugin* plugin, uint32_t index)>(PF_Symbol(image.library, "plugframe_parameter_info"));
 	image.plugframe_parameter_label = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_parameter_label"));
@@ -587,12 +587,12 @@ uint32_t plugframe_meter_count()
 	return image->plugframe_meter_count();
 }
 
-bool plugframe_meter(uint32_t index, uint32_t* kind, char* buffer, size_t capacity)
+bool plugframe_meter(uint32_t index, PfMeter* shown, char* buffer, size_t capacity)
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
 		return {};
-	return image->plugframe_meter(index, kind, buffer, capacity);
+	return image->plugframe_meter(index, shown, buffer, capacity);
 }
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin)

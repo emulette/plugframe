@@ -642,10 +642,12 @@ pub trait Processor: Send + 'static {
         0.0
     }
 
-    /// Writes into `values`, one for each of `Plugin::METERS` in its order and each 0 as given, the meter's value over
-    /// the block the processor last processed, as its `MeterKind` says. Read after each block, on the audio thread, for
-    /// a plugin with meters; a block split at the host's automation gives the most of its parts, and a part processed
-    /// while bypassed, which takes the plugin out of the signal, none. Leaves them at 0 by default.
+    /// Writes into `values`, one for each of `Plugin::METERS` in its order and each at rest as given, 0 or a
+    /// `MeterKind::Phase`'s 1, the meter's value over the block the processor last processed, as its `MeterKind` says.
+    /// Read after each block, on the audio thread, for a plugin with meters. A block split at the host's automation
+    /// gives the most of its parts, of a `MeterKind::GainChange` the one farther from none and of a `MeterKind::Phase`
+    /// the least; a part processed while bypassed, which takes the plugin out of the signal, leaves a meter at rest. By
+    /// default all stay so.
     fn meters(&self, _values: &mut [f32]) {}
 
     /// The next frames of the clip an AudioSuite render is about to render, one slice per channel of its layout, in its
