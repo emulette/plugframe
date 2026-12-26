@@ -1,0 +1,50 @@
+[package]
+name = "plugframe-probe-mono"
+description = "plugframe's mono probe: an effect of mono in and out alone, whose AU processes each channel of a stereo stream with a processor of its own, to check that in hosts and in its bundle tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[package.metadata.plugframe]
+name = "plugframe Probe Mono"
+bundle-id = "dev.plugframe.probe.mono"
+
+[package.metadata.plugframe.au]
+subtype = "PfMo"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfMo"
+vendor = "plugframe"
+category = "dynamics"
+short-names = ["Pf Mono", "PfMo"]
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfO1" }
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plugframe-test-host.workspace = true
+
+# Its own runner, on the main thread, whose run loop the unit's timer needs.
+[[test]]
+name = "audiotoolbox"
+harness = false

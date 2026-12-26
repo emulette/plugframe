@@ -52,10 +52,11 @@ that do not run on every push:
 
 - **Hosts.** For a change in what hosts see, check the probe in the hosts it concerns, as `tools/probe/README.md`
   describes, and say which in the pull request. A change to instruments, MIDI, or input and output layouts also takes
-  the probe variants' checks (the READMEs of `tools/probe-instrument`, `tools/probe-midi` and `tools/probe-wide`), and a
-  change to an adapter's audio path the probe's and the examples' again. Install release builds in hosts: a debug
-  build's egui takes tens of milliseconds for a frame that changes the zoom, too slow to judge dragging and sizing by.
-  The REAPER script rebuilds the probe's VST3 and CLAP in debug, so give it `--no-build` after building release bundles.
+  the probe variants' checks (the READMEs of `tools/probe-instrument`, `tools/probe-midi`, `tools/probe-mono` and
+  `tools/probe-wide`), and a change to an adapter's audio path the probe's and the examples' again. Install
+  release builds in hosts: a debug build's egui takes tens of milliseconds for a frame that changes the zoom, too slow
+  to judge dragging and sizing by. The REAPER script rebuilds the probe's VST3 and CLAP in debug, so give it
+  `--no-build` after building release bundles.
 - **System dialogs**, when you change `plugframe-ui`'s `dialogs`: no example or probe opens one, so add a temporary
   example to `plugframe-ui` that calls `dialogs::save_path(Some(<folder>), <suggested name>, "csv", ..)` and prints the
   path it returns (on macOS, start `NSApplication` first), run it on both systems, and remove it:

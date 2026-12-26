@@ -290,9 +290,19 @@ impl Unit {
     ///
     /// If AudioToolbox returns an error.
     pub fn output(&self) -> Vec<f32> {
-        let (status, output) = self.render_block();
+        let [first, _] = self.outputs();
+        first
+    }
+
+    /// Renders the next block as `render` does; its channels.
+    ///
+    /// # Panics
+    ///
+    /// If AudioToolbox returns an error.
+    pub fn outputs(&self) -> [Vec<f32>; 2] {
+        let (status, outputs) = self.render_block();
         assert_eq!(status, 0, "the AU renders");
-        output
+        outputs
     }
 
     /// Starts a note of `pitch`, in semitones as keys are, at `velocity`, 0 to 127, on the group `group`, at the next
@@ -330,7 +340,7 @@ impl Unit {
         unsafe { MusicDeviceStopNote(self.unit, group, note, 0) }
     }
 
-    fn render_block(&self) -> (OsStatus, Vec<f32>) {
+    fn render_block(&self) -> (OsStatus, [Vec<f32>; 2]) {
         let mut left = vec![0.0f32; FRAMES as usize];
         let mut right = vec![0.0f32; FRAMES as usize];
         let mut buffers = StereoBuffers {
@@ -362,7 +372,7 @@ impl Unit {
                 &raw mut buffers,
             )
         };
-        (status, left)
+        (status, [left, right])
     }
 }
 

@@ -1911,6 +1911,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-probe-mono"
+version = "0.3.9"
+dependencies = [
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-test-host",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-probe-wide"
 version = "0.3.9"
 dependencies = [
