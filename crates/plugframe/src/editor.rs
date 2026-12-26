@@ -55,6 +55,8 @@ pub trait HostEdits {
     /// Asks the host to run the analysis over the clips selected, without rendering them, as the analysis AudioSuite
     /// plugin's Analyze does. Nothing by default.
     fn request_analysis(&self) {}
+    /// Asks the host to render the clips selected, as the AudioSuite plugin's Render does. Nothing by default.
+    fn request_render(&self) {}
     /// Asks the host to start or stop playing; whether it took the request. No host takes one by default.
     fn request_transport(&self, _request: TransportRequest) -> bool {
         false
@@ -443,6 +445,14 @@ impl EditorContext {
     /// where nothing is selected. Nothing happens in an insert, in the other formats, or while the window is closed.
     pub fn request_analysis(&self) {
         self.host.request_analysis();
+    }
+
+    /// Asks the host to render the clips selected, as Render does: Pro Tools does so for the plugin's AudioSuite plugin,
+    /// a processing or an analysis one, while its window is open, and analyses them first for one that requires its
+    /// analysis (the manifest's `analysis-required`). Nothing happens in an insert, in the other formats, or while the
+    /// window is closed.
+    pub fn request_render(&self) {
+        self.host.request_render();
     }
 
     /// Asks the host to start or stop playing, as a play button of the editor's does; whether the host took the

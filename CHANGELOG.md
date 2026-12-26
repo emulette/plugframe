@@ -51,6 +51,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Smoothed::fill` writes a slice of the next values, one a sample, and `Smoothed::skip` moves on by so many samples and gives the value it comes to, as for a coefficient worked out once a block.
 - `Block::input_silent` says whether every sample of the main input is 0 in a block, so that a processor that holds no sound may leave out its work.
 - `cargo-plugframe`: `[package.metadata.plugframe.aax]` keys say more of the plugin's AudioSuite plugin: `multi-input-only`, `continuous-only`, `preview`, `preview-without-analysis`, `reverse`, `destination-track`, `dither` and `whole-track`, which reads the track past the clip's end for the latency, and `clip-suffix`, `analyze-label` and `render-label`, for the rendered clip's name and the window's buttons.
+- `EditorContext::request_render` and `HostEdits::request_render`: an editor asks the host to render the clips selected, which Pro Tools does for the plugin's AudioSuite plugin while its window is open; `testing::RecordingHost` records it as `HostEdit::Render`.
 
 ### Changed
 

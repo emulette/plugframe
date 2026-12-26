@@ -19,8 +19,8 @@ class PF_AAX_HostProcessor : public AAX_CHostProcessor
 public:
 	static AAX_CHostProcessor* AAX_CALLBACK Create();
 
-	/// The analysis plugin's host processor gives the data model its delegate from here to its teardown, for the
-	/// plugin's requests to analyse.
+	/// Gives the data model the host processor's delegate from here to its teardown, for the plugin's requests to analyse
+	/// and to render.
 	AAX_Result Initialize(IACFUnknown* iController) AAX_OVERRIDE;
 	AAX_Result Uninitialize() AAX_OVERRIDE;
 

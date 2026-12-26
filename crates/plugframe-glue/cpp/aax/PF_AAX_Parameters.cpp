@@ -385,7 +385,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 		mSysEx.resize(cPF_MaxSysEx);
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End, &PF_AAX_Parameters::RequestAnalysis,
-	                                      &PF_AAX_Parameters::RequestTransport });
+	                                      &PF_AAX_Parameters::RequestTransport, &PF_AAX_Parameters::RequestRender });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
 	for (uint32_t index = 0; index < count; index++)
 	{
@@ -1172,8 +1172,16 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 void PF_AAX_Parameters::RequestAnalysis(void* context)
 {
 	auto* const self = static_cast<PF_AAX_Parameters*>(context);
-	if (AAX_IHostProcessorDelegate* const analyser = self->mAnalyser.load(std::memory_order_acquire))
-		analyser->ForceAnalyze();
+	AAX_IHostProcessorDelegate* const delegate = self->mDelegate.load(std::memory_order_acquire);
+	if (delegate && self->mAnalysis)
+		delegate->ForceAnalyze();
+}
+
+void PF_AAX_Parameters::RequestRender(void* context)
+{
+	auto* const self = static_cast<PF_AAX_Parameters*>(context);
+	if (AAX_IHostProcessorDelegate* const delegate = self->mDelegate.load(std::memory_order_acquire))
+		delegate->ForceProcess();
 }
 
 bool PF_AAX_Parameters::RequestTransport(void* context, bool start)
@@ -1186,12 +1194,12 @@ bool PF_AAX_Parameters::RequestTransport(void* context, bool start)
 
 AAX_Result PF_AAX_Parameters::SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData)
 {
-	if (iDataBlockID == cPF_AnalyserDataID)
+	if (iDataBlockID == cPF_DelegateDataID)
 	{
-		AAX_IHostProcessorDelegate* analyser = nullptr;
-		if (iData && inDataSize == sizeof(analyser))
-			std::memcpy(&analyser, iData, sizeof(analyser));
-		mAnalyser.store(analyser, std::memory_order_release);
+		AAX_IHostProcessorDelegate* delegate = nullptr;
+		if (iData && inDataSize == sizeof(delegate))
+			std::memcpy(&delegate, iData, sizeof(delegate));
+		mDelegate.store(delegate, std::memory_order_release);
 		return AAX_SUCCESS;
 	}
 	if (iDataBlockID != cPF_HostRendersDataID)

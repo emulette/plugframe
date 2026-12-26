@@ -96,6 +96,9 @@ private:
 	static void RequestAnalysis(void* context);
 	/// The plugin's request that Pro Tools play, if start, or else stop; whether it took it.
 	static bool RequestTransport(void* context, bool start);
+	/// The plugin's request to render the clips selected, which reaches the AudioSuite plugin's host processor, a
+	/// processing one's or the analysis one's, as the request to analyse does.
+	static void RequestRender(void* context);
 
 	/// The index of the plugin's parameter the host calls id; -1 for none, as the master bypass.
 	int IndexOf(AAX_CParamID id) const;
@@ -182,9 +185,9 @@ private:
 	/// the first clip its host processor renders. Until then a processing AudioSuite plugin's instance processes as an
 	/// insert's, as a host that renders through the algorithm has it do.
 	std::atomic<bool> mRendersClips{ false };
-	/// The analysis plugin's host processor's delegate, from its initialization to its teardown; null otherwise. Pro
+	/// The AudioSuite plugin's host processor's delegate, from its initialization to its teardown; null otherwise. Pro
 	/// Tools makes the data model first as the AudioSuite window opens.
-	std::atomic<AAX_IHostProcessorDelegate*> mAnalyser{ nullptr };
+	std::atomic<AAX_IHostProcessorDelegate*> mDelegate{ nullptr };
 	/// The host is told the latency: an insert's. An AudioSuite instance tells it 0 from the start, as its host
 	/// processor aligns each clip and the algorithm then delays nothing; a latency told before the first render would
 	/// have the host shift the render a second time.

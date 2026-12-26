@@ -235,6 +235,9 @@ Pro Tools (AAX, Pro Tools Developer):
   render; its "analysis ended, the run rendering next" comes before them, and an Analyze logs none. The editor's
   Analyze analyses the clips selected without rendering them, the peak shown changing, and with nothing selected Pro
   Tools says so; in an insert it does nothing.
+- Render from the editor: the editor's Render renders the clips selected as the window's Render Pf does, and in an insert
+  does nothing. With `analysis-required = true`, the log has the clips' "analysis clip begun" before their "processing set
+  up".
 - Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.

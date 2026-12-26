@@ -100,7 +100,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   places, and `Plugin::adopt_state` reads the states they saved. AU and AAX hosts, and CLAP ones, know a plugin by its
   codes or its id, which the new version keeps.
 - **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
-  run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on.
+  run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on. The editor asks for an analysis and for a
+  render with `EditorContext::request_analysis` and `request_render`.
 - **Meters and curves for the host.** `Plugin::GAIN_REDUCTION_METER` shows the processor's `gain_reduction` in AAX,
   VST3 and CLAP hosts. Only AAX hosts show the rest of the meters: `Plugin::METERS` with the processor's values. The
   curves, `Plugin::CURVES` with `curve_values`, which any thread but the audio one asks, reach AAX hosts, where Pro Tools

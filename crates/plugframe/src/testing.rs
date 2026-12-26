@@ -625,6 +625,8 @@ pub enum HostEdit {
     Menu(usize, f64, f64),
     /// The editor asked the host to start or stop playing, of a plugin with `Plugin::REQUESTS_TRANSPORT`.
     Transport(TransportRequest),
+    /// The editor asked the host to render the clips selected.
+    Render,
 }
 
 /// What taking back a saved state changed, as `TestHost::take_back` gives it.
@@ -796,7 +798,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     }
 }
 
-/// A host that records each edit, size request, applied preset, menu request and transport request an editor's context
+/// A host that records each edit, size request, applied preset, menu, transport and render request an editor's context
 /// tells it of, and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and
 /// refuses every resize, menu and transport request, as `NoHost` does. A test gives it to the instance with
 /// `TestHost::with_host`, or to an editor's context made with `EditorContext::new`.
@@ -846,6 +848,10 @@ impl HostEdits for RecordingHost {
     fn request_transport(&self, request: TransportRequest) -> bool {
         self.record(HostEdit::Transport(request));
         false
+    }
+
+    fn request_render(&self) {
+        self.record(HostEdit::Render);
     }
 }
 
@@ -1628,7 +1634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_host_records_the_edits_size_requests_and_applied_presets() {
+    fn a_recording_host_records_the_edits_applied_presets_and_requests() {
         let recording = Rc::new(RecordingHost::default());
         let host = TestHost::<Started>::at_defaults()
             .with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
@@ -1636,6 +1642,7 @@ mod tests {
         context.edit(GAIN, 0.75);
         assert!(!context.request_resize(400.0, 300.0));
         context.apply_preset(&PRESETS[0]);
+        context.request_render();
         assert_eq!(
             recording.take(),
             [
@@ -1650,6 +1657,7 @@ mod tests {
                 HostEdit::Perform(1, 0.5),
                 HostEdit::End(1),
                 HostEdit::PresetApplied("half"),
+                HostEdit::Render,
             ]
         );
         assert!(recording.take().is_empty());

@@ -40,7 +40,9 @@ stereo = { insert = "PfY2" }
 
 The AudioSuite menu lists the analysis plugin under the plugin's own name, short names and category. Analyze runs the
 analysis, and Render runs the processor on each clip, aligned with it, as a leveler that measures the clips before it
-rides them would. Pro Tools keeps the plugin's settings by effect ids, which are the bundle id, and it with `.analysis`,
+rides them would. An editor's own buttons ask for the same with `EditorContext::request_analysis` and `request_render`,
+and [the manifest's keys](../../crates/cargo-plugframe/README.md#manifest-keys) name the window's buttons and turn what
+it offers on and off. Pro Tools keeps the plugin's settings by effect ids, which are the bundle id, and it with `.analysis`,
 unless the manifest's `effect-id` and `analysis-effect-id` say otherwise. Its instance's role is `Role::AudioSuite`, and
 it gets the context outside the editor, through which `end_run` may set its own parameters.
 

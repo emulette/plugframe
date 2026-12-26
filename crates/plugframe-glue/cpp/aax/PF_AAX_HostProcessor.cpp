@@ -28,18 +28,18 @@ AAX_CHostProcessor* AAX_CALLBACK PF_AAX_HostProcessor::Create()
 AAX_Result PF_AAX_HostProcessor::Initialize(IACFUnknown* iController)
 {
 	const AAX_Result result = AAX_CHostProcessor::Initialize(iController);
-	if (result != AAX_SUCCESS || !AnalysisPlugin())
+	if (result != AAX_SUCCESS)
 		return result;
 	AAX_IHostProcessorDelegate* const delegate = GetHostProcessorDelegate();
 	if (AAX_IEffectParameters* const parameters = GetEffectParameters(); parameters && delegate)
-		parameters->SetCustomData(cPF_AnalyserDataID, sizeof(delegate), &delegate);
+		parameters->SetCustomData(cPF_DelegateDataID, sizeof(delegate), &delegate);
 	return result;
 }
 
 AAX_Result PF_AAX_HostProcessor::Uninitialize()
 {
 	if (AAX_IEffectParameters* const parameters = GetEffectParameters())
-		parameters->SetCustomData(cPF_AnalyserDataID, 0, nullptr);
+		parameters->SetCustomData(cPF_DelegateDataID, 0, nullptr);
 	return AAX_CHostProcessor::Uninitialize();
 }
 

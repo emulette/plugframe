@@ -14,9 +14,9 @@ const int32_t cPF_ChunkVersion = 1;
 const AAX_CTypeID cPF_PluginDataID = 'PFpl';
 // What the host processor sets, without data, as it renders clips, for the instance to leave the processing to it.
 const AAX_CTypeID cPF_HostRendersDataID = 'PFhr';
-// What the analysis plugin's host processor sets to its delegate as it is initialized, and without data as it is torn
-// down, through which the data model asks the host to analyse.
-const AAX_CTypeID cPF_AnalyserDataID = 'PFan';
+// What the AudioSuite plugin's host processor sets to its delegate as it is initialized, and without data as it is torn
+// down, through which the data model asks the host to analyse and to render.
+const AAX_CTypeID cPF_DelegateDataID = 'PFdg';
 
 /// The gain reduction meter, for a plugin that shows it.
 const AAX_CTypeID cPF_GainReductionMeterID = 'PFgr';

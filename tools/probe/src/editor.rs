@@ -254,6 +254,11 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
                 log::info!("analysis requested");
                 frame.context().request_analysis();
             }
+            // Pro Tools renders them, for either AudioSuite plugin's.
+            if ui.button("Render").clicked() {
+                log::info!("render requested");
+                frame.context().request_render();
+            }
             popup_menu::button(ui, shown, frame);
         });
         ui.label(format!(

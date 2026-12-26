@@ -496,6 +496,13 @@ bool EditRequestTransport(void* context, bool start)
 	return host.request_transport && host.request_transport(host.context, start);
 }
 
+void EditRequestRender(void* context)
+{
+	const PfEdits host = HostEdits(static_cast<PF_Handle*>(context));
+	if (host.request_render)
+		host.request_render(host.context);
+}
+
 /// The edits the handle's instances are given in place of the host's ones.
 PfEdits ForwardedEdits(PF_Handle* handle, const PfEdits& host)
 {
@@ -504,7 +511,8 @@ PfEdits ForwardedEdits(PF_Handle* handle, const PfEdits& host)
 	                EditPerform,
 	                EditEnd,
 	                host.request_analysis ? EditRequestAnalysis : nullptr,
-	                host.request_transport ? EditRequestTransport : nullptr };
+	                host.request_transport ? EditRequestTransport : nullptr,
+	                host.request_render ? EditRequestRender : nullptr };
 }
 
 /// On the main thread: tells the host the gestures under way ended, as a swap closed the editor they were in.

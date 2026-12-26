@@ -144,7 +144,8 @@ struct PfParameterInfo {
 /// bypass's being plugframe_parameter_count, perform with its normalized value too, on the host's main thread.
 /// request_analysis, null where the host cannot, asks the host to run the analysis over the clips selected.
 /// request_transport, null where the host takes no such request, asks it to start playing if start, or else to stop,
-/// and returns whether it took the request.
+/// and returns whether it took the request. request_render, null where the host cannot, asks it to render the clips
+/// selected.
 struct PfEdits {
 	void* context;
 	void (*begin)(void* context, uint32_t index);
@@ -152,6 +153,7 @@ struct PfEdits {
 	void (*end)(void* context, uint32_t index);
 	void (*request_analysis)(void* context);
 	bool (*request_transport)(void* context, bool start);
+	void (*request_render)(void* context);
 };
 
 /// A size in logical pixels.
@@ -719,9 +721,9 @@ void plugframe_editor_close(PfEditor* editor);
 }
 
 // The Rust side asserts the same layouts, so that a field changed on one side only stops the build.
-static_assert(sizeof(PfEdits) == 48 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
+static_assert(sizeof(PfEdits) == 56 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
                   offsetof(PfEdits, end) == 24 && offsetof(PfEdits, request_analysis) == 32 &&
-                  offsetof(PfEdits, request_transport) == 40,
+                  offsetof(PfEdits, request_transport) == 40 && offsetof(PfEdits, request_render) == 48,
               "PfEdits as the Rust side lays it out");
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
 static_assert(sizeof(PfEditorHost) == 24 && offsetof(PfEditorHost, resize) == 8 && offsetof(PfEditorHost, mouse) == 16,

@@ -347,6 +347,14 @@ impl HostEdits for GlueHost {
         }
     }
 
+    fn request_render(&self) {
+        if let Some(edits) = self.edits.get()
+            && let Some(request) = edits.request_render
+        {
+            request(edits.context);
+        }
+    }
+
     fn request_transport(&self, request: TransportRequest) -> bool {
         let start = match request {
             TransportRequest::Start => true,
@@ -435,6 +443,10 @@ mod tests {
         EDITS.with(|edits| edits.borrow_mut().push(("analysis", 0)));
     }
 
+    extern "C" fn request_render(_context: *mut c_void) {
+        EDITS.with(|edits| edits.borrow_mut().push(("render", 0)));
+    }
+
     /// Takes a start and no stop.
     extern "C" fn request_transport(_context: *mut c_void, start: bool) -> bool {
         EDITS.with(|edits| edits.borrow_mut().push(("transport", u32::from(start))));
@@ -482,6 +494,7 @@ mod tests {
                     end,
                     request_analysis: Some(request_analysis),
                     request_transport: Some(request_transport),
+                    request_render: Some(request_render),
                 },
             );
             plugframe_host_connected(plugin);
@@ -493,6 +506,7 @@ mod tests {
                 context.edit(GAIN, -6.0);
                 assert_eq!(context.value(GAIN), -6.0);
                 context.request_analysis();
+                context.request_render();
                 assert!(context.request_transport(TransportRequest::Start));
                 assert!(!context.request_transport(TransportRequest::Stop));
             });
@@ -503,6 +517,7 @@ mod tests {
             if let Some(context) = kept.borrow_mut().take() {
                 context.edit(GAIN, 3.0);
                 context.request_analysis();
+                context.request_render();
                 assert!(!context.request_transport(TransportRequest::Start));
             }
         });
@@ -514,6 +529,7 @@ mod tests {
                     ("perform", 0),
                     ("end", 0),
                     ("analysis", 0),
+                    ("render", 0),
                     ("transport", 1),
                     ("transport", 0)
                 ]
@@ -711,6 +727,7 @@ mod tests {
                     end,
                     request_analysis: None,
                     request_transport: None,
+                    request_render: None,
                 },
             );
             EDITS.with(|edits| assert!(edits.borrow().is_empty(), "not before a call"));
@@ -753,6 +770,7 @@ mod tests {
                     end,
                     request_analysis: None,
                     request_transport: None,
+                    request_render: None,
                 },
             );
             plugframe_call_main_thread(plugin);
