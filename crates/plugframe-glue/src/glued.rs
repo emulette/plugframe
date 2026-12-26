@@ -12,9 +12,9 @@ use plugframe::wrapper::{
     PacketReader, PacketWriter, Processing, Restored, Shape, ValueText, to_midi,
 };
 use plugframe::{
-    Analysis, AuxBus, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host, HostEdits,
-    Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Processor, Role,
-    StateKind, Tail, Track, Transport,
+    Analysis, AuxBus, AuxDirection, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host,
+    HostEdits, Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Processor,
+    Role, StateKind, Tail, Track, Transport,
 };
 
 use crate::midi_maps::MidiMaps;
@@ -174,6 +174,8 @@ pub(crate) trait Glued {
     fn take_notices(&self) -> Notices;
     /// The name and the short name hosts show for the parameter at `index` (`Instance::parameter_names`).
     fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)>;
+    /// The name hosts show for the auxiliary bus at `index` of `direction` (`Instance::aux_name`).
+    fn aux_name(&self, direction: AuxDirection, index: usize) -> Option<Cow<'static, str>>;
     /// The text hosts show for the value `plain` of the parameter at `index` (`Instance::value_text`).
     fn value_text(&self, index: usize, plain: f64, with_unit: bool) -> Option<ValueText>;
     /// The plain value of `text`, typed in the host for the parameter at `index` (`Instance::parse_value`).
@@ -851,6 +853,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
         self.instance.parameter_names(index)
+    }
+
+    fn aux_name(&self, direction: AuxDirection, index: usize) -> Option<Cow<'static, str>> {
+        self.instance.aux_name(direction, index)
     }
 
     fn value_text(&self, index: usize, plain: f64, with_unit: bool) -> Option<ValueText> {

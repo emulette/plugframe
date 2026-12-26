@@ -22,13 +22,14 @@ use plugframe::wrapper::{
     Shape,
 };
 use plugframe::{
-    AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset, StateKind, TransportRequest,
+    AuxBus, AuxDirection, Host, HostEdits, Layout, Notice, Plugin, Preset, StateKind,
+    TransportRequest,
 };
 #[cfg(target_os = "linux")]
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{
-    kLatencyChanged, kParamTitlesChanged, kParamValuesChanged,
+    kIoTitlesChanged, kLatencyChanged, kParamTitlesChanged, kParamValuesChanged,
 };
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -100,12 +101,27 @@ pub(crate) struct KeyBus {
     pub(crate) active: AtomicBool,
 }
 
-/// The auxiliary buses, by their index among the plugin's auxiliary inputs and outputs: whether the host turned each
-/// on. Off until it does.
-#[derive(Default)]
+/// The auxiliary buses, by their index among the plugin's auxiliary inputs and outputs: whether each is on, as the host
+/// last said. Until it says, one the plugin has on from the start is on, as the host takes a default active bus to be,
+/// and the others are off.
 pub(crate) struct AuxBuses {
     pub(crate) inputs: [AtomicBool; MAX_AUX],
     pub(crate) outputs: [AtomicBool; MAX_AUX],
+}
+
+impl AuxBuses {
+    /// The auxiliary buses of a plugin with `inputs` and `outputs`, before the host turns any on or off.
+    fn new(inputs: &[AuxBus], outputs: &[AuxBus]) -> Self {
+        let on = |buses: &[AuxBus]| {
+            std::array::from_fn(|index| {
+                AtomicBool::new(buses.get(index).is_some_and(AuxBus::is_on_from_start))
+            })
+        };
+        Self {
+            inputs: on(inputs),
+            outputs: on(outputs),
+        }
+    }
 }
 
 /// The arrangement the host last gave each audio bus that took it, by the bus's index in its direction: 0 before any.
@@ -282,7 +298,7 @@ impl<P: Vst3Plugin> Component<P> {
                 offline_io: AtomicBool::new(false),
             }),
             key: KeyBus::default(),
-            aux: AuxBuses::default(),
+            aux: AuxBuses::new(P::AUX_INPUTS, P::AUX_OUTPUTS),
             arrangements: Arrangements::default(),
             event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
@@ -396,7 +412,7 @@ impl<P: Vst3Plugin> Shared<P> {
     /// the plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
     /// them; before, they wait. Then it calls the plugin's `on_main_thread` where it asked for that. A new latency
     /// reaches the processing as `update_latency` says; a tail the host reads again itself, new names as it is told the
-    /// titles changed, and new texts as it is told the values did.
+    /// titles changed, the parameters' or the buses', and new texts as it is told the values did.
     pub(crate) fn tell_notices(self: &Arc<Self>) {
         self.audio.drop_retired();
         let Some(handler) = self.handler() else {
@@ -414,6 +430,10 @@ impl<P: Vst3Plugin> Shared<P> {
         if notices.contains(Notice::ParameterTexts) {
             // SAFETY: as above.
             unsafe { handler.restartComponent(kParamValuesChanged) };
+        }
+        if notices.contains(Notice::AuxNames) {
+            // SAFETY: as above.
+            unsafe { handler.restartComponent(kIoTitlesChanged) };
         }
         if notices.contains(Notice::State)
             && let Some(handler) = handler.cast::<IComponentHandler2>()
@@ -781,12 +801,24 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 bus.flags = 0;
                 return kResultOk;
             }
-            if let Some((_, aux)) = aux {
-                // Off until the user routes it.
+            if let Some((index, aux)) = aux {
+                let direction = if input {
+                    AuxDirection::Input
+                } else {
+                    AuxDirection::Output
+                };
+                let name = self.shared.instance.aux_name(direction, index);
                 bus.channelCount = aux.layout().channels() as i32;
-                strings::copy_utf16(aux.name(), &mut bus.name);
+                strings::copy_utf16(name.as_deref().unwrap_or(aux.name()), &mut bus.name);
                 bus.busType = enums::as_i32(BusTypes_::kAux);
+                // Off until the user routes it, unless the plugin has it on from the start.
                 bus.flags = 0;
+                if aux.is_on_from_start() {
+                    bus.flags |= enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
+                }
+                if aux.is_control_voltage() {
+                    bus.flags |= enums::as_u32(BusInfo_::BusFlags_::kIsControlVoltage);
+                }
                 return kResultOk;
             }
             let (layout, name) = if input {
@@ -1031,7 +1063,7 @@ mod tests {
     }
 
     /// A delay the user sets beside its parameters, which it tells the host of, counting the processors it makes and
-    /// keeping the delay it made the last with.
+    /// keeping the delay it made the last with, and naming its auxiliary output for it.
     struct Delaying {
         notifier: OnceLock<HostNotifier>,
         delay: AtomicU32,
@@ -1044,6 +1076,12 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &GAIN;
+        const AUX_INPUTS: &'static [AuxBus] = &[
+            AuxBus::new("Return", Layout::Stereo),
+            AuxBus::new("Pitch", Layout::Mono).control_voltage(),
+        ];
+        const AUX_OUTPUTS: &'static [AuxBus] =
+            &[AuxBus::new("Direct", Layout::Stereo).on_from_start()];
         type Processor = Passing;
 
         fn new() -> Self {
@@ -1075,6 +1113,16 @@ mod tests {
 
         fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
             self.delay.load(Ordering::Relaxed)
+        }
+
+        fn aux_name(
+            &self,
+            direction: AuxDirection,
+            _index: usize,
+            _parameters: &Parameters,
+        ) -> Option<String> {
+            let delay = self.delay.load(Ordering::Relaxed);
+            (direction == AuxDirection::Output && delay != 0).then(|| format!("Late {delay}"))
         }
     }
 
@@ -1198,6 +1246,69 @@ mod tests {
         shared.tell_notices();
         assert_eq!(restarts.load(Ordering::Relaxed), 0, "told once");
         assert!(!dirty.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn an_auxiliary_bus_tells_the_host_its_name_now_that_it_is_on_from_the_start_and_carries_voltages()
+     {
+        let component = Component::<Delaying>::new();
+        let bus = |direction, index| {
+            // SAFETY: zeroed, a bus's info is all numbers and arrays of them; the component is alive for the call,
+            // which writes the info.
+            unsafe {
+                let mut info: BusInfo = std::mem::zeroed();
+                assert_eq!(
+                    component.getBusInfo(
+                        MediaTypes_::kAudio as MediaType,
+                        direction as BusDirection,
+                        index,
+                        &mut info,
+                    ),
+                    kResultOk
+                );
+                (strings::read_utf16(&info.name), info.flags)
+            }
+        };
+        let (input, output) = (BusDirections_::kInput, BusDirections_::kOutput);
+        let on = enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
+        let voltage = enums::as_u32(BusInfo_::BusFlags_::kIsControlVoltage);
+        assert_eq!(bus(input, 1), ("Return".to_owned(), 0));
+        assert_eq!(bus(input, 2), ("Pitch".to_owned(), voltage));
+        assert_eq!(bus(output, 1), ("Direct".to_owned(), on));
+        // On without the host turning it on, until it turns it off.
+        let active = |buses: &[AtomicBool; MAX_AUX]| {
+            buses
+                .iter()
+                .map(|bus| bus.load(Ordering::Relaxed))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(active(&component.aux.inputs), [false; MAX_AUX]);
+        assert!(active(&component.aux.outputs)[0]);
+        // SAFETY: the component is alive for the call.
+        let turned_off = unsafe {
+            component.activateBus(
+                MediaTypes_::kAudio as MediaType,
+                output as BusDirection,
+                1,
+                0,
+            )
+        };
+        assert_eq!(turned_off, kResultOk);
+        assert_eq!(active(&component.aux.outputs), [false; MAX_AUX]);
+
+        let restarts = Arc::new(AtomicI32::new(0));
+        let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        // SAFETY: the component and the handler are alive for the call.
+        let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
+        assert_eq!(connected, kResultOk);
+        let plugin = &component.shared.instance.plugin;
+        plugin.delay.store(64, Ordering::Relaxed);
+        notifier(&component).notify(Notice::AuxNames);
+        component.shared.tell_notices();
+        assert_eq!(restarts.load(Ordering::Relaxed), kIoTitlesChanged);
+        assert_eq!(bus(output, 1), ("Late 64".to_owned(), on));
     }
 
     #[test]

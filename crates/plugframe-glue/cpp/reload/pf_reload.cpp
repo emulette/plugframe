@@ -655,7 +655,8 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 			gAttachView(view);
 	if (latencyChanged)
 		handle->latencyChanged.store(true, std::memory_order_relaxed);
-	handle->notices.fetch_or(PF_NOTICE_LATENCY | PF_NOTICE_TAIL | (names ? PF_NOTICE_PARAMETER_NAMES : 0),
+	handle->notices.fetch_or(PF_NOTICE_LATENCY | PF_NOTICE_TAIL | PF_NOTICE_AUX_NAMES |
+	                             (names ? PF_NOTICE_PARAMETER_NAMES : 0),
 	                         std::memory_order_relaxed);
 	return nullptr;
 }

@@ -751,7 +751,7 @@ pub(crate) unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> 
 /// # Safety
 ///
 /// `buffer` holds `capacity` writable bytes.
-unsafe fn write_cut(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
+pub(super) unsafe fn write_cut(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
     let Some(room) = capacity.checked_sub(1) else {
         return false;
     };

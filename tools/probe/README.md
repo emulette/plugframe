@@ -9,7 +9,9 @@ but second-order ambisonics, from mono to 9.1.6 and ambisonics, with a Solo para
 the one that feeds the speaker, or carries the ambisonic component, it names; a key input that its Key parameter set to
 Listen plays in place of the input (a mono key on every channel, no key as silence); a stereo auxiliary output, Send,
 that carries its stereo auxiliary input, Return, where the host gives one, and the main input otherwise (a mono input on
-both channels), delayed by the lookahead and not changed by the gain; a frequency that changes nothing of the sound, on
+both channels), delayed by the lookahead and not changed by the gain; a mono auxiliary output, Gain CV, that carries the
+gain as a control voltage, on from the start in VST3, or with Drive Kind at Reduction how far it lowers the level, as
+Reduction CV; a frequency that changes nothing of the sound, on
 a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values, more than a control
 surface takes, whose text the instance gives, "12 measured" while Measure's latency is measured; a Threshold that
 changes nothing of the sound either, a level along a taper of segments, −∞ at its least and Auto at its most; a Drive
@@ -116,6 +118,10 @@ Every host:
   gives no Return, and is silent where the host gives Return silent with nothing routed to it. Route a third track to
   Return as well (REAPER: the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send
   plays that track instead. Bypassed, Send is silent.
+- Gain CV: a VST3 host shows it on without its being routed, after Send, which is off, and as a control voltage where it
+  tells those apart; Pro Tools lists it as a mono stem beside Send. Routed to another track, its level follows Gain.
+  With Drive Kind at Reduction, once the probe has processed a block, the host lists the output as Reduction CV (VST3,
+  CLAP and AU, where the host reads the names again; Pro Tools keeps Gain CV).
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it. On a track of each ambisonic order the
   host offers, the panel shows its components from 0 on, and Solo set to ACN 0 leaves only the omnidirectional

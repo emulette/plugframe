@@ -38,8 +38,8 @@ use clack_extensions::surround::{
 };
 use clack_plugin::plugin::PluginError;
 use clack_plugin::utils::ClapId;
-use plugframe::wrapper::{self, Bus, MAX_AUX, Shape};
-use plugframe::{AuxBus, Buses, Layout, Speaker, SpeakerKind};
+use plugframe::wrapper::{self, Bus, Instance, MAX_AUX, Shape};
+use plugframe::{AuxBus, AuxDirection, Buses, Layout, Speaker, SpeakerKind};
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -147,9 +147,41 @@ impl Ports {
         }
     }
 
-    /// What the host is told of the input, or the output, at `index`, as `bus` has the ports; `None` where there is no
-    /// port.
-    fn info(self, bus: Bus, is_input: bool, index: u32) -> Option<AudioPortInfo<'static>> {
+    /// Writes the host what it is told of the input, or the output, at `index`, as `bus` has the ports, an auxiliary
+    /// one's name as `instance` gives it; nothing where there is no port.
+    fn write_info<P: ClapPlugin>(
+        self,
+        instance: &Instance<P>,
+        bus: Bus,
+        is_input: bool,
+        index: u32,
+        writer: &mut AudioPortInfoWriter,
+    ) {
+        let name = match self.at(is_input, index) {
+            Some(Port::Aux(aux)) => {
+                let direction = if is_input {
+                    AuxDirection::Input
+                } else {
+                    AuxDirection::Output
+                };
+                instance.aux_name(direction, aux)
+            }
+            _ => None,
+        };
+        if let Some(info) = self.info(bus, is_input, index, name.as_deref().unwrap_or_default()) {
+            writer.set(&info);
+        }
+    }
+
+    /// What the host is told of the input, or the output, at `index`, as `bus` has the ports, an auxiliary one named
+    /// `aux_name`; `None` where there is no port.
+    fn info(
+        self,
+        bus: Bus,
+        is_input: bool,
+        index: u32,
+        aux_name: &str,
+    ) -> Option<AudioPortInfo<'_>> {
         Some(match self.at(is_input, index)? {
             Port::Key => AudioPortInfo {
                 id: KEY_ID,
@@ -163,7 +195,7 @@ impl Ports {
                 let aux_bus = self.aux(is_input)[aux];
                 AudioPortInfo {
                     id: ClapId::new(FIRST_AUX_ID + aux as u32),
-                    name: text::fitting(aux_bus.name(), text::NAME_BYTES).as_bytes(),
+                    name: text::fitting(aux_name, text::NAME_BYTES).as_bytes(),
                     channel_count: aux_bus.layout().channels() as u32,
                     flags: AudioPortFlags::empty(),
                     port_type: port_type(aux_bus.layout()),
@@ -192,10 +224,9 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        let bus = self.shared.instance.prepared().bus;
-        if let Some(info) = Ports::of::<P>().info(bus, is_input, index) {
-            writer.set(&info);
-        }
+        let instance = &self.shared.instance;
+        let bus = instance.prepared().bus;
+        Ports::of::<P>().write_info(instance, bus, is_input, index, writer);
     }
 }
 
@@ -258,11 +289,10 @@ impl<P: ClapPlugin> PluginAudioPortsConfigInfoImpl for MainThread<'_, P> {
 
     /// What the audio ports extension would say of the port once the host selected `id`, the key's layout as it is.
     fn get(&self, id: ClapId, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        let key = self.shared.instance.prepared().bus.key;
-        let info = configuration::<P>(id)
-            .and_then(|buses| Ports::of::<P>().info(Bus::new(buses, key), is_input, index));
-        if let Some(info) = info {
-            writer.set(&info);
+        let instance = &self.shared.instance;
+        let key = instance.prepared().bus.key;
+        if let Some(buses) = configuration::<P>(id) {
+            Ports::of::<P>().write_info(instance, Bus::new(buses, key), is_input, index, writer);
         }
     }
 }
@@ -619,13 +649,20 @@ fn requested(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Requested> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::{CStr, CString};
+    use std::cell::{Cell, RefCell};
+    use std::ffi::{CStr, CString, c_char, c_void};
 
     use clack_extensions::configurable_audio_ports::AudioPortRequestDetails;
-    use clap_sys::ext::audio_ports::clap_audio_port_info;
+    use clap_sys::ext::audio_ports::{
+        CLAP_AUDIO_PORTS_RESCAN_NAMES, CLAP_EXT_AUDIO_PORTS, clap_audio_port_info,
+        clap_host_audio_ports, clap_plugin_audio_ports,
+    };
     use clap_sys::ext::audio_ports_config::clap_audio_ports_config;
+    use clap_sys::host::clap_host;
+    use plugframe::{HostNotifier, Notice, Parameter, Parameters, Plugin, Setup};
 
     use super::*;
+    use crate::testing::{BARE_HOST, Passing, with_initialized};
 
     /// The ports of an effect of its `LAYOUTS`, with a key input if `sidechain`, without auxiliary ports.
     fn effect(sidechain: bool) -> Ports {
@@ -840,7 +877,15 @@ mod tests {
             let ports = Ports::of::<P>();
             let bus = main_thread.shared.instance.prepared().bus;
             (0..ports.count(is_input))
-                .map(|index| ports.info(bus, is_input, index).expect("the test panics"))
+                .map(|index| {
+                    let aux_name = match ports.at(is_input, index) {
+                        Some(Port::Aux(aux)) => ports.aux(is_input)[aux].name(),
+                        _ => "",
+                    };
+                    ports
+                        .info(bus, is_input, index, aux_name)
+                        .expect("the test panics")
+                })
                 .collect()
         })
     }
@@ -983,12 +1028,11 @@ mod tests {
     /// The configurations `P` lists, and for each, once selected, what the configuration's info said of every port
     /// before and what the audio ports say after, as a host reads them through the extensions' tables.
     fn configurations<P: ClapPlugin>() -> Vec<Listed> {
-        use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_plugin_audio_ports};
         use clap_sys::ext::audio_ports_config::{
             CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
             clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
         };
-        crate::testing::with_initialized::<P, _>(&crate::testing::HOST, |plugin| {
+        with_initialized::<P, _>(&crate::testing::HOST, |plugin| {
             // SAFETY: clack's functions of the plugin it made, on the test's thread, its main thread, while it is not
             // active; each table is its extension's, and each info and configuration, zeroed, is all numbers, pointers
             // and arrays of them, its name and types nul-terminated strings.
@@ -1194,6 +1238,124 @@ mod tests {
         });
         with_main_thread::<Arpeggiator, _>(|main_thread| {
             assert!(!main_thread.can_apply_configuration(&[output(0, stereo())]));
+        });
+    }
+
+    thread_local! {
+        /// The name `Renaming` gives its auxiliary input, and its notifier.
+        static NAME: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static NOTIFIER: RefCell<Option<HostNotifier>> = const { RefCell::new(None) };
+        /// Whether the host says it takes a rescan of the ports' names, and the flags it was asked to rescan.
+        static SUPPORTS: Cell<bool> = const { Cell::new(false) };
+        static RESCANNED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Stereo in and out, with an auxiliary input named as `NAME` says.
+    struct Renaming;
+
+    impl Plugin for Renaming {
+        const NAME: &'static str = "Renaming";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Renaming
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            NOTIFIER.replace(Some(notifier));
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn aux_name(&self, _: AuxDirection, _: usize, _: &Parameters) -> Option<String> {
+            NAME.get().map(str::to_owned)
+        }
+    }
+
+    impl ClapPlugin for Renaming {
+        const ID: &'static str = "dev.plugframe.test.renaming";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    extern "C" fn is_rescan_flag_supported(_host: *const clap_host, flag: u32) -> bool {
+        SUPPORTS.get() && flag == CLAP_AUDIO_PORTS_RESCAN_NAMES
+    }
+
+    extern "C" fn rescan(_host: *const clap_host, flags: u32) {
+        RESCANNED.with_borrow_mut(|rescanned| rescanned.push(flags));
+    }
+
+    /// The host's audio ports extension, and no other.
+    ///
+    /// # Safety
+    ///
+    /// `id` is a nul-terminated string, as CLAP gives an extension's id.
+    unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        static PORTS: clap_host_audio_ports = clap_host_audio_ports {
+            is_rescan_flag_supported: Some(is_rescan_flag_supported),
+            rescan: Some(rescan),
+        };
+        // SAFETY: clack passes an extension's nul-terminated id.
+        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_AUDIO_PORTS {
+            std::ptr::from_ref(&PORTS).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    #[test]
+    fn a_new_name_of_an_auxiliary_port_is_rescanned_where_the_host_takes_that() {
+        static RESCANNING: clap_host = clap_host {
+            get_extension: Some(extension),
+            ..BARE_HOST
+        };
+        with_initialized::<Renaming, _>(&RESCANNING, |plugin| {
+            let name = || {
+                // SAFETY: clack's functions of the plugin it made, on the test's thread, its main thread; the table is
+                // the extension's, and the info, zeroed, all numbers, pointers and arrays of them.
+                unsafe {
+                    let get = (*plugin).get_extension.expect("the test panics");
+                    let ports = &*get(plugin, CLAP_EXT_AUDIO_PORTS.as_ptr())
+                        .cast::<clap_plugin_audio_ports>();
+                    let mut info: clap_audio_port_info = std::mem::zeroed();
+                    assert!(ports.get.expect("the test panics")(
+                        plugin, 1, true, &mut info
+                    ));
+                    CStr::from_ptr(info.name.as_ptr())
+                        .to_string_lossy()
+                        .into_owned()
+                }
+            };
+            let rename = |to| {
+                NAME.set(to);
+                NOTIFIER.with_borrow(|notifier| {
+                    notifier
+                        .as_ref()
+                        .expect("the plugin is given its notifier")
+                        .notify(Notice::AuxNames);
+                });
+                // SAFETY: as above.
+                unsafe { (*plugin).on_main_thread.expect("the test panics")(plugin) };
+            };
+            assert_eq!(name(), "Return");
+            rename(Some("Drums"));
+            assert_eq!(name(), "Drums");
+            assert!(RESCANNED.take().is_empty(), "the host does not take it");
+            SUPPORTS.set(true);
+            rename(Some("Bass"));
+            assert_eq!(name(), "Bass");
+            assert_eq!(RESCANNED.take(), [CLAP_AUDIO_PORTS_RESCAN_NAMES]);
         });
     }
 }

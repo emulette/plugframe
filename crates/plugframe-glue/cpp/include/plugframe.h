@@ -621,16 +621,21 @@ uint32_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t 
 bool plugframe_update_tail(const PfPlugin* plugin);
 
 /// What plugframe_take_notices gives: the plugin's latency, its tail, its state beside its parameters, the names it
-/// gives its parameters, or the texts it gives their values changed.
+/// gives its parameters, the texts it gives their values, or the names it gives its auxiliary buses changed.
 const uint32_t PF_NOTICE_LATENCY = 1;
 const uint32_t PF_NOTICE_TAIL = 2;
 const uint32_t PF_NOTICE_STATE = 4;
 const uint32_t PF_NOTICE_PARAMETER_NAMES = 8;
 const uint32_t PF_NOTICE_PARAMETER_TEXTS = 16;
+const uint32_t PF_NOTICE_AUX_NAMES = 64;
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
 /// tells its host of those its format has a call for, the latency through plugframe_update_latency; AAX has none for
-/// the tail, which it reads at each AudioSuite render without handles.
+/// the tail, which it reads at each AudioSuite render without handles, and none for the auxiliary buses' names.
 uint32_t plugframe_take_notices(const PfPlugin* plugin);
+/// Writes the name the plugin gives now, in place of its own, to its auxiliary input at index if input, or to its
+/// auxiliary output, into buffer, capacity bytes, nul-terminated, cut between characters to what fits; whether it gives
+/// one.
+bool plugframe_given_aux_name(const PfPlugin* plugin, bool input, uint32_t index, char* buffer, size_t capacity);
 
 struct PfTimer;
 /// Calls tick with context every few tens of milliseconds on this thread, the host's main thread, as it runs its run

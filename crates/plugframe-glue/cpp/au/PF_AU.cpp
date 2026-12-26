@@ -186,6 +186,16 @@ struct PF_Pair
 	uint32_t output{ PF_LAYOUT_NONE };
 };
 
+/// The name an auxiliary element was last given, as text and as the string the element holds.
+struct PF_AuxName
+{
+	std::string text;
+	ausdk::Owned<CFStringRef> string;
+	/// The string before it, kept until the next change, as the base hands a thread that reads the element's name the
+	/// string without a lock.
+	ausdk::Owned<CFStringRef> replaced;
+};
+
 /// A MIDI output callback the host set, with what it is called with.
 struct PF_MIDIOutput
 {
@@ -546,18 +556,16 @@ public:
 			this->SetNumberOfElements(kAudioUnitScope_Output, 1 + static_cast<UInt32>(mAuxOutputLayouts.size()));
 		if (mSidechain)
 			this->Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
-		const auto setAux = [&setChannels](ausdk::AUIOElement& element, bool input, UInt32 index, uint32_t layout) {
-			std::array<char, cPF_AuxNameBytes> name{};
-			plugframe_aux_name(input, index, name.data(), name.size());
-			CFStringRef const string = String(name.data());
-			element.SetName(string);
-			CFRelease(string);
-			setChannels(element, plugframe_layout_channels(layout));
-		};
 		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
-			setAux(this->Input(AuxInputElement(index)), true, index, mAuxInputLayouts[index]);
+		{
+			NameAux(true, index);
+			setChannels(this->Input(AuxInputElement(index)), plugframe_layout_channels(mAuxInputLayouts[index]));
+		}
 		for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)
-			setAux(this->Output(1 + index), false, index, mAuxOutputLayouts[index]);
+		{
+			NameAux(false, index);
+			setChannels(this->Output(1 + index), plugframe_layout_channels(mAuxOutputLayouts[index]));
+		}
 	}
 
 	OSStatus Initialize() override
@@ -1518,6 +1526,30 @@ protected:
 		return (cPF_Effect ? 1 : 0) + (mSidechain ? 1 : 0) + index;
 	}
 
+	/// Names the element of the plugin's auxiliary input at index if input, or of its auxiliary output, as the plugin
+	/// names it now, or else by the bus's own name; whether that changed since the last time. A name the host set stays
+	/// until it does. As the unit is made, and then on the main thread.
+	bool NameAux(bool input, UInt32 index)
+	{
+		std::array<char, cPF_AuxNameBytes> name{};
+		if (!plugframe_given_aux_name(mPlugin, input, index, name.data(), name.size()))
+			plugframe_aux_name(input, index, name.data(), name.size());
+		std::vector<PF_AuxName>& names = input ? mAuxInputNames : mAuxOutputNames;
+		if (names.size() <= index)
+			names.resize(index + 1);
+		PF_AuxName& given = names[index];
+		if (*given.string && given.text == name.data())
+			return false;
+		given.text = name.data();
+		given.replaced = std::move(given.string);
+		given.string = ausdk::Owned<CFStringRef>::from_create(String(name.data()));
+		if (input)
+			this->Input(AuxInputElement(index)).SetName(*given.string);
+		else
+			this->Output(1 + index).SetName(*given.string);
+		return true;
+	}
+
 	/// Whether channels are mono's or stereo's, and layout the other.
 	[[nodiscard]] static bool MonoOrStereo(uint32_t layout, UInt32 channels)
 	{
@@ -1821,6 +1853,9 @@ protected:
 	/// The layouts of the plugin's auxiliary inputs and outputs, in its order.
 	const std::vector<uint32_t> mAuxInputLayouts;
 	const std::vector<uint32_t> mAuxOutputLayouts;
+	/// Their names, in the same order.
+	std::vector<PF_AuxName> mAuxInputNames;
+	std::vector<PF_AuxName> mAuxOutputNames;
 	/// The layouts the key's element takes: mono, stereo and those of the pairs.
 	std::vector<uint32_t> mKeyLayouts;
 	/// The channels of input element 0 and of the output with which the unit initializes.
@@ -2055,8 +2090,13 @@ private:
 		if (notices.owner != this)
 			return;
 		plugframe_tell_deferred(mPlugin);
-		// Each property that changed, with its element in the global scope.
-		std::vector<std::pair<AudioUnitPropertyID, AudioUnitElement>> changed;
+		struct Changed
+		{
+			AudioUnitPropertyID property;
+			AudioUnitElement element = 0;
+			AudioUnitScope scope = kAudioUnitScope_Global;
+		};
+		std::vector<Changed> changed;
 		PropertyListeners listeners;
 		{
 			const std::unique_lock<std::recursive_mutex> work(notices.work, std::try_to_lock);
@@ -2066,44 +2106,54 @@ private:
 			const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
 			const bool setUp = notices.latencyToTell.exchange(false, std::memory_order_acq_rel);
 			if ((((taken & PF_NOTICE_LATENCY) != 0 || noted) && UpdateLatency()) || setUp)
-				changed.emplace_back(kAudioUnitProperty_Latency, 0);
+				changed.push_back({ kAudioUnitProperty_Latency });
 			if (plugframe_update_tail(mPlugin))
-				changed.emplace_back(kAudioUnitProperty_TailTime, 0);
+				changed.push_back({ kAudioUnitProperty_TailTime });
 			if ((taken & PF_NOTICE_STATE) != 0)
 				mStateToTell = true;
 			if (plugframe_au_take_learned(mPlugin))
 			{
-				changed.emplace_back(kAudioUnitProperty_HotMapParameterMIDIMapping, 0);
-				changed.emplace_back(kAudioUnitProperty_AllParameterMIDIMappings, 0);
+				changed.push_back({ kAudioUnitProperty_HotMapParameterMIDIMapping });
+				changed.push_back({ kAudioUnitProperty_AllParameterMIDIMappings });
 			}
 			// A host reads the parameters' names again as either changes, which the v2 bridge takes as a new
 			// parameter tree.
 			if ((taken & PF_NOTICE_PARAMETER_NAMES) != 0)
 			{
-				changed.emplace_back(kAudioUnitProperty_ParameterList, 0);
-				changed.emplace_back(kAudioUnitProperty_ParameterInfo, 0);
+				changed.push_back({ kAudioUnitProperty_ParameterList });
+				changed.push_back({ kAudioUnitProperty_ParameterInfo });
 			}
 			// The property's element is the parameter whose values' texts changed. The parameters' info does not tell
 			// of them: the v2 bridge keeps its tree while the info reads the same.
 			if ((taken & PF_NOTICE_PARAMETER_TEXTS) != 0)
 				for (const auto& [id, flags] : mParameters)
 					if ((flags & PF_PARAMETER_HIDDEN) == 0)
-						changed.emplace_back(kAudioUnitProperty_ParameterValueStrings, id);
+						changed.push_back({ kAudioUnitProperty_ParameterValueStrings, id });
+			if ((taken & PF_NOTICE_AUX_NAMES) != 0)
+			{
+				for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
+					if (NameAux(true, index))
+						changed.push_back(
+							{ kAudioUnitProperty_ElementName, AuxInputElement(index), kAudioUnitScope_Input });
+				for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)
+					if (NameAux(false, index))
+						changed.push_back({ kAudioUnitProperty_ElementName, 1 + index, kAudioUnitScope_Output });
+			}
 			// Logic Pro hears of a changed state only as the present preset changing, and takes the values of a
 			// gesture under way when it does as a preset's, recording none of them: the state waits for the
 			// gestures to end.
 			if (mStateToTell && !plugframe_au_gesture_open(mPlugin))
 			{
 				mStateToTell = false;
-				changed.emplace_back(kAudioUnitProperty_ClassInfo, 0);
-				changed.emplace_back(kAudioUnitProperty_PresentPreset, 0);
+				changed.push_back({ kAudioUnitProperty_ClassInfo });
+				changed.push_back({ kAudioUnitProperty_PresentPreset });
 			}
 			if (changed.empty())
 				return;
 			listeners = this->GetPropertyListeners();
 		}
 		const AudioComponentInstance unit = this->GetComponentInstance();
-		for (const auto& [property, element] : changed)
+		for (const auto& [property, element, scope] : changed)
 			for (const PropertyListener& listener : listeners)
 			{
 				if (listener.propertyID != property)
@@ -2116,7 +2166,7 @@ private:
 						typename Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
 				}
 				held.unlock();
-				listener.listenerProc(listener.listenerRefCon, unit, property, kAudioUnitScope_Global, element);
+				listener.listenerProc(listener.listenerRefCon, unit, property, scope, element);
 				{
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
 					notices.call = typename Notices::Call{};

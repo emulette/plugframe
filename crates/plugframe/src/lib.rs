@@ -77,7 +77,7 @@ pub use event::{
 };
 pub use harmony::{Chord, Scale};
 pub use host::Host;
-pub use layout::{AuxBus, Buses, Layout, Speaker, SpeakerKind};
+pub use layout::{AuxBus, AuxDirection, Buses, Layout, Speaker, SpeakerKind};
 pub use meter::{Meter, MeterKind};
 pub use note_expressions::NoteExpressionLane;
 pub use notifier::{HostNotifier, Notice};

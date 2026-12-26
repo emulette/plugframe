@@ -774,15 +774,40 @@ impl Buses {
 pub struct AuxBus {
     name: &'static str,
     layout: Layout,
+    on_from_start: bool,
+    control_voltage: bool,
 }
 
 impl AuxBus {
     /// A bus named `name`, as hosts show it to the user, of `layout`.
     pub const fn new(name: &'static str, layout: Layout) -> Self {
-        Self { name, layout }
+        Self {
+            name,
+            layout,
+            on_from_start: false,
+            control_voltage: false,
+        }
     }
 
-    /// The bus's name, as hosts show it to the user.
+    /// The host has the bus on from the start, where it lets a user turn it off: a VST3 host, which otherwise has it
+    /// off until the user routes it. The other formats have every one on.
+    pub const fn on_from_start(self) -> Self {
+        Self {
+            on_from_start: true,
+            ..self
+        }
+    }
+
+    /// The bus carries control voltages rather than sound: a VST3 host is told so (`kIsControlVoltage`); the others
+    /// have it as audio.
+    pub const fn control_voltage(self) -> Self {
+        Self {
+            control_voltage: true,
+            ..self
+        }
+    }
+
+    /// The bus's name, as hosts show it to the user unless `Plugin::aux_name` gives another.
     pub const fn name(&self) -> &'static str {
         self.name
     }
@@ -791,6 +816,25 @@ impl AuxBus {
     pub const fn layout(&self) -> Layout {
         self.layout
     }
+
+    /// Whether the host has the bus on from the start (`AuxBus::on_from_start`).
+    pub const fn is_on_from_start(&self) -> bool {
+        self.on_from_start
+    }
+
+    /// Whether the bus carries control voltages (`AuxBus::control_voltage`).
+    pub const fn is_control_voltage(&self) -> bool {
+        self.control_voltage
+    }
+}
+
+/// Which of a plugin's auxiliary buses one is among, for `Plugin::aux_name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuxDirection {
+    /// `Plugin::AUX_INPUTS`.
+    Input,
+    /// `Plugin::AUX_OUTPUTS`.
+    Output,
 }
 
 /// The most channels a layout has: seventh-order ambisonics'.

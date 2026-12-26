@@ -2,10 +2,10 @@
 
 use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
-    DEPTH, DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN,
+    DEPTH, DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, GAIN_CV,
     GAIN_REDUCTION, KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MARK, MEASURE, MEASURED_SAMPLES,
-    MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SHOW_LEVELS,
-    SNAP, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, REDUCTION_CV, SEEN_MARK,
+    SHOW_LEVELS, SNAP, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
@@ -576,6 +576,64 @@ pub fn the_send_carries_the_input_before_the_gain_delayed_by_the_lookahead(forma
     for channel in 0..2 {
         assert_close(&output[channel], &delayed(&input[channel], 64, lowered));
         assert_close(&output[2 + channel], &delayed(&input[channel], 64, 1.0));
+    }
+}
+
+/// The probe's control voltage carries the gain, and with Drive Kind at Reduction how far it lowers the level; its bus
+/// is named for it, which the host reads again once told.
+pub fn an_auxiliary_bus_s_name_that_reads_a_parameter_reaches_the_host_as_it_changes(
+    format: Format,
+) {
+    let mut plugin = Hosted::with_aux(
+        &BUNDLE,
+        format,
+        Layout::Stereo,
+        None,
+        (GAIN_CV, Layout::Mono),
+    );
+    let names = |plugin: &mut Hosted| {
+        plugin
+            .chain
+            .audio_buses(0)
+            .expect("plughost loads the plugin")
+            .into_iter()
+            .map(|bus| bus.name)
+            .collect::<Vec<_>>()
+    };
+    assert!(names(&mut plugin).iter().any(|name| name == GAIN_CV));
+    let (gain, kind) = (parameter(GAIN), parameter(DRIVE_KIND));
+    plugin.set(gain.numeric_id(), gain.normalized(-12.0));
+    let input = channels(Layout::Stereo);
+    let lowered = 10f32.powf(-12.0 / 20.0);
+    let voltage = |plugin: &mut Hosted| {
+        let output = plugin.play_with(Play::new(LENGTH).input(&input)).channels;
+        assert_eq!(output.len(), 3);
+        output[2][LENGTH - 1]
+    };
+    assert!((voltage(&mut plugin) - lowered).abs() < 1e-4);
+    plugin.set(kind.numeric_id(), kind.normalized(1.0));
+    assert!((voltage(&mut plugin) - (1.0 - lowered)).abs() < 1e-4);
+    let renamed = |names: Vec<String>| {
+        (names.iter().any(|name| name == REDUCTION_CV) && names.iter().all(|name| name != GAIN_CV))
+            .then_some(())
+    };
+    match format {
+        Format::Clap => eventually("the host reads the bus's new name", || {
+            renamed(names(&mut plugin))
+        }),
+        // plughost keeps the names it read as it prepared the plugin.
+        Format::Vst3 => {
+            let state = plugin
+                .chain
+                .save_state(0, plughost::StatePurpose::Project)
+                .expect("plughost saves the plugin's state");
+            let mut opened = Hosted::new(&BUNDLE, format, Some(state));
+            assert_eq!(renamed(names(&mut opened)), Some(()));
+        }
+        // The AU v3 classes plughost hosts an AU through keep the names of its first moment; the AudioToolbox tests
+        // read them.
+        #[cfg(target_os = "macos")]
+        Format::Au => {}
     }
 }
 

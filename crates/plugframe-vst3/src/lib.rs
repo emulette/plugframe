@@ -5,7 +5,8 @@
 //! Its main audio buses are those of the plugin's pairs of layouts (`Plugin::BUSES`): an instrument has a main output
 //! alone, and a MIDI effect no main bus. A key input (`Plugin::SIDECHAIN`) is an auxiliary input bus after the main
 //! input, off until the user picks a key, and each of the plugin's auxiliary inputs and outputs (`Plugin::AUX_INPUTS`,
-//! `Plugin::AUX_OUTPUTS`) an auxiliary bus after those, off until the user routes it. A plugin that takes notes and
+//! `Plugin::AUX_OUTPUTS`) an auxiliary bus after those, off until the user routes it unless the plugin has it on from
+//! the start (`AuxBus::on_from_start`), and marked where it carries control voltages. A plugin that takes notes and
 //! MIDI (`Plugin::MIDI_INPUT`) has an event input bus, the note expressions it lists (`Plugin::NOTE_EXPRESSIONS`), and
 //! a hidden parameter, not automatable, for each controller, the pressure and the pitch bend of each channel, which
 //! hosts send them as (`IMidiMapping`) and which reach the processor as events: these 2,080 parameters have the ids

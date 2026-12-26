@@ -14,16 +14,17 @@
 //! plugin tells the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its
 //! Measure stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells
 //! the host so, as a plugin whose own state sets its latency does, and has the main thread call the probe, which counts
-//! the call and logs it. Fine Steps has 4,096 steps over 4,097 values, more
-//! than a control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of
-//! segments, −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain
-//! or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for reduction, a
-//! name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are read-only:
-//! the processor shows in them the output's peak and how far the gain lowers it, while Show Levels is on. Phase, whose
-//! ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose
-//! control runs from its most to its least, change nothing of the sound. Its stereo Send, an auxiliary output, carries
-//! its stereo Return, an auxiliary input, where the host gives one, and the main input otherwise, a mono input on both
-//! channels, each delayed by the lookahead and not changed by the gain. An AAX instance keeps its context outside the
+//! the call and logs it. Fine Steps has 4,096 steps over 4,097 values, more than a control surface takes. Threshold,
+//! which changes nothing of the sound either, is a level along a taper of segments, −∞ at its least and Auto at its
+//! most. Drive, which changes nothing of the sound, reads as decibels of gain or of reduction as Drive Kind says, a
+//! text that reads another parameter, and is named Reduction for reduction, a name that follows another parameter,
+//! which the processor tells the host of. Peak and Gain Reduction are read-only: the processor shows in them the
+//! output's peak and how far the gain lowers it, while Show Levels is on. Phase, whose ends lie next to each other,
+//! Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its most to its
+//! least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
+//! input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed by the
+//! lookahead and not changed by the gain. Its mono Gain CV, another, carries the gain as a control voltage, or how far
+//! it lowers the level under the name Reduction CV, as Drive Kind says. An AAX instance keeps its context outside the
 //! editor on the main thread, through which its analysis, as a run of clips ends, sets the gain that would bring the
 //! last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
@@ -40,10 +41,10 @@ use seen::Seen;
 pub use seen::SeenRecord;
 
 use plugframe::{
-    Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
-    HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, ParameterEdits, Parameters,
-    Plugin, PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed,
-    Speaker, SpeakerKind, StateKind, Tail, Taper, Track, Values, units,
+    Analysis, Automation, AuxBus, AuxDirection, Block, Curve, CurveKind, Editor, EditorContext,
+    Function, Host, HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter,
+    ParameterEdits, Parameters, Plugin, PluginError, Preset, ProcessMode, Processor, Range, Ring,
+    Segment, Setup, Smoothed, Speaker, SpeakerKind, StateKind, Tail, Taper, Track, Values, units,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -442,6 +443,11 @@ pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
 const DRIVE_KIND_DEFAULT: usize = 0;
 /// Drive's name while Drive Kind is Reduction.
 pub const DRIVE_REDUCTION: &str = "Reduction";
+/// The auxiliary output of the gain as a control voltage: its index, its name, and its name while Drive Kind is
+/// Reduction, when it carries how far the gain lowers the level.
+const CV_OUTPUT: usize = 1;
+pub const GAIN_CV: &str = "Gain CV";
+pub const REDUCTION_CV: &str = "Reduction CV";
 /// What follows Fine Steps' step in its text while a latency is measured.
 pub const MEASURED_TEXT: &str = " measured";
 /// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
@@ -582,8 +588,14 @@ impl Plugin for Probe {
     const OVERVIEW: &'static [&'static str] = &["gain", "lookahead"];
     /// Return, which Send carries where the host gives it.
     const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
-    /// Send: Return, or the main input.
-    const AUX_OUTPUTS: &'static [AuxBus] = &[AuxBus::new("Send", Layout::Stereo)];
+    /// Send: Return, or the main input. The other the gain, or how far it lowers the level, as `aux_name` names it: a
+    /// control voltage, on from the start in VST3 where Send is off.
+    const AUX_OUTPUTS: &'static [AuxBus] = &[
+        AuxBus::new("Send", Layout::Stereo),
+        AuxBus::new(GAIN_CV, Layout::Mono)
+            .on_from_start()
+            .control_voltage(),
+    ];
 
     type Processor = GainProcessor;
 
@@ -688,6 +700,19 @@ impl Plugin for Probe {
     fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
         (index == DRIVE.index() && parameters.value(DRIVE_KIND) != 0)
             .then(|| DRIVE_REDUCTION.to_owned())
+    }
+
+    /// The control voltage's name follows Drive Kind, as Drive's does.
+    fn aux_name(
+        &self,
+        direction: AuxDirection,
+        index: usize,
+        parameters: &Parameters,
+    ) -> Option<String> {
+        (direction == AuxDirection::Output
+            && index == CV_OUTPUT
+            && parameters.value(DRIVE_KIND) != DRIVE_KIND_DEFAULT)
+            .then(|| REDUCTION_CV.to_owned())
     }
 
     /// Fine Steps' text follows the latency measured, which the instance holds and the processor tells the host of.
@@ -949,6 +974,7 @@ impl Processor for GainProcessor {
             self.drive_kind = drive_kind;
             if let Some(notifier) = &self.notifier {
                 notifier.notify(Notice::ParameterNames);
+                notifier.notify(Notice::AuxNames);
             }
         }
         // Where Fine Steps changed too, as where a state or a preset set both, it stays as it was set.
@@ -995,13 +1021,23 @@ impl Processor for GainProcessor {
             }
             position = next;
         }
-        let channels = block.channels();
+        let (channels, sends) = block.channels_and_aux_outputs();
+        let mut voltage = sends
+            .get_mut(CV_OUTPUT)
+            .and_then(|sends| sends.as_deref_mut()?.first_mut());
         let (mut lowest, mut highest) = (1.0f32, 1.0f32);
         let (mut input_peak, mut output_peak) = (0.0f32, 0.0f32);
         for frame in 0..frames {
             let gain = self.gain.advance();
             lowest = lowest.min(gain);
             highest = highest.max(gain);
+            if let Some(voltage) = voltage.as_deref_mut() {
+                voltage[frame] = if drive_kind == DRIVE_KIND_DEFAULT {
+                    gain
+                } else {
+                    1.0 - gain
+                };
+            }
             let next = (self.position + 1) % slots;
             for (index, (line, channel)) in
                 self.lines.iter_mut().zip(channels.iter_mut()).enumerate()
@@ -1202,7 +1238,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_kind_set_before_processing_starts_tells_the_host_drive_s_name() {
+    fn a_drive_kind_set_before_processing_starts_tells_the_host_the_names_it_gives() {
         let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
         host.parameters().set_value(DRIVE_KIND, 1);
         assert_eq!(
@@ -1210,7 +1246,10 @@ mod tests {
             Some(0)
         );
         played(&host, &[], 64);
-        assert_eq!(host.take_notices(), [Notice::ParameterNames]);
+        assert_eq!(
+            host.take_notices(),
+            [Notice::ParameterNames, Notice::AuxNames]
+        );
     }
 
     #[test]

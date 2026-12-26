@@ -1,5 +1,6 @@
 //! The instance as the glue holds it: making and freeing it, processing, latency and tail, and the state.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::offset_of;
@@ -16,12 +17,14 @@ use plugframe::wrapper::{
     Restored, Shape, from_midi,
 };
 use plugframe::{
-    AuxBus, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note, Notice, Role,
-    Scale, StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
+    AuxBus, AuxDirection, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note,
+    Notice, Role, Scale, StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging,
+    panics,
 };
 
 use super::changes::PendingChanges;
 use super::layout::{self, PF_LAYOUT_NONE};
+use super::parameters::write_cut;
 use crate::glued::{Glue, Glued};
 use crate::note_ids::note_of;
 
@@ -1464,10 +1467,13 @@ pub(super) const PF_NOTICE_STATE: u32 = 4;
 pub(super) const PF_NOTICE_PARAMETER_NAMES: u32 = 8;
 /// `plugframe_take_notices`' bit for the texts the plugin gives its parameters' values changed.
 pub(super) const PF_NOTICE_PARAMETER_TEXTS: u32 = 16;
+/// `plugframe_take_notices`' bit for the names the plugin gives its auxiliary buses changed.
+pub(super) const PF_NOTICE_AUX_NAMES: u32 = 64;
 
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none
 /// are left. The glue tells its host of those its format has a call for, the latency through
-/// `plugframe_update_latency`; AAX has none for the tail, which it reads at each AudioSuite render without handles.
+/// `plugframe_update_latency`; AAX has none for the tail, which it reads at each AudioSuite render without handles,
+/// and none for the auxiliary buses' names.
 ///
 /// # Safety
 ///
@@ -1484,9 +1490,44 @@ pub(super) unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) 
                 Notice::State => PF_NOTICE_STATE,
                 Notice::ParameterNames => PF_NOTICE_PARAMETER_NAMES,
                 Notice::ParameterTexts => PF_NOTICE_PARAMETER_TEXTS,
+                Notice::AuxNames => PF_NOTICE_AUX_NAMES,
                 _ => 0,
             }
         })
+    })
+}
+
+/// Writes the name the plugin gives now, in place of its own, to its auxiliary input at `index` where `input`, or to
+/// its auxiliary output, into `buffer`, `capacity` bytes, nul-terminated, cut between characters to what fits; whether
+/// it gives one.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` is null or holds `capacity` writable bytes.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_given_aux_name(
+    plugin: *const PfPlugin,
+    input: bool,
+    index: u32,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        let direction = if input {
+            AuxDirection::Input
+        } else {
+            AuxDirection::Output
+        };
+        // SAFETY: the caller passes a live instance.
+        match unsafe { glued(plugin) }.aux_name(direction, index as usize) {
+            Some(Cow::Owned(given)) => {
+                // SAFETY: the caller passes `capacity` writable bytes or null.
+                unsafe { write_cut(&given, buffer, capacity) };
+                !buffer.is_null() && capacity > 0
+            }
+            // The bus's own, which the host has.
+            Some(Cow::Borrowed(_)) | None => false,
+        }
     })
 }
 
@@ -2417,16 +2458,23 @@ pub(crate) mod tests {
         }
     }
 
-    /// The notifier the last `Ringing` was given.
-    static RINGING: std::sync::Mutex<Option<plugframe::HostNotifier>> = std::sync::Mutex::new(None);
+    thread_local! {
+        /// The notifier the last `Ringing` made on the test's thread was given.
+        static RINGING: RefCell<Option<plugframe::HostNotifier>> = const { RefCell::new(None) };
+    }
 
-    /// A tail of a second at whatever sample rate; it keeps its notifier in `RINGING`.
+    /// A tail of a second at whatever sample rate, with two auxiliary outputs, the second named by the plugin; it keeps
+    /// its notifier in `RINGING`.
     struct Ringing;
 
     impl Plugin for Ringing {
         const NAME: &'static str = "Ringing";
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
+        const AUX_OUTPUTS: &'static [AuxBus] = &[
+            AuxBus::new("Dry", plugframe::Layout::Mono),
+            AuxBus::new("Tail", plugframe::Layout::Mono),
+        ];
         const PARAMETERS: &'static [Parameter] = &[];
         type Processor = Delaying;
 
@@ -2434,10 +2482,12 @@ pub(crate) mod tests {
             Ringing
         }
 
+        fn aux_name(&self, _: AuxDirection, index: usize, _: &Parameters) -> Option<String> {
+            (index == 1).then(|| "Fahne ä".to_owned())
+        }
+
         fn set_host_notifier(&self, notifier: plugframe::HostNotifier) {
-            if let Ok(mut kept) = RINGING.lock() {
-                *kept = Some(notifier);
-            }
+            RINGING.replace(Some(notifier));
         }
 
         fn processor(
@@ -2826,6 +2876,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_glue_reads_the_name_the_plugin_gives_an_auxiliary_bus_cut_to_its_room() {
+        // SAFETY: the format is a nul-terminated string, and the buffer writable bytes that end in a nul; the instance
+        // is freed below and used only before.
+        unsafe {
+            let plugin = new::<Ringing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let mut buffer = [0; 16];
+            let mut given = |input, index, capacity| {
+                plugframe_given_aux_name(plugin, input, index, buffer.as_mut_ptr(), capacity)
+                    .then(|| CStr::from_ptr(buffer.as_ptr()).to_owned())
+            };
+            assert_eq!(given(false, 0, 16), None, "the bus's own stays");
+            assert_eq!(given(false, 1, 16).as_deref(), Some(c"Fahne ä"));
+            assert_eq!(given(false, 1, 8).as_deref(), Some(c"Fahne "));
+            assert_eq!(given(false, 1, 0), None);
+            assert_eq!(given(false, 2, 16), None);
+            assert_eq!(given(true, 1, 16), None);
+            assert!(!plugframe_given_aux_name(
+                plugin,
+                false,
+                1,
+                ptr::null_mut(),
+                16
+            ));
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
     fn the_glue_takes_the_notices_and_the_tail_before_processing_is_set_up() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
@@ -2859,9 +2937,7 @@ pub(crate) mod tests {
 
             assert_eq!(plugframe_take_notices(plugin), 0);
             let notifier = RINGING
-                .lock()
-                .ok()
-                .and_then(|kept| kept.clone())
+                .take()
                 .expect("the instance gave the plugin its notifier");
             for notice in [Notice::State, Notice::Latency, Notice::State] {
                 notifier.notify(notice);
@@ -2877,6 +2953,8 @@ pub(crate) mod tests {
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_PARAMETER_NAMES);
             notifier.notify(Notice::ParameterTexts);
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_PARAMETER_TEXTS);
+            notifier.notify(Notice::AuxNames);
+            assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_AUX_NAMES);
             plugframe_free(plugin);
         }
     }

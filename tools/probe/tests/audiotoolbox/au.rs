@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
-    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, MACRO,
-    OFFLINE_FAIL, PEAK, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples, seen_in,
+    DRIVE_KIND, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY,
+    MACRO, OFFLINE_FAIL, PEAK, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples,
+    seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -349,8 +350,8 @@ fn cf_string(text: &std::ffi::CStr) -> CfStringRef {
     unsafe { CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), UTF8) }
 }
 
-/// The name a host gave the element 0 of `scope` of `unit`, if it has one, which the caller releases.
-fn element_name(unit: AudioUnit, scope: u32) -> Option<CfStringRef> {
+/// The name of the element `element` of `scope` of `unit`, if it has one, which the caller releases.
+fn element_name(unit: AudioUnit, scope: u32, element: u32) -> Option<CfStringRef> {
     let mut name: CfStringRef = std::ptr::null();
     let mut size = size_of::<CfStringRef>() as u32;
     // SAFETY: the unit is alive; the property is a CFString reference, of the size given.
@@ -359,7 +360,7 @@ fn element_name(unit: AudioUnit, scope: u32) -> Option<CfStringRef> {
             unit,
             ELEMENT_NAME,
             scope,
-            0,
+            element,
             (&raw mut name).cast(),
             &raw mut size,
         )
@@ -420,9 +421,9 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
             status, 0,
             "the AU takes back its class info with element names"
         );
-        let named = element_name(unit.raw(), INPUT_SCOPE);
+        let named = element_name(unit.raw(), INPUT_SCOPE, 0);
         assert!(named.is_some_and(|name| CFEqual(name, main) != 0));
-        let unnamed = element_name(unit.raw(), OUTPUT_SCOPE);
+        let unnamed = element_name(unit.raw(), OUTPUT_SCOPE, 0);
         assert!(unnamed.is_none_or(|name| CFEqual(name, wrong) == 0));
         for object in [named, unnamed].into_iter().flatten() {
             CFRelease(object);
@@ -1165,6 +1166,66 @@ fn a_changed_tail_is_told_on_the_main_thread(component: Component) {
     assert!(told_on_main(TAIL_TIME, tail));
 }
 
+/// The scope and the element of each name the unit told a listener of on the main thread.
+static NAMED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn listen_to_names(
+    _context: *mut c_void,
+    _unit: AudioUnit,
+    _property: u32,
+    scope: u32,
+    element: u32,
+) {
+    // SAFETY: a plain query of the calling thread.
+    if unsafe { pthread_main_np() } != 0
+        && let Ok(mut named) = NAMED.lock()
+    {
+        named.push((scope, element));
+    }
+}
+
+/// The probe's control voltage, its second auxiliary output, follows Drive Kind with its name.
+fn an_auxiliary_output_s_new_name_is_told_on_the_main_thread(component: Component) {
+    const CV: (u32, u32) = (OUTPUT_SCOPE, 2);
+    let silence = Cell::new(0.0);
+    let unit = Unit::new(component);
+    feed_with(&unit, 0, &silence);
+    let named = |expected: &std::ffi::CStr| {
+        let (name, expected) = (element_name(unit.raw(), CV.0, CV.1), cf_string(expected));
+        // SAFETY: each string is alive until it is released, once, after its last use.
+        unsafe {
+            let same = name.is_some_and(|name| {
+                let same = CFEqual(name, expected) != 0;
+                CFRelease(name);
+                same
+            });
+            CFRelease(expected);
+            same
+        }
+    };
+    assert!(named(c"Gain CV"));
+    let kind = &Probe::PARAMETERS[DRIVE_KIND.index()];
+    // SAFETY: the unit is alive; the listener goes with it.
+    unsafe {
+        let status = AudioUnitAddPropertyListener(
+            unit.raw(),
+            ELEMENT_NAME,
+            listen_to_names,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(status, 0, "the AU takes the property listener");
+        let status = AudioUnitSetParameter(unit.raw(), kind.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0);
+        assert_eq!(status, 0, "the AU takes the parameter");
+    }
+    assert_eq!(unit.render(), 0, "the AU renders");
+    let told = run_main_until(|| {
+        let named = NAMED.lock().map(|named| named.clone()).unwrap_or_default();
+        named.contains(&CV).then_some(())
+    });
+    assert!(told.is_some(), "the AU tells its listeners of the name");
+    assert!(named(c"Reduction CV"));
+}
+
 fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: Component) {
     let unit = listened(component);
     let lookahead = &Probe::PARAMETERS[LOOKAHEAD.index()];
@@ -1312,6 +1373,10 @@ const TESTS: &[Test] = &[
     (
         "a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values",
         a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values,
+    ),
+    (
+        "an_auxiliary_output_s_new_name_is_told_on_the_main_thread",
+        an_auxiliary_output_s_new_name_is_told_on_the_main_thread,
     ),
     (
         "a_changed_tail_is_told_on_the_main_thread",

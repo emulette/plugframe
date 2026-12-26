@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clack_extensions::ambisonic::PluginAmbisonic;
-use clack_extensions::audio_ports::PluginAudioPorts;
+use clack_extensions::audio_ports::{AudioPortRescanFlags, HostAudioPorts, PluginAudioPorts};
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
@@ -308,10 +308,10 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
-    /// not saved, rescans the parameters' info for new names and their values' text for new texts, and reads the voices
-    /// again. A host that shows the plugin's curves is told as they change, with the parameters or the state. Last, the
-    /// plugin's `on_main_thread` where it asked for that. On Linux the open editor asks for it too, and takes what came
-    /// to its windows.
+    /// not saved, rescans the parameters' info for new names, their values' text for new texts and the ports for new
+    /// names, and reads the voices again. A host that shows the plugin's curves is told as they change, with the
+    /// parameters or the state. Last, the plugin's `on_main_thread` where it asked for that. On Linux the open editor
+    /// asks for it too, and takes what came to its windows.
     fn on_main_thread(&self) {
         self.gui.take_events();
         let notices = self.shared.instance.take_notices();
@@ -344,6 +344,12 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             && let Some(voices) = &self.voice_info
         {
             voices.changed(&self.host);
+        }
+        if notices.contains(Notice::AuxNames)
+            && let Some(ports) = self.host.get_extension::<HostAudioPorts>()
+            && ports.is_rescan_flag_supported(&self.host, AudioPortRescanFlags::NAMES)
+        {
+            ports.rescan(&self.host, AudioPortRescanFlags::NAMES);
         }
         let call = self.shared.instance.main_thread_call(|| {
             Rc::new(Outside {

@@ -118,6 +118,10 @@ const TESTS: &[Test] = &[
         probe::a_latency_the_processor_measures_is_told_to_the_host,
     ),
     (
+        "an_auxiliary_bus_s_name_that_reads_a_parameter_reaches_the_host_as_it_changes",
+        probe::an_auxiliary_bus_s_name_that_reads_a_parameter_reaches_the_host_as_it_changes,
+    ),
+    (
         "a_call_the_processor_asks_for_comes_on_the_main_thread",
         probe::a_call_the_processor_asks_for_comes_on_the_main_thread,
     ),

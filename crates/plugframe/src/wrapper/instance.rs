@@ -14,7 +14,7 @@ use crate::editor::{EditorContext, HostEdits};
 use crate::edits::{self, ParameterEdits};
 use crate::errors::{NotSetUp, StateNotRestored};
 use crate::hashes::Hashes;
-use crate::layout::{self, Buses, Layout};
+use crate::layout::{self, AuxDirection, Buses, Layout};
 use crate::meter;
 use crate::note_expressions;
 use crate::notifier::{HostNotifier, Notice, Notices};
@@ -55,6 +55,14 @@ pub enum Restored {
     /// The parameters took the state's values, and the plugin's `restore` gave this: a format adapter tells the host
     /// the new values either way, and reports an error to it.
     Parameters(Result<(), PluginError>),
+}
+
+/// The names a plugin gives at a moment, none where it gives none: those of one that never does allocate nothing.
+struct GivenNames {
+    /// Its parameters' (`Plugin::parameter_name`), each with the parameter's index.
+    parameters: Vec<(usize, String)>,
+    /// Its auxiliary buses' (`Plugin::aux_name`), each with the bus's place.
+    buses: Vec<(AuxDirection, usize, String)>,
 }
 
 /// One instance of plugin `P`, as a format adapter holds it.
@@ -183,21 +191,54 @@ impl<P: Plugin> Instance<P> {
         })
     }
 
-    /// The names the plugin gives its parameters now (`Plugin::parameter_name`), each with its parameter's index, none
-    /// for a parameter that keeps its own: collecting those of a plugin that gives none allocates nothing.
-    fn given_names(&self) -> impl Iterator<Item = (usize, String)> {
-        (0..P::PARAMETERS.len()).filter_map(|index| {
+    /// The names the plugin gives its parameters and its auxiliary buses now.
+    fn given_names(&self) -> GivenNames {
+        let parameters = (0..P::PARAMETERS.len()).filter_map(|index| {
             let name = self.plugin.parameter_name(index, &self.parameters)?;
             Some((index, name))
-        })
+        });
+        let buses = [
+            (AuxDirection::Input, P::AUX_INPUTS.len()),
+            (AuxDirection::Output, P::AUX_OUTPUTS.len()),
+        ];
+        let buses = buses.into_iter().flat_map(|(direction, count)| {
+            (0..count).filter_map(move |index| {
+                let name = self.plugin.aux_name(direction, index, &self.parameters)?;
+                Some((direction, index, name))
+            })
+        });
+        GivenNames {
+            parameters: parameters.collect(),
+            buses: buses.collect(),
+        }
     }
 
-    /// Has the host read the parameters' names again if the plugin gives others than `before`, as `given_names` gave
-    /// them before a state or a preset was taken: the plugin has no call as one sets its parameters.
-    fn tell_names_changed_since(&self, before: Vec<(usize, String)>) {
-        if self.given_names().ne(before) {
+    /// Has the host read the names again of which the plugin gives others than `before`, as `given_names` gave them
+    /// before a state or a preset was taken: the plugin has no call as one sets its parameters.
+    fn tell_names_changed_since(&self, before: &GivenNames) {
+        let now = self.given_names();
+        if now.parameters != before.parameters {
             self.notifier.notify(Notice::ParameterNames);
         }
+        if now.buses != before.buses {
+            self.notifier.notify(Notice::AuxNames);
+        }
+    }
+
+    /// The name hosts show for the auxiliary bus at `index` of the plugin's `direction`: the one the plugin gives
+    /// (`Plugin::aux_name`), or the bus's own; `None` for an index past the buses. Where the format asks for a bus's
+    /// info.
+    pub fn aux_name(&self, direction: AuxDirection, index: usize) -> Option<Cow<'static, str>> {
+        let buses = match direction {
+            AuxDirection::Input => P::AUX_INPUTS,
+            AuxDirection::Output => P::AUX_OUTPUTS,
+        };
+        let bus = buses.get(index)?;
+        let given = self.plugin.aux_name(direction, index, &self.parameters);
+        Some(match given {
+            Some(name) if !name.is_empty() => Cow::Owned(name),
+            _ => Cow::Borrowed(bus.name()),
+        })
     }
 
     /// The text hosts show for the value `plain` of the parameter at `index`, with the unit after it if `with_unit`: the
@@ -646,7 +687,7 @@ impl<P: Plugin> Instance<P> {
     /// Takes back a saved state: asks the plugin's `check_state` of its own part, then sets the parameters' values,
     /// then has the plugin take its own part back, which may fail after the parameters took theirs. Bytes that are not
     /// a state plugframe saved nor one the plugin adopts (`adopt_state`), or that `check_state` refuses, change nothing.
-    /// Names of the parameters it changed are among the notices then (`Notice::ParameterNames`).
+    /// Names it changed are among the notices then (`Notice::ParameterNames`, `Notice::AuxNames`).
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
         let nothing = |error: StateNotRestored| {
             log::warn!("{error}");
@@ -675,7 +716,7 @@ impl<P: Plugin> Instance<P> {
         if let Err(error) = self.plugin.check_state(&plugin, kind) {
             return nothing(StateNotRestored::Refused(error));
         }
-        let names = self.given_names().collect();
+        let names = self.given_names();
         for (index, _) in state::kept(&self.parameters, kind) {
             self.edits.supersede(index);
         }
@@ -683,7 +724,7 @@ impl<P: Plugin> Instance<P> {
         self.parameters.note_taken_back();
         let restored = self.plugin.restore(&plugin, kind);
         // After `restore`, whose own state may name parameters too, and though it failed: the values are set.
-        self.tell_names_changed_since(names);
+        self.tell_names_changed_since(&names);
         Restored::Parameters(restored)
     }
 
@@ -691,13 +732,13 @@ impl<P: Plugin> Instance<P> {
     /// them: `check_state` is asked of the bytes first, then the values are set, then the plugin's `restore` takes the
     /// bytes back (`StateKind::Preset`). Whether the values were set: false for no preset at `index`, or bytes
     /// `check_state` refuses, which change nothing; true though `restore` fails after the values were set, which is
-    /// logged. The format adapter tells the host the new values and checks the latency; names of the parameters it
-    /// changed are among the notices then (`Notice::ParameterNames`).
+    /// logged. The format adapter tells the host the new values and checks the latency; names it changed are among the
+    /// notices then (`Notice::ParameterNames`, `Notice::AuxNames`).
     pub fn apply_preset(&self, index: usize) -> bool {
         let Some(preset) = P::PRESETS.get(index) else {
             return false;
         };
-        let names = self.given_names().collect();
+        let names = self.given_names();
         let applied = preset::apply(&*self.plugin, self.plugin.preset_state(index), || {
             let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
@@ -707,7 +748,7 @@ impl<P: Plugin> Instance<P> {
             }
         });
         if applied {
-            self.tell_names_changed_since(names);
+            self.tell_names_changed_since(&names);
             log::info!("factory preset {:?} applied", preset.name);
         }
         applied
@@ -873,6 +914,7 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &SHORTENED;
         const PRESETS: &'static [Preset] = &[Preset::new("late", "Late", &[("lookahead", 1.0)])];
+        const AUX_OUTPUTS: &'static [AuxBus] = &[AuxBus::new("Direct", Layout::Mono)];
         type Processor = Passing;
 
         fn new() -> Self {
@@ -905,6 +947,23 @@ mod tests {
         fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             self.assigned.store(bytes == [1], Ordering::Relaxed);
             Ok(())
+        }
+
+        fn aux_name(
+            &self,
+            direction: AuxDirection,
+            index: usize,
+            parameters: &Parameters,
+        ) -> Option<String> {
+            assert_eq!((direction, index), (AuxDirection::Output, 0));
+            Some(
+                if parameters.plain(0usize) > 0.0 {
+                    "Kick"
+                } else {
+                    ""
+                }
+                .to_owned(),
+            )
         }
 
         fn parameter_text(&self, index: usize, plain: f64, _: &Parameters) -> Option<String> {
@@ -975,9 +1034,10 @@ mod tests {
         saved.parameters.set_plain(0usize, 1.0);
         let state = saved.save(StateKind::Project);
 
+        // The parameter's name and the bus's follow the value.
         let instance = Instance::<Named>::new();
         assert!(instance.restore(&state, StateKind::Project).is_ok());
-        assert_eq!(told(&instance), [Notice::ParameterNames]);
+        assert_eq!(told(&instance), [Notice::ParameterNames, Notice::AuxNames]);
         assert!(instance.restore(&state, StateKind::Project).is_ok());
         assert_eq!(told(&instance), []);
         // A name the plugin's own state brings, the values staying.
@@ -988,9 +1048,20 @@ mod tests {
 
         let instance = Instance::<Named>::new();
         assert!(instance.apply_preset(0));
-        assert_eq!(told(&instance), [Notice::ParameterNames]);
+        assert_eq!(told(&instance), [Notice::ParameterNames, Notice::AuxNames]);
         assert!(instance.apply_preset(0));
         assert_eq!(told(&instance), []);
+    }
+
+    #[test]
+    fn a_name_the_plugin_gives_an_auxiliary_bus_takes_the_place_of_its_own_unless_it_is_empty() {
+        let instance = Instance::<Named>::new();
+        let name = |direction, index| instance.aux_name(direction, index);
+        assert_eq!(name(AuxDirection::Output, 0).as_deref(), Some("Direct"));
+        instance.parameters.set_plain(0usize, 1.0);
+        assert_eq!(name(AuxDirection::Output, 0).as_deref(), Some("Kick"));
+        assert_eq!(name(AuxDirection::Output, 1), None);
+        assert_eq!(name(AuxDirection::Input, 0), None);
     }
 
     /// A lookahead that takes back no state of its own.

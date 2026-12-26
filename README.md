@@ -99,9 +99,11 @@ What the formats and hosts leave out:
   says what the user can set.
 - Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
   output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host
-  decides whether it gives an auxiliary bus: a VST3 host turns one on once the user routes it, and a CLAP host may turn
-  one off. Each auxiliary port keeps its one layout, so a CLAP host that tries random port configurations finds few the
-  plugin takes.
+  decides whether it gives an auxiliary bus: a VST3 host turns one on once the user routes it, unless the bus is on
+  from the start (`AuxBus::on_from_start`), and a CLAP host may turn one off. Only a VST3 host is told that a bus
+  carries control voltages, and Pro Tools keeps the names the buses have as it scans the plugin (`Plugin::aux_name`).
+  Each auxiliary port keeps its one layout, so a CLAP host that tries random port configurations finds few the plugin
+  takes.
 
 Hosts ask for surround layouts their own way:
 

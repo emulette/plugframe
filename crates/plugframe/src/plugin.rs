@@ -23,7 +23,7 @@ use crate::curve::{Curve, CurveKind};
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
 use crate::host::Host;
-use crate::layout::{AuxBus, Buses, Layout};
+use crate::layout::{AuxBus, AuxDirection, Buses, Layout};
 use crate::meter::Meter;
 use crate::note_expressions::NoteExpressionLane;
 use crate::notifier::HostNotifier;
@@ -231,19 +231,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// it in, though an AU host may give a mono one stereo and a stereo one mono (`AuxBus`); none by default.
     /// `Block::aux_input` gives each one's channels, by its index here, in step with the block and not delayed by the
     /// latency, as the key is.
-    /// A VST3 host has each as a bus off until the user routes it, and a CLAP host may turn its port off: the processor
-    /// then gets none, as from an AU host that feeds its element nothing. AAX has no input beyond its one sidechain:
-    /// there the processor gets none of them. A plugin without audio (`Buses::NONE`), one that lists more than 8, and
-    /// one whose bus has an empty name, do not build.
+    /// A VST3 host has each as a bus off until the user routes it, or on from the start where the bus says so
+    /// (`AuxBus::on_from_start`), and a CLAP host may turn its port off: the processor then gets none, as from an AU
+    /// host that feeds its element nothing. AAX has no input beyond its one sidechain: there the processor gets none of
+    /// them. A plugin without audio (`Buses::NONE`), one that lists more than 8, and one whose bus has an empty name,
+    /// do not build.
     const AUX_INPUTS: &'static [AuxBus] = &[];
     /// The plugin's auxiliary outputs, beyond its main output: signals it sends out on outputs of their own, as the
     /// bands a splitter makes or the parts a separator takes apart, each of its own fixed layout, the only one hosts
     /// get for it; none by default. `Block::aux_output` gives each one's channels, by its index here, silent as each
-    /// block starts, for the processor to write. A VST3 host has each as a bus off until the user routes it, and a CLAP
-    /// host may turn its port off: the processor then gets none. An AU host gets every one. Pro Tools takes only mono
-    /// and stereo ones, as an AAX plugin's auxiliary output stems; there the processor gets none of the others, and
-    /// none in AudioSuite. A plugin without audio (`Buses::NONE`), one that lists more than 8, and one whose bus has an
-    /// empty name, do not build.
+    /// block starts, for the processor to write. A VST3 host has each as a bus off until the user routes it, or on from
+    /// the start where the bus says so (`AuxBus::on_from_start`), and a CLAP host may turn its port off: the processor
+    /// then gets none. An AU host gets every one. Pro Tools takes only mono and stereo ones, as an AAX plugin's
+    /// auxiliary output stems; there the processor gets none of the others, and none in AudioSuite. A plugin without
+    /// audio (`Buses::NONE`), one that lists more than 8, and one whose bus has an empty name, do not build.
     ///
     /// Bypassed, the auxiliary outputs are silent, crossfaded as the bypass switches. What the processor writes in them
     /// is on the main output's timeline: the processor's latency applies to it as it does to the main output, and the
@@ -460,6 +461,25 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// audio thread. Hosts differ in where they show a new name, and some keep the name they read first in places;
     /// plugframe-ui's widgets show the parameter's own.
     fn parameter_name(&self, _index: usize, _parameters: &Parameters) -> Option<String> {
+        None
+    }
+
+    /// The name hosts show now for the auxiliary bus at `index` of `AUX_INPUTS` or `AUX_OUTPUTS`, in place of its own
+    /// (`AuxBus::name`); `None`, the default, keeps that, as an empty one does. For a name that follows a setting the
+    /// plugin keeps, as a return named for what the user feeds it, or a parameter's value in `parameters`.
+    ///
+    /// As with `parameter_name`, plugframe has the host read the names again where a state or a factory preset the host
+    /// sets changed what it gives, and the plugin tells the host of every other change (`Notice::AuxNames` through its
+    /// `HostNotifier`). Asked on the host's main thread for VST3 and CLAP, and possibly on another for AU, as the unit
+    /// is made, and before and after a state or a preset is taken back. AAX keeps the buses' own names: Pro Tools has
+    /// them from the plugin's description, before there is an instance. Hosts differ in where they show a bus's name,
+    /// and some keep the one they read first.
+    fn aux_name(
+        &self,
+        _direction: AuxDirection,
+        _index: usize,
+        _parameters: &Parameters,
+    ) -> Option<String> {
         None
     }
 

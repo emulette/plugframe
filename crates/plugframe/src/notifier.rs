@@ -1,6 +1,6 @@
 //! What a plugin tells its host outside its parameters' values: that its latency, its tail, the state it keeps beside
-//! its parameters, the names or the texts it gives them, or its voices changed; and how it asks for a call on the
-//! host's main thread.
+//! its parameters, the names or the texts it gives them, its voices, or its auxiliary buses' names changed; and how it
+//! asks for a call on the host's main thread.
 
 use std::fmt;
 use std::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
@@ -35,17 +35,24 @@ pub enum Notice {
     /// The number of voices `Plugin::voices` gives changed: a CLAP host reads it again (`clap_host_voice_info`). The
     /// other formats have nothing to tell.
     Voices,
+    /// The names `Plugin::aux_name` gives changed: the host reads the auxiliary buses' names again. A VST3 host is told
+    /// that the buses' titles changed (`kIoTitlesChanged`), a CLAP host to rescan the ports' names, where it says it
+    /// takes that, and an AU host that each element's name changed (`kAudioUnitProperty_ElementName`). AAX names its
+    /// auxiliary output stems as the plugin is described, and Pro Tools is told nothing. plugframe gives it itself where
+    /// a state or a preset the host sets changed them.
+    AuxNames,
 }
 
 impl Notice {
     /// Every notice, in the order a host is told them.
-    pub(crate) const ALL: [Notice; 6] = [
+    pub(crate) const ALL: [Notice; 7] = [
         Notice::Latency,
         Notice::Tail,
         Notice::State,
         Notice::ParameterNames,
         Notice::ParameterTexts,
         Notice::Voices,
+        Notice::AuxNames,
     ];
 
     fn bit(self) -> u32 {
@@ -56,12 +63,13 @@ impl Notice {
             Notice::ParameterNames => 8,
             Notice::ParameterTexts => 16,
             Notice::Voices => 32,
+            Notice::AuxNames => 64,
         }
     }
 }
 
-/// What tells the host of an instance that its latency, its tail, its state, its parameters' names or texts, or its
-/// voices changed, outside its parameters' values, which plugframe tells the host of itself.
+/// What tells the host of an instance that its latency, its tail, its state, its parameters' names or texts, its voices,
+/// or its auxiliary buses' names changed, outside its parameters' values, which plugframe tells the host of itself.
 /// `Plugin::set_host_notifier` gives it.
 ///
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
@@ -228,7 +236,7 @@ impl Notices {
     }
 
     /// Them, as a C ABI's bits: 1 for the latency, 2 for the tail, 4 for the state, 8 for the parameters' names, 16 for
-    /// their texts, 32 for the voices.
+    /// their texts, 32 for the voices, 64 for the auxiliary buses' names.
     pub fn bits(self) -> u32 {
         self.0
     }

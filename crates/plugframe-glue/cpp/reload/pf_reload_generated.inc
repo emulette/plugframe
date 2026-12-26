@@ -94,6 +94,7 @@ struct PfImage {
 	uint32_t (*plugframe_head_at)(const PfPlugin* plugin, double sample_rate, uint32_t layout);
 	bool (*plugframe_update_tail)(const PfPlugin* plugin);
 	uint32_t (*plugframe_take_notices)(const PfPlugin* plugin);
+	bool (*plugframe_given_aux_name)(const PfPlugin* plugin, bool input, uint32_t index, char* buffer, size_t capacity);
 	PfTimer* (*plugframe_timer_start)(void* context, void (*tick)(void* context));
 	void (*plugframe_timer_stop)(PfTimer* timer);
 	PfBytes (*plugframe_save)(const PfPlugin* plugin, bool preset);
@@ -221,6 +222,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_head_at = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout)>(PF_Symbol(image.library, "plugframe_head_at"));
 	image.plugframe_update_tail = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_update_tail"));
 	image.plugframe_take_notices = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_take_notices"));
+	image.plugframe_given_aux_name = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool input, uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_given_aux_name"));
 	image.plugframe_timer_start = reinterpret_cast<PfTimer* (*)(void* context, void (*tick)(void* context))>(PF_Symbol(image.library, "plugframe_timer_start"));
 	image.plugframe_timer_stop = reinterpret_cast<void (*)(PfTimer* timer)>(PF_Symbol(image.library, "plugframe_timer_stop"));
 	image.plugframe_save = reinterpret_cast<PfBytes (*)(const PfPlugin* plugin, bool preset)>(PF_Symbol(image.library, "plugframe_save"));
@@ -438,6 +440,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_update_tail";
 	if (!image.plugframe_take_notices)
 		return "plugframe_take_notices";
+	if (!image.plugframe_given_aux_name)
+		return "plugframe_given_aux_name";
 	if (!image.plugframe_timer_start)
 		return "plugframe_timer_start";
 	if (!image.plugframe_timer_stop)
@@ -931,6 +935,12 @@ bool plugframe_update_tail(const PfPlugin* plugin)
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_update_tail(guard.inner);
+}
+
+bool plugframe_given_aux_name(const PfPlugin* plugin, bool input, uint32_t index, char* buffer, size_t capacity)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_given_aux_name(guard.inner, input, index, buffer, capacity);
 }
 
 bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len)
