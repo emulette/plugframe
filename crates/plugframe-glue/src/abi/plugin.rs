@@ -14,13 +14,14 @@ use plugframe::wrapper::{
     Shape, from_midi,
 };
 use plugframe::{
-    AuxBus, Buses, Editor, Event, FrameRate, Host, Message, Notice, Role, StateKind, Tail,
+    AuxBus, Buses, Editor, Event, FrameRate, Host, Message, Note, Notice, Role, StateKind, Tail,
     TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
 use super::changes::PendingChanges;
 use super::layout::{self, PF_LAYOUT_NONE};
 use crate::glued::{Glue, Glued};
+use crate::note_ids::note_of;
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
@@ -839,6 +840,77 @@ pub(super) unsafe extern "C" fn plugframe_push_midi(
         };
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.push_event(Event::new(offset as usize, message))
+    })
+}
+
+/// Starts a note in the next block, at `offset` frames from its first, on `channel`, its lowest 4 bits: its key `pitch`
+/// rounded, in semitones as keys are, and its velocity `velocity`, MIDI's 0 to 127 and at least 1, so that it starts.
+/// The note's id, which `plugframe_stop_note` ends it by and which the plugin gets with it, neither 0 nor `u32::MAX`; 0
+/// where the note was not taken, as `plugframe_push_midi` takes none, or for a pitch or a velocity that is not finite.
+/// On the audio thread, before `plugframe_process`; allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_start_note(
+    plugin: *const PfPlugin,
+    offset: u32,
+    channel: u32,
+    pitch: f64,
+    velocity: f64,
+) -> u32 {
+    panics::caught(0, || {
+        if !pitch.is_finite() || !velocity.is_finite() {
+            return 0;
+        }
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let channel = (channel & 0x0F) as u8;
+        let key = pitch.clamp(0.0, 127.0).round() as u8;
+        let velocity = (velocity.clamp(1.0, 127.0) / 127.0) as f32;
+        let id = glued.note_ids().next(channel, key);
+        let note = Note::new(channel, key, velocity).with_id(id);
+        if glued.push_event(Event::new(offset as usize, Message::NoteOn(note))) {
+            id
+        } else {
+            0
+        }
+    })
+}
+
+/// `plugframe_stop_note` ended nothing: `plugframe_start_note` gives no note the id.
+pub(super) const PF_NOTE_UNKNOWN: u32 = 0;
+/// `plugframe_stop_note` gave the next block the note's end.
+pub(super) const PF_NOTE_STOPPED: u32 = 1;
+/// `plugframe_stop_note` ended nothing: the note's end was not taken, as `plugframe_push_midi` takes none.
+pub(super) const PF_NOTE_NOT_TAKEN: u32 = 2;
+
+/// Ends the note `plugframe_start_note` gave `id`, in the next block at `offset` frames from its first: what became of
+/// it, `PF_NOTE_*`. The plugin gets the end with the id, and the channel and key the note started with. On the audio
+/// thread, before `plugframe_process`; allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_stop_note(
+    plugin: *const PfPlugin,
+    offset: u32,
+    id: u32,
+) -> u32 {
+    panics::caught(PF_NOTE_NOT_TAKEN, || {
+        let Some((channel, key)) = note_of(id) else {
+            return PF_NOTE_UNKNOWN;
+        };
+        let note = Note::new(channel, key, 0.0).with_id(id);
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        if glued.push_event(Event::new(offset as usize, Message::NoteOff(note))) {
+            PF_NOTE_STOPPED
+        } else {
+            PF_NOTE_NOT_TAKEN
+        }
     })
 }
 
@@ -2969,6 +3041,68 @@ pub(crate) mod tests {
             assert_eq!(sent(plugin), [], "no block processed, none sent");
             process(16);
             assert_eq!(sent(plugin), []);
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn a_note_started_ends_by_its_id_on_its_own_channel() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Echoing>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT);
+            assert_eq!(
+                plugframe_start_note(plugin, 0, 0, 60.0, 100.0),
+                0,
+                "processing is not set up"
+            );
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                64
+            ));
+            let first = plugframe_start_note(plugin, 3, 2, 59.6, 100.0);
+            let second = plugframe_start_note(plugin, 4, 0x12, 60.4, 0.0);
+            assert!(first != 0 && second != 0 && first != second);
+            for (pitch, velocity) in [(f64::NAN, 100.0), (60.0, f64::INFINITY)] {
+                assert_eq!(plugframe_start_note(plugin, 4, 2, pitch, velocity), 0);
+            }
+            assert_eq!(plugframe_stop_note(plugin, 5, first), PF_NOTE_STOPPED);
+            assert_eq!(plugframe_stop_note(plugin, 5, 60), PF_NOTE_UNKNOWN);
+            plugframe_process(
+                plugin,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                16,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                transport(),
+            );
+            assert_eq!(
+                sent(plugin),
+                [
+                    (3, vec![0x92, 60, 100]),
+                    (4, vec![0x92, 60, 1]),
+                    (5, vec![0x82, 60, 0])
+                ]
+            );
+            // A block whose room for events is full takes no start and no end.
+            let clamped = [-3.0, 200.0].map(|pitch| plugframe_start_note(plugin, 0, 0, pitch, 1.0));
+            assert_eq!(
+                clamped.map(note_of),
+                [Some((0, 0)), Some((0, 127))],
+                "a pitch out of MIDI's keys is the nearest"
+            );
+            while plugframe_start_note(plugin, 0, 0, 60.0, 100.0) != 0 {}
+            assert_eq!(plugframe_stop_note(plugin, 0, second), PF_NOTE_NOT_TAKEN);
             plugframe_free(plugin);
         }
     }

@@ -17,6 +17,8 @@ use plugframe::{
     Track, Transport,
 };
 
+use crate::note_ids::NoteIds;
+
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
 /// pointer, as the host calls the format's interfaces: the audio thread's side alone from the audio thread.
 pub(crate) trait Glued {
@@ -80,6 +82,8 @@ pub(crate) trait Glued {
     /// On the audio thread, before `process`: gives the block the host's `event`, at its offset from the block's first
     /// frame; whether it was taken.
     fn push_event(&self, event: Event<'_>) -> bool;
+    /// The ids of the notes the host starts by a call that gives each one.
+    fn note_ids(&self) -> &NoteIds;
     /// On the audio thread: whether `push_event` took an event since the last time, which it forgets.
     fn take_events_held(&self) -> bool;
     /// On the audio thread: processes a block of `frames` frames, `channels` in place; what became of it. It is not
@@ -204,6 +208,7 @@ pub(crate) struct Glue<P: Plugin> {
     apart: AtomicBool,
     /// An event was pushed for the next block.
     events_held: AtomicBool,
+    note_ids: NoteIds,
     /// The last call on the audio thread processed a block, whose events are the ones sent: one that processed none
     /// sent none, though the processor still holds the last block's.
     processed: AtomicBool,
@@ -229,6 +234,7 @@ impl<P: Plugin> Glue<P> {
             audiosuite: AtomicBool::new(false),
             apart: AtomicBool::new(false),
             events_held: AtomicBool::new(false),
+            note_ids: NoteIds::default(),
             processed: AtomicBool::new(false),
             packets: Mutex::new((
                 P::MIDI_INPUT.then(PacketReader::new),
@@ -393,6 +399,10 @@ impl<P: Plugin> Glued for Glue<P> {
             self.events_held.store(true, Ordering::Relaxed);
         }
         taken
+    }
+
+    fn note_ids(&self) -> &NoteIds {
+        &self.note_ids
     }
 
     fn take_events_held(&self) -> bool {

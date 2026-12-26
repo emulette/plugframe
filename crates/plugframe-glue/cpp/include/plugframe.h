@@ -359,6 +359,19 @@ bool plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint3
 /// frames from its first, a channel message or a whole system exclusive one (0xF0 to 0xF7); whether the plugin took it.
 /// A plugin that takes no notes and MIDI, a system message other than system exclusive, and a full block take none.
 bool plugframe_push_midi(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
+/// On the audio thread, before plugframe_process: starts a note in the next block, at offset frames from its first, on
+/// channel, its lowest 4 bits: its key pitch rounded, in semitones as keys are, and its velocity MIDI's 0 to 127, at
+/// least 1. Returns the note's id, which the plugin gets with it, neither 0 nor 0xFFFFFFFF; 0 where the note was not
+/// taken, as plugframe_push_midi takes none, or for a pitch or a velocity that is not finite.
+uint32_t plugframe_start_note(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity);
+/// What became of the note plugframe_stop_note was to end: nothing, as plugframe_start_note gives no note the id; its
+/// end was given to the next block; or its end was not taken, as plugframe_push_midi takes none.
+const uint32_t PF_NOTE_UNKNOWN = 0;
+const uint32_t PF_NOTE_STOPPED = 1;
+const uint32_t PF_NOTE_NOT_TAKEN = 2;
+/// On the audio thread, before plugframe_process: ends the note plugframe_start_note gave id, on the channel it started
+/// on, in the next block at offset frames from its first; PF_NOTE_*.
+uint32_t plugframe_stop_note(const PfPlugin* plugin, uint32_t offset, uint32_t id);
 /// How plugframe_output_midi hands the glue each event: send is called with context, the event's offset in frames from
 /// the block's first, and its bytes, valid for the call alone.
 struct PfMidiSender {

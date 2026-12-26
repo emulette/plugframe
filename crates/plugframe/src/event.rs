@@ -110,11 +110,12 @@ pub enum Message<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Note {
-    /// The id the host gives the note, which its expressions and its end name; `None` where it gives none, as MIDI
-    /// does, and the note is its key on its channel. Its number means nothing but which note it is: VST3's ids below 0
-    /// come as their bits, past `i32::MAX`. Of a note the plugin sends, it is the plugin's own choice, a host's id
-    /// passed on or another, by which it names the note in what it sends after; a VST3 host gets an id plugframe gives
-    /// the note in its place, with one or without.
+    /// The id the host gives the note, which its expressions and its end name, as VST3 and CLAP hosts may, or plugframe
+    /// for a note an Audio Unit's host starts through the music device calls; `None` where there is none, as MIDI's
+    /// have none, and the note is its key on its channel. Its number means nothing but which note it is: VST3's ids
+    /// below 0 come as their bits, past `i32::MAX`. Of a note the plugin sends, it is the plugin's own choice, a host's
+    /// id passed on or another, by which it names the note in what it sends after; a VST3 host gets an id plugframe
+    /// gives the note in its place, with one or without.
     pub id: Option<u32>,
     /// The channel.
     pub channel: u8,

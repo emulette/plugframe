@@ -5,11 +5,12 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 
-use plugframe_probe_instrument::QUIET_CONTROLLER;
+use plugframe::{Param, Plugin, Value};
+use plugframe_probe_instrument::{GAIN, ProbeInstrument, QUIET_CONTROLLER, SHAPE, SHAPE_LEVEL};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    self, AudioUnit, AudioUnitAddPropertyListener, Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent,
-    OsStatus, Test, Unit, run_main_until,
+    self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitSetParameter, Component, GLOBAL_SCOPE,
+    MusicDeviceMIDIEvent, OsStatus, Test, Unit, run_main_until,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -26,6 +27,10 @@ const COCOA_UI: u32 = 31;
 const PRESENT_PRESET: u32 = 36;
 /// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
 const INVALID_PROPERTY: OsStatus = -10879;
+/// AudioToolbox's `kAudioUnitErr_InvalidParameterValue`.
+const INVALID_PARAMETER_VALUE: OsStatus = -66743;
+/// AudioToolbox's `kAudioUnitErr_CannotDoInCurrentContext`.
+const CANNOT_DO_IN_CURRENT_CONTEXT: OsStatus = -10863;
 const CONTROL_CHANGE: u32 = 0xB0;
 
 #[link(name = "AudioToolbox", kind = "framework")]
@@ -127,7 +132,76 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
     assert_eq!(told, [CLASS_INFO, PRESENT_PRESET]);
 }
 
+fn set<T: Value>(unit: &Unit, param: Param<T>, plain: f32) {
+    let parameter = &ProbeInstrument::PARAMETERS[param.index()];
+    // SAFETY: the unit is alive.
+    let status = unsafe {
+        AudioUnitSetParameter(
+            unit.raw(),
+            parameter.numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            plain,
+            0,
+        )
+    };
+    assert_eq!(status, 0, "the AU takes the parameter");
+}
+
+/// Asserts that `unit` plays, throughout its next block, each note of `notes`, a pitch and a velocity, as the levels
+/// the probe's Shape at Level plays them as.
+fn assert_plays(unit: &Unit, notes: &[(f32, f32)]) {
+    let expected: f32 = notes
+        .iter()
+        .map(|(pitch, velocity)| velocity / 127.0 * (pitch + 1.0) / 128.0)
+        .sum();
+    let output = unit.output();
+    assert!(
+        output.iter().all(|sample| (sample - expected).abs() < 1e-5),
+        "{:?} is not {expected}, the level of {notes:?}",
+        output.first()
+    );
+}
+
+fn notes_the_host_starts_have_ids_of_their_own_and_end_by_them(component: Component) {
+    let unit = Unit::new(component);
+    set(&unit, SHAPE, SHAPE_LEVEL as f32);
+    set(&unit, GAIN, 0.0);
+    let start = |group, pitch, velocity| {
+        let note = unit
+            .start_note(group, pitch, velocity)
+            .unwrap_or_else(|status| panic!("the AU starts the note: {status}"));
+        assert!(note != 0 && note != u32::MAX, "{note} is no note's id");
+        note
+    };
+    // Two notes of one key, their pitches either side of it.
+    let below = start(0, 59.6, 127.0);
+    let above = start(0, 60.4, 50.0);
+    assert_ne!(below, above);
+    assert_plays(&unit, &[(60.0, 127.0), (60.0, 50.0)]);
+    assert_eq!(unit.stop_note(0, below), 0);
+    assert_plays(&unit, &[(60.0, 50.0)]);
+    // The id names the note, whatever group the host gives with it.
+    assert_eq!(unit.stop_note(1, above), 0);
+    assert_plays(&unit, &[]);
+
+    let lowest = start(0, 0.0, 127.0);
+    assert_plays(&unit, &[(0.0, 127.0)]);
+    assert_eq!(unit.stop_note(0, lowest), 0);
+    assert_plays(&unit, &[]);
+
+    assert_eq!(unit.stop_note(0, 60), INVALID_PARAMETER_VALUE);
+    assert_eq!(
+        unit.start_note(0, f32::NAN, 127.0),
+        Err(CANNOT_DO_IN_CURRENT_CONTEXT)
+    );
+}
+
 const TESTS: &[Test] = &[
+    (
+        "notes_the_host_starts_have_ids_of_their_own_and_end_by_them",
+        notes_the_host_starts_have_ids_of_their_own_and_end_by_them,
+    ),
     (
         "a_unit_without_an_editor_names_no_cocoa_view",
         a_unit_without_an_editor_names_no_cocoa_view,

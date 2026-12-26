@@ -15,9 +15,9 @@ use plugframe_probe::{
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
-    AudioUnitAddPropertyListener, AudioUnitInitialize, AudioUnitSetProperty, AudioUnitUninitialize,
-    CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus, StereoBuffers, Test,
-    UTF8, Unit, pthread_main_np, run_main_until,
+    AudioUnitAddPropertyListener, AudioUnitInitialize, AudioUnitSetParameter, AudioUnitSetProperty,
+    AudioUnitUninitialize, CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE,
+    OsStatus, StereoBuffers, Test, UTF8, Unit, pthread_main_np, run_main_until,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -70,14 +70,6 @@ unsafe extern "C" {
         scope: u32,
         element: u32,
         value: *mut f32,
-    ) -> OsStatus;
-    fn AudioUnitSetParameter(
-        unit: AudioUnit,
-        parameter: u32,
-        scope: u32,
-        element: u32,
-        value: f32,
-        offset: u32,
     ) -> OsStatus;
     fn AudioUnitScheduleParameters(
         unit: AudioUnit,

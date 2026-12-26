@@ -149,7 +149,7 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
         plugframe_test_host::skip(
-            "an AU takes MIDI alone: notes have no ids, and of their expressions only pressure comes",
+            "plughost plays an AU by MIDI 1.0, whose notes have no ids and of whose expressions only pressure comes",
         );
     }
     let mut plugin = instrument(format);

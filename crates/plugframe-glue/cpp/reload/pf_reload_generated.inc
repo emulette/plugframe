@@ -63,6 +63,8 @@ struct PfImage {
 	void (*plugframe_set_role)(const PfPlugin* plugin, uint32_t role);
 	bool (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
 	bool (*plugframe_push_midi)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
+	uint32_t (*plugframe_start_note)(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity);
+	uint32_t (*plugframe_stop_note)(const PfPlugin* plugin, uint32_t offset, uint32_t id);
 	void (*plugframe_output_midi)(const PfPlugin* plugin, PfMidiSender sender);
 	void (*plugframe_push_packets)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count);
 	void (*plugframe_output_packets)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender);
@@ -169,6 +171,8 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_set_role = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t role)>(PF_Symbol(image.library, "plugframe_set_role"));
 	image.plugframe_process = reinterpret_cast<bool (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
 	image.plugframe_push_midi = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_push_midi"));
+	image.plugframe_start_note = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity)>(PF_Symbol(image.library, "plugframe_start_note"));
+	image.plugframe_stop_note = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t offset, uint32_t id)>(PF_Symbol(image.library, "plugframe_stop_note"));
 	image.plugframe_output_midi = reinterpret_cast<void (*)(const PfPlugin* plugin, PfMidiSender sender)>(PF_Symbol(image.library, "plugframe_output_midi"));
 	image.plugframe_push_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count)>(PF_Symbol(image.library, "plugframe_push_packets"));
 	image.plugframe_output_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender)>(PF_Symbol(image.library, "plugframe_output_packets"));
@@ -334,6 +338,10 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_process";
 	if (!image.plugframe_push_midi)
 		return "plugframe_push_midi";
+	if (!image.plugframe_start_note)
+		return "plugframe_start_note";
+	if (!image.plugframe_stop_note)
+		return "plugframe_stop_note";
 	if (!image.plugframe_output_midi)
 		return "plugframe_output_midi";
 	if (!image.plugframe_push_packets)
@@ -693,6 +701,18 @@ bool plugframe_push_midi(const PfPlugin* plugin, uint32_t offset, const uint8_t*
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_push_midi(guard.inner, offset, data, len);
+}
+
+uint32_t plugframe_start_note(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_start_note(guard.inner, offset, channel, pitch, velocity);
+}
+
+uint32_t plugframe_stop_note(const PfPlugin* plugin, uint32_t offset, uint32_t id)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_stop_note(guard.inner, offset, id);
 }
 
 void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender)

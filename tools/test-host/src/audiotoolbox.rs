@@ -55,6 +55,17 @@ pub struct AudioBuffer {
     pub data: *mut c_void,
 }
 
+/// AudioToolbox's `MusicDeviceNoteParams`, of a pitch and a velocity alone.
+#[repr(C)]
+struct NoteParams {
+    /// How many of the values that follow there are.
+    count: u32,
+    pitch: f32,
+    velocity: f32,
+    /// `NoteParamsControlValue`s, none of them given.
+    controls: [u32; 2],
+}
+
 pub const GLOBAL_SCOPE: u32 = 0;
 /// `kCFStringEncodingUTF8`.
 pub const UTF8: u32 = 0x0800_0100;
@@ -62,6 +73,8 @@ pub const UTF8: u32 = 0x0800_0100;
 const SAMPLE_TIME_VALID: u32 = 1;
 /// The frames `Unit::render` renders.
 const FRAMES: u32 = 512;
+/// MusicDevice's `kMusicNoteEvent_Unused`, for an instrument that is the group's.
+const GROUP_INSTRUMENT: u32 = 0xFFFF_FFFF;
 const RTLD_NOW: i32 = 2;
 /// The manufacturer's name, which a component's registered name begins with.
 const MANUFACTURER: &str = "plugframe";
@@ -92,6 +105,14 @@ unsafe extern "C" {
         data: *const c_void,
         size: u32,
     ) -> OsStatus;
+    pub fn AudioUnitSetParameter(
+        unit: AudioUnit,
+        parameter: u32,
+        scope: u32,
+        element: u32,
+        value: f32,
+        offset: u32,
+    ) -> OsStatus;
     fn AudioUnitRender(
         unit: AudioUnit,
         flags: *mut u32,
@@ -107,6 +128,15 @@ unsafe extern "C" {
         data2: u32,
         offset: u32,
     ) -> OsStatus;
+    fn MusicDeviceStartNote(
+        unit: AudioUnit,
+        instrument: u32,
+        group: u32,
+        note: *mut u32,
+        offset: u32,
+        params: *const NoteParams,
+    ) -> OsStatus;
+    fn MusicDeviceStopNote(unit: AudioUnit, group: u32, note: u32, offset: u32) -> OsStatus;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -243,6 +273,56 @@ impl Unit {
     /// Renders the next block, of 512 frames, silent, into two channels, the first at sample time 0, which processes the
     /// MIDI events given since the last; the status AudioToolbox returns.
     pub fn render(&self) -> OsStatus {
+        self.render_block().0
+    }
+
+    /// Renders the next block as `render` does; its first channel.
+    ///
+    /// # Panics
+    ///
+    /// If AudioToolbox returns an error.
+    pub fn output(&self) -> Vec<f32> {
+        let (status, output) = self.render_block();
+        assert_eq!(status, 0, "the AU renders");
+        output
+    }
+
+    /// Starts a note of `pitch`, in semitones as keys are, at `velocity`, 0 to 127, on the group `group`, at the next
+    /// block's first frame; the id the unit gives it.
+    ///
+    /// # Errors
+    ///
+    /// The status AudioToolbox returns where the unit does not start it.
+    pub fn start_note(&self, group: u32, pitch: f32, velocity: f32) -> Result<u32, OsStatus> {
+        let params = NoteParams {
+            count: 2,
+            pitch,
+            velocity,
+            controls: [0; 2],
+        };
+        let mut note = 0u32;
+        // SAFETY: the unit is alive, and the id and the parameters are locals that outlive the call.
+        let status = unsafe {
+            MusicDeviceStartNote(
+                self.unit,
+                GROUP_INSTRUMENT,
+                group,
+                &raw mut note,
+                0,
+                &raw const params,
+            )
+        };
+        if status == 0 { Ok(note) } else { Err(status) }
+    }
+
+    /// Stops the note of the id `note` on the group `group` at the next block's first frame; the status AudioToolbox
+    /// returns.
+    pub fn stop_note(&self, group: u32, note: u32) -> OsStatus {
+        // SAFETY: the unit is alive.
+        unsafe { MusicDeviceStopNote(self.unit, group, note, 0) }
+    }
+
+    fn render_block(&self) -> (OsStatus, Vec<f32>) {
         let mut left = vec![0.0f32; FRAMES as usize];
         let mut right = vec![0.0f32; FRAMES as usize];
         let mut buffers = StereoBuffers {
@@ -264,7 +344,7 @@ impl Unit {
         };
         let mut flags = 0u32;
         // SAFETY: the unit is alive, and the buffers, of `FRAMES` each, outlive the call.
-        unsafe {
+        let status = unsafe {
             AudioUnitRender(
                 self.unit,
                 &raw mut flags,
@@ -273,7 +353,8 @@ impl Unit {
                 FRAMES,
                 &raw mut buffers,
             )
-        }
+        };
+        (status, left)
     }
 }
 

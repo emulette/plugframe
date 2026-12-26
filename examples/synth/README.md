@@ -117,7 +117,7 @@ The voice keeps its oscillator's phase and its level, which the new note's attac
 from where it was. That softens taking a voice, though it is not free of clicks: the new note's velocity and pitch
 still change the sound at once.
 
-A note off ends the notes it names: the note of its id, where the host gives notes ids (VST3 and CLAP hosts may), or
+A note off ends the notes it names: the note of its id, where the host gives notes ids (as VST3 and CLAP hosts may), or
 else every note of its key on its channel, as MIDI names them. Ending one of two notes of a key held at once is then
 possible where ids tell them apart. The voice falls to silence over the release and is free again.
 

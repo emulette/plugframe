@@ -21,6 +21,8 @@ mod abi;
 mod au_view;
 #[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod glued;
+#[cfg_attr(plugframe_bundle, allow(dead_code))]
+mod note_ids;
 
 pub use abi::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,

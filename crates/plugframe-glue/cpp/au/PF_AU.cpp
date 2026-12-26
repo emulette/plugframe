@@ -31,11 +31,11 @@
 //   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
 //   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
 //   block of no frames; an instrument also gets the notes the host starts and stops through the music device calls, a
-//   note's key its pitch rounded. The unit says it takes MIDI 2.0, and a host sends it event lists of that, or of MIDI
-//   1.0's packets, or else MIDI 1.0 through the MIDI event and system exclusive calls. A plugin that sends notes and
-//   MIDI has one MIDI output, "MIDI Out", and gives the host the events each render sent, at their offsets in it:
-//   through the event list block the host set, in the MIDI protocol the host said it takes, or else through the
-//   callback the host set, each in packets of its own of 256 bytes at most.
+//   note's key its pitch rounded and its id its own. The unit says it takes MIDI 2.0, and a host sends it event lists
+//   of that, or of MIDI 1.0's packets, or else MIDI 1.0 through the MIDI event and system exclusive calls. A plugin
+//   that sends notes and MIDI has one MIDI output, "MIDI Out", and gives the host the events each render sent, at their
+//   offsets in it: through the event list block the host set, in the MIDI protocol the host said it takes, or else
+//   through the callback the host set, each in packets of its own of 256 bytes at most.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -2066,33 +2066,35 @@ class PF_MIDIInput : public Unit
 public:
 	using Unit::Unit;
 
-	/// A note the host starts through the music device call, on the channel of its group: its key the pitch rounded,
-	/// which the note's id is, and its velocity at least 1, so that it starts.
+	/// A note the host starts through the music device call, on the channel of its group, which gets an id of its own; a
+	/// note that was not taken leaves the host's id as it is.
 	OSStatus StartNote(MusicDeviceInstrumentID /*inInstrument*/, MusicDeviceGroupID inGroupID,
 	                   NoteInstanceID* outNoteInstanceID, UInt32 inOffsetSampleFrame,
 	                   const MusicDeviceNoteParams& inParams) AUSDK_RTSAFE override
 	{
 		if (!this->IsInitialized())
 			return kAudioUnitErr_Uninitialized;
-		const auto key = static_cast<UInt8>(std::clamp(std::lround(inParams.mPitch), 0L, 127L));
-		const auto velocity = static_cast<UInt8>(std::clamp(std::lround(inParams.mVelocity), 1L, 127L));
+		const uint32_t id =
+			plugframe_start_note(this->mPlugin, inOffsetSampleFrame, inGroupID, inParams.mPitch, inParams.mVelocity);
+		if (id == 0)
+			return kAudioUnitErr_CannotDoInCurrentContext;
 		if (outNoteInstanceID)
-			*outNoteInstanceID = key;
-		const std::array<uint8_t, 3> bytes{ static_cast<uint8_t>(0x90U | (inGroupID & 0x0FU)), key, velocity };
-		plugframe_push_midi(this->mPlugin, inOffsetSampleFrame, bytes.data(), bytes.size());
+			*outNoteInstanceID = id;
 		return noErr;
 	}
 
-	/// The note StartNote gave the id of ends.
-	OSStatus StopNote(MusicDeviceGroupID inGroupID, NoteInstanceID inNoteInstanceID,
+	/// The note StartNote gave the id of ends, on the channel it started on, whatever group the host names.
+	OSStatus StopNote(MusicDeviceGroupID /*inGroupID*/, NoteInstanceID inNoteInstanceID,
 	                  UInt32 inOffsetSampleFrame) AUSDK_RTSAFE override
 	{
 		if (!this->IsInitialized())
 			return kAudioUnitErr_Uninitialized;
-		const std::array<uint8_t, 3> bytes{ static_cast<uint8_t>(0x80U | (inGroupID & 0x0FU)),
-			                                static_cast<uint8_t>(inNoteInstanceID & 0x7FU), 0 };
-		plugframe_push_midi(this->mPlugin, inOffsetSampleFrame, bytes.data(), bytes.size());
-		return noErr;
+		switch (plugframe_stop_note(this->mPlugin, inOffsetSampleFrame, inNoteInstanceID))
+		{
+			case PF_NOTE_STOPPED: return noErr;
+			case PF_NOTE_UNKNOWN: return kAudioUnitErr_InvalidParameterValue;
+			default: return kAudioUnitErr_CannotDoInCurrentContext;
+		}
 	}
 
 	/// The host's Universal MIDI Packets, those of each packet of the list at its time stamp from the offset.
