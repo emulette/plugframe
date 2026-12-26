@@ -11,7 +11,7 @@ use std::time::Duration;
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
     ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, MACRO,
-    OFFLINE_FAIL, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples, seen_in,
+    OFFLINE_FAIL, PEAK, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -75,6 +75,7 @@ const CUSTOM_UNIT: u32 = 26;
 const OMIT_FROM_PRESETS: u32 = 1 << 13;
 const VALUES_HAVE_STRINGS: u32 = 1 << 21;
 const HIGH_RESOLUTION: u32 = 1 << 23;
+const CAN_RAMP: u32 = 1 << 25;
 const EXPERT_MODE: u32 = 1 << 26;
 const GLOBAL_META: u32 = 1 << 28;
 
@@ -846,14 +847,22 @@ fn a_name_asked_for_in_few_characters_is_the_short_one_or_cut(component: Compone
 fn the_flags_say_what_a_parameter_is(component: Component) {
     let unit = Unit::new(component);
     let named = |flags: u32| {
-        [OMIT_FROM_PRESETS, HIGH_RESOLUTION, EXPERT_MODE, GLOBAL_META].map(|flag| flags & flag != 0)
+        [
+            OMIT_FROM_PRESETS,
+            HIGH_RESOLUTION,
+            CAN_RAMP,
+            EXPERT_MODE,
+            GLOBAL_META,
+        ]
+        .map(|flag| flags & flag != 0)
     };
     let of = |index| named(parameter_info(&unit, index).flags);
-    assert_eq!(of(GAIN.index()), [false, true, false, false]);
-    assert_eq!(of(FINE.index()), [false; 4]);
-    assert_eq!(of(LOW_LATENCY.index()), [true, false, false, false]);
-    assert_eq!(of(OFFLINE_FAIL.index()), [false, false, true, false]);
-    assert_eq!(of(MACRO.index()), [false, true, false, true]);
+    assert_eq!(of(GAIN.index()), [false, true, true, false, false]);
+    assert_eq!(of(FINE.index()), [false; 5]);
+    assert_eq!(of(PEAK.index()), [true, true, false, false, false]);
+    assert_eq!(of(LOW_LATENCY.index()), [true, false, false, false, false]);
+    assert_eq!(of(OFFLINE_FAIL.index()), [false, false, false, true, false]);
+    assert_eq!(of(MACRO.index()), [false, true, true, false, true]);
 }
 
 fn a_macro_s_dependents_are_listed_and_move_with_it(component: Component) {

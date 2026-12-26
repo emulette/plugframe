@@ -88,6 +88,8 @@ const uint32_t PF_PARAMETER_REVERSED = 8;
 const uint32_t PF_PARAMETER_FOR_EXPERTS = 16;
 /// Others change as it does: plugframe_parameter_dependents gives them.
 const uint32_t PF_PARAMETER_HAS_DEPENDENTS = 32;
+/// Continuous and automatable, so that a host's ramp passes through its values.
+const uint32_t PF_PARAMETER_RAMPS = 64;
 
 /// PfParameterInfo's ring: the lights around a control surface's knob show a dot at the value, as where the plugin says
 /// nothing of them.
@@ -311,8 +313,8 @@ PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index)
 /// Writes the name, unit, id or short name, as kind says (PF_LABEL_*), nul-terminated; whether it fit. A name or a short
 /// name that does not fit is cut between characters to what does; a unit or an id is not written.
 bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
-/// Writes the numeric ids of the parameters that change as the one at index does into ids, as many as capacity holds, in
-/// the plugin's order; returns how many there are.
+/// Writes the numeric ids of the parameters that change as the one at index does into ids, as many as capacity holds,
+/// in the plugin's order; returns how many there are.
 uint32_t plugframe_parameter_dependents(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity);
 /// The number of the group the parameter is in, from 1 in the order of each group's first parameter; 0 for none.
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);

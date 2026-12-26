@@ -33,6 +33,8 @@ pub const PF_PARAMETER_REVERSED: u32 = 8;
 pub const PF_PARAMETER_FOR_EXPERTS: u32 = 16;
 /// A bit of `PfParameterInfo::flags`: others change as it does, which `plugframe_parameter_dependents` gives.
 pub const PF_PARAMETER_HAS_DEPENDENTS: u32 = 32;
+/// A bit of `PfParameterInfo::flags`: continuous and automatable, so that a host's ramp passes through its values.
+pub const PF_PARAMETER_RAMPS: u32 = 64;
 
 /// `PfParameterInfo::ring`: the lights around a control surface's knob show a dot at the value, as where the plugin says
 /// nothing of them.
@@ -174,6 +176,10 @@ fn flags(parameter: &Parameter) -> u32 {
         (
             !parameter.dependents().is_empty(),
             PF_PARAMETER_HAS_DEPENDENTS,
+        ),
+        (
+            parameter.automatable() && parameter.step_count() == 0,
+            PF_PARAMETER_RAMPS,
         ),
     ]
     .into_iter()
@@ -878,7 +884,10 @@ mod tests {
             let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(!plugin.is_null());
             let info = |index| plugframe_parameter_info(plugin, index);
-            assert_eq!((info(0).flags, info(0).ring), (0, PF_RING_DOT));
+            assert_eq!(
+                (info(0).flags, info(0).ring),
+                (PF_PARAMETER_RAMPS, PF_RING_DOT)
+            );
             assert_eq!(
                 (info(2).flags, info(2).ring),
                 (

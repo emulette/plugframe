@@ -132,6 +132,11 @@ constexpr size_t cPF_PresetNameBytes = 256;
 /// An infinite tail, as AU has none: an hour.
 constexpr Float64 cPF_InfiniteTailSeconds = 3600.0;
 constexpr size_t cPF_TextCapacity = 256;
+/// The least frames from one value of a ramp to the next, fewer than which a smoothed parameter does not show.
+constexpr UInt32 cPF_RampStepFrames = 32;
+/// The most steps ramps take a render in, half the times plugframe splits a block for its changes (MAX_SPLITS in
+/// bypass.rs), so that as many are left for the host's others.
+constexpr UInt32 cPF_RampSteps = 16;
 /// The most bytes of a MIDI packet the unit sends: Logic Pro reads no more of one.
 constexpr size_t cPF_PacketBytes = 256;
 /// The room for the MIDI packets a render sends, in 4-byte words: the list's count, a block's most events, each in a
@@ -358,15 +363,16 @@ CFStringRef String(const char* text)
 	return string ? string : CFSTR("");
 }
 
-/// text, which this releases, as the host asks for it in length characters: whole where it is no longer or length is 0 or
-/// below, as kAudioUnitParameterName_Full, and otherwise cut to it, a composed character the cut would part left out. The
-/// caller owns it.
+/// text, which this releases, as the host asks for it in length characters: whole where it is no longer or length is 0
+/// or below, as kAudioUnitParameterName_Full, and otherwise cut to it, a composed character the cut would part left
+/// out. The caller owns it.
 CFStringRef Cut(CFStringRef text, SInt32 length)
 {
 	if (length <= 0 || CFStringGetLength(text) <= length)
 		return text;
 	const CFRange parted = CFStringGetRangeOfComposedCharactersAtIndex(text, length);
-	CFStringRef const cut = CFStringCreateWithSubstring(nullptr, text, CFRangeMake(0, std::min<CFIndex>(parted.location, length)));
+	const CFRange kept = CFRangeMake(0, std::min<CFIndex>(parted.location, length));
+	CFStringRef const cut = CFStringCreateWithSubstring(nullptr, text, kept);
 	CFRelease(text);
 	return cut;
 }
@@ -713,6 +719,8 @@ public:
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ExpertMode;
 		if (info.flags & PF_PARAMETER_HAS_DEPENDENTS)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_IsGlobalMeta;
+		if (info.flags & PF_PARAMETER_RAMPS)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_CanRamp;
 		outParameterInfo.flags |= info.au_display;
 		if (info.choices > 0)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Indexed;
@@ -796,8 +804,11 @@ public:
 
 	/// Scheduled parameters reach plugframe through SetParameter, each at its frame, rather than the SDK's own slicing
 	/// of the render: plugframe splits the render itself, without allocating, and keeps the transport of the whole
-	/// render. A ramp is its value at its start, or at the render's first frame for one that began before it, and its end
-	/// value at its end.
+	/// render. A ramp of a continuous parameter is its values at its start, or at the render's first frame for one that
+	/// began before it, at each step's frame up to its end or the most frames a render has, and at its end; the steps
+	/// are counted from the render's first frame, so that ramps under way together split it at the same frames. Any
+	/// other parameter takes the first and the last of these alone. plugframe holds 1,024 changes for a render, the
+	/// ramps of some 60 parameters at once: one more takes effect at once, in place of the parameter's earlier ones.
 	[[nodiscard]] bool CanScheduleParameters() const AUSDK_RTSAFE override { return false; }
 
 	OSStatus ScheduleParameter(const AudioUnitParameterEvent* inParameterEvent, UInt32 inNumEvents) AUSDK_RTSAFE override
@@ -816,15 +827,23 @@ public:
 			const auto& ramp = event.eventValues.ramp;
 			const SInt64 start = ramp.startBufferOffset;
 			const SInt64 end = start + static_cast<SInt64>(ramp.durationInFrames);
-			if (end > 0)
+			const auto reach = [this, &event, &ramp, start](SInt64 frame) AUSDK_RTSAFE_LAMBDA {
+				const auto part = static_cast<AudioUnitParameterValue>(frame - start) /
+				                  static_cast<AudioUnitParameterValue>(ramp.durationInFrames);
+				SetParameter(event.parameter, event.scope, event.element,
+				             ramp.startValue + (ramp.endValue - ramp.startValue) * part, static_cast<UInt32>(frame));
+			};
+			const SInt64 first = std::max<SInt64>(start, 0);
+			if (end > first)
+				reach(first);
+			if (Ramps(event.scope, event.parameter))
 			{
-				const AudioUnitParameterValue reached =
-					start < 0 ? ramp.startValue + (ramp.endValue - ramp.startValue) * static_cast<AudioUnitParameterValue>(
-					                                                                     -start) /
-					                                  static_cast<AudioUnitParameterValue>(ramp.durationInFrames)
-					          : ramp.startValue;
-				SetParameter(event.parameter, event.scope, event.element, reached,
-				             static_cast<UInt32>(std::max<SInt64>(start, 0)));
+				const UInt32 most = this->GetMaxFramesPerSlice();
+				const UInt32 part = most / cPF_RampSteps + (most % cPF_RampSteps != 0 ? 1 : 0);
+				const SInt64 step = std::max(cPF_RampStepFrames, part);
+				const SInt64 stop = std::min<SInt64>(end, most);
+				for (SInt64 frame = (first / step + 1) * step; frame < stop; frame += step)
+					reach(frame);
 			}
 			SetParameter(event.parameter, event.scope, event.element, ramp.endValue,
 			             static_cast<UInt32>(std::max<SInt64>(end, 0)));
@@ -832,8 +851,8 @@ public:
 		return noErr;
 	}
 
-	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them. The SDK
-	/// passes a length of 0 for a host that asks for the full name.
+	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them. The
+	/// SDK passes a length of 0 for a host that asks for the full name.
 	OSStatus CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 inDesiredNameLength,
 	                       CFStringRef* outClumpName) override
 	{
@@ -1014,8 +1033,8 @@ public:
 					std::memcpy(outData, &given, sizeof(given));
 					return noErr;
 				}
-				// The name in the length the host asks for: the whole one where it fits, or else the short one. The host
-				// releases it.
+				// The name in the length the host asks for: the whole one where it fits, or else the short one. The
+				// host releases it.
 				case kAudioUnitProperty_ParameterIDName:
 				{
 					AudioUnitParameterIDName asked{};
@@ -1025,7 +1044,8 @@ public:
 						return kAudioUnitErr_InvalidParameter;
 					const auto label = [this, index](uint32_t kind) {
 						std::array<char, cPF_TextCapacity> text{};
-						plugframe_parameter_label(mPlugin, static_cast<uint32_t>(index), kind, text.data(), text.size());
+						plugframe_parameter_label(mPlugin, static_cast<uint32_t>(index), kind, text.data(),
+						                          text.size());
 						return String(text.data());
 					};
 					CFStringRef name = label(PF_LABEL_NAME);
@@ -2166,8 +2186,8 @@ private:
 		                 [](void* context) { plugframe_free(static_cast<PfPlugin*>(context)); });
 	}
 
-	/// Writes the ids of the parameters that change as the one at index does into ids, as many as capacity holds; how many
-	/// there are.
+	/// Writes the ids of the parameters that change as the one at index does into ids, as many as capacity holds; how
+	/// many there are.
 	uint32_t Dependents(int index, uint32_t* ids, uint32_t capacity) const
 	{
 		return plugframe_parameter_dependents(mPlugin, static_cast<uint32_t>(index), ids, capacity);
@@ -2189,6 +2209,13 @@ private:
 	bool IsHosts(uint32_t index) const AUSDK_RTSAFE
 	{
 		return (mParameters[index].second & (PF_PARAMETER_READ_ONLY | PF_PARAMETER_HIDDEN)) == 0;
+	}
+
+	/// Whether a ramp of the parameter with id passes through its values, in the global scope.
+	bool Ramps(AudioUnitScope scope, AudioUnitParameterID id) const AUSDK_RTSAFE
+	{
+		const int index = IndexOf(scope, id);
+		return index >= 0 && (mParameters[index].second & PF_PARAMETER_RAMPS) != 0;
 	}
 
 	/// Whether id is a hidden parameter's, in the global scope.

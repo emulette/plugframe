@@ -59,6 +59,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a host that asks for a parameter's name in few characters gets its short name (`Parameter::with_short_name`), and a group's name is cut to as many, where it got no name of the parameter and the group's whole.
 - AU: hosts hear that a parameter excluded from presets is left out of them, and that a continuous one takes values finer than a controller's steps.
 - AU: hosts draw a parameter of a `Range::Skewed` with a factor of 1/2, 2, 1/3 or 3 along its curve, where they drew it along a line.
+- AU: a continuous parameter follows a ramp the host schedules in steps of 32 frames or, where renders are longer than 512, of a sixteenth of one, and hosts hear that it can, where it took the ramp's first and last value alone.
 
 ### Fixed
 
