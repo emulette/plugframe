@@ -25,13 +25,13 @@ editor with zoom, resize limits and presets, and a panel of what the instance la
 kind of the last state taken back, the sample rate, the latency, whether the host processes it as an offline edit, the
 bypass, how many blocks started over, the layout and the speaker each channel feeds, the key, the transport, the musical
 position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the
-process mode, the offline edit, the transport, the blocks that started over, the track and the last state's kind, which
-the bundle tests read; and the Name field's text, a setting, which the plugin tells the host of as it changes; the
-editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or the user
-dragged it; its Name field takes typing, an input method's included, and logs its text as it changes; its About button
-opens a window beside the host's, its Website button plugframe's web page in the browser, its Panel button a panel over
-the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside
-the editor, with a submenu.
+process mode, the offline edit, the transport, the blocks that started over, the track and the last state's kind unless
+a project's, which the bundle tests read; and the Name field's text, a setting, which the plugin tells the host of as it
+changes; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size
+or the user dragged it; its Name field takes typing, an input method's included, and logs its text as it changes; its
+About button opens a window beside the host's, its Website button plugframe's web page in the browser, its Panel button
+a panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in
+popups outside the editor, with a submenu.
 
 ## Building
 
@@ -114,6 +114,8 @@ Every host:
   version, Pro Tools' name with its version in it.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
+- Duplicate (CLAP, where the host tells it): duplicate the probe's track at 150% and bypassed; the copy's panel says the
+  last state taken back was a duplicate's, and its editor opens at 150%, bypassed.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering at
   100% first.
 - About: the About button opens a window to the right of the host's window, as large as the editor's zoom makes it (at

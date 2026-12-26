@@ -1,6 +1,6 @@
 //! The probe's gain, lookahead, bypass, key, auxiliary buses, layouts, state and editor through each format.
 
-use plugframe::{Parameter, Plugin};
+use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
     DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
     LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS,
@@ -842,6 +842,65 @@ pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format
     #[cfg(not(target_os = "macos"))]
     let au = false;
     assert_eq!(named, !au, "{seen:?}");
+}
+
+/// Saves `plugin`'s state for `purpose`.
+fn saved(plugin: &mut Hosted, purpose: plughost::StatePurpose) -> plughost::PluginState {
+    plugin
+        .chain
+        .save_state(0, purpose)
+        .expect("the plugin saves its state")
+}
+
+/// What `state`, a CLAP plugin's, holds: each parameter's value by id, and the probe's zoom and Name, which start and
+/// end its own bytes.
+fn kept(state: &plughost::PluginState) -> (Vec<(String, f64)>, Vec<u8>, Vec<u8>) {
+    let (values, own) = plugframe::state::decode(state.component())
+        .expect("a CLAP plugin's state is plugframe's")
+        .into_parts();
+    let after_mark = 4 + SEEN_MARK.len();
+    let record = usize::from(u16::from_le_bytes([own[after_mark], own[after_mark + 1]]));
+    (
+        values,
+        own[..4].to_vec(),
+        own[after_mark + 2 + record..].to_vec(),
+    )
+}
+
+pub fn a_duplicate_holds_what_a_project_does_and_says_it_is_one(format: Format) {
+    if !matches!(format, Format::Clap) {
+        skip("only a CLAP host says that a state is a duplicate's");
+    }
+    let mut original = Hosted::new(&BUNDLE, format, None);
+    // The zoom and the Name are the editor's to set: they come from a project's state made here.
+    let mut own = 1.25_f32.to_le_bytes().to_vec();
+    own.extend_from_slice(SEEN_MARK);
+    own.extend_from_slice(&0_u16.to_le_bytes());
+    own.extend_from_slice("프로브".as_bytes());
+    let parameters = Parameters::new(Probe::PARAMETERS);
+    parameters.set_plain(GAIN, 3.5);
+    parameters.set_plain(LOW_LATENCY, 1.0);
+    parameters.set_plain(parameters.bypass_index(), 1.0);
+    let project = plughost::PluginState::new(
+        &original.chain.plugins()[0],
+        plugframe::state::encode(&parameters, &own, StateKind::Project),
+        None,
+    );
+    original
+        .chain
+        .restore_state(0, &project, plughost::StatePurpose::Project)
+        .expect("the plugin restores its state");
+    let of_original = saved(&mut original, plughost::StatePurpose::Project);
+    assert_eq!(seen(&of_original).restored, None);
+
+    let duplicate = saved(&mut original, plughost::StatePurpose::Duplicate);
+    let mut copy = Hosted::new(&BUNDLE, format, None);
+    copy.chain
+        .restore_state(0, &duplicate, plughost::StatePurpose::Duplicate)
+        .expect("the plugin restores its state");
+    let of_copy = saved(&mut copy, plughost::StatePurpose::Project);
+    assert_eq!(kept(&of_copy), kept(&project));
+    assert_eq!(seen(&of_copy).restored, Some(StateKind::Duplicate));
 }
 
 pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(format: Format) {

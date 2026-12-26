@@ -110,13 +110,15 @@ fn clearing_the_highest_peak_starts_it_over() -> Result<(), PluginError> {
 }
 
 #[test]
-fn a_project_state_keeps_the_highest_peak() -> Result<(), PluginError> {
+fn a_project_s_and_a_duplicate_s_state_keep_the_highest_peak() -> Result<(), PluginError> {
     let saved = measured(0.5)?;
-    let project = saved.save(StateKind::Project);
-    let reopened = TestHost::<Meter>::new();
-    assert_eq!(levels(&reopened).highest(), f32::NEG_INFINITY);
-    reopened.restore(&project, StateKind::Project)?;
-    assert_close(levels(&reopened).highest(), db(0.5));
+    for kind in [StateKind::Project, StateKind::Duplicate] {
+        let state = saved.save(kind);
+        let reopened = TestHost::<Meter>::new();
+        assert_eq!(levels(&reopened).highest(), f32::NEG_INFINITY);
+        reopened.restore(&state, kind)?;
+        assert_close(levels(&reopened).highest(), db(0.5));
+    }
     Ok(())
 }
 

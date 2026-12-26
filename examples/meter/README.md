@@ -93,20 +93,20 @@ editor's thread, and the next check sees the change and draws it.
 ## 4. A measurement in the state
 
 The fall-off is a parameter: plugframe saves it in every state, and a preset holds it. The highest peak is a
-measurement, so the plugin saves it beside the parameters, for a project only:
+measurement, so the plugin saves it beside the parameters, for every kind of state but a preset's:
 
 ```rust
 fn save(&self, kind: StateKind) -> Vec<u8> {
-    if kind == StateKind::Project {
-        self.levels.highest().to_le_bytes().to_vec()
-    } else {
+    if kind == StateKind::Preset {
         Vec::new()
+    } else {
+        self.levels.highest().to_le_bytes().to_vec()
     }
 }
 ```
 
-`restore` takes the same four bytes back for a project and does nothing for a preset, so a preset the user loads leaves
-the peak the meter has measured.
+`restore` takes the same four bytes back for a project and a duplicate, and does nothing for a preset, so a preset the
+user loads leaves the peak the meter has measured.
 
 Pro Tools' Compare lights while the state differs from the one saved. By default that means the plugin's own bytes
 differ, so a louder peak would light it with no setting changed. `state_matches` says whether restoring would leave the

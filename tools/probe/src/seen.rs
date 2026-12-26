@@ -98,6 +98,8 @@ pub struct SeenRecord {
     pub host: Option<Host>,
     /// The channels of the last block's key; `None` for no key.
     pub key_channels: Option<u32>,
+    /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
+    pub restored: Option<StateKind>,
 }
 
 /// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
@@ -111,12 +113,24 @@ pub fn mode_byte(mode: ProcessMode) -> u8 {
     }
 }
 
-/// `kind` as a byte: 1 for a project, 2 for a preset, 3 for a kind the probe does not know; 0 stands for none.
+/// `kind` as a byte: 1 for a project, 2 for a preset, 4 for a duplicate, 3 for a kind the probe does not know; 0 stands
+/// for none.
 fn kind_byte(kind: StateKind) -> u8 {
     match kind {
         StateKind::Project => 1,
         StateKind::Preset => 2,
+        StateKind::Duplicate => 4,
         _ => 3,
+    }
+}
+
+/// The kind `kind_byte` gave `byte`; `None` for no kind, and for one the probe does not know.
+fn kind_of(byte: u8) -> Option<StateKind> {
+    match byte {
+        1 => Some(StateKind::Project),
+        2 => Some(StateKind::Preset),
+        4 => Some(StateKind::Duplicate),
+        _ => None,
     }
 }
 
@@ -216,6 +230,7 @@ impl SeenRecord {
             }
         };
         let key_channels = u32::from_le_bytes(reader.array()?);
+        let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
             playing,
@@ -225,6 +240,7 @@ impl SeenRecord {
             offline_edit,
             host,
             key_channels: (key_channels > 0).then_some(key_channels),
+            restored,
         })
     }
 }
@@ -418,11 +434,7 @@ impl Seen {
 
     /// The kind of the last state taken back; `None` before one was.
     pub fn last_restored(&self) -> Option<StateKind> {
-        match self.restored.load(Ordering::Relaxed) {
-            1 => Some(StateKind::Project),
-            2 => Some(StateKind::Preset),
-            _ => None,
-        }
+        kind_of(self.restored.load(Ordering::Relaxed))
     }
 
     /// The track the host last told.
@@ -434,7 +446,9 @@ impl Seen {
     /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, then 0 for no track, or 1 and the track's name (its length, all
     /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
     /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
-    /// host, or 1 and the host's name and version, as the track's name. Numbers are little-endian.
+    /// host, or 1 and the host's name and version, as the track's name, then the key's channels (0 for none), four bytes,
+    /// then, once a state other than a project's was taken back, its kind, as `kind_byte` gives it: a project's is left
+    /// out, so that a project taken back saves the bytes it was. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -467,6 +481,12 @@ impl Seen {
             }
         }
         bytes.extend_from_slice(&self.key_channels().unwrap_or(0).to_le_bytes());
+        if let Some(kind) = self
+            .last_restored()
+            .filter(|&kind| kind != StateKind::Project)
+        {
+            bytes.push(kind_byte(kind));
+        }
         bytes
     }
 

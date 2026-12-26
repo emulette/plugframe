@@ -109,7 +109,7 @@ pub(crate) fn kept(
 ) -> impl Iterator<Item = (usize, &'static Parameter)> {
     let bypass = parameters.bypass_index();
     parameters.all().filter(move |&(index, parameter)| {
-        kind == StateKind::Project || (index != bypass && parameter.in_presets)
+        kind != StateKind::Preset || (index != bypass && parameter.in_presets)
     })
 }
 
@@ -390,6 +390,16 @@ mod tests {
         let project = decode(&encode(&taking, &[], StateKind::Project))
             .expect("the state just encoded decodes");
         assert_eq!(project.values.len(), 3);
+        // A duplicate holds what a project does.
+        assert_eq!(
+            encode(&taking, &[], StateKind::Duplicate),
+            encode(&taking, &[], StateKind::Project)
+        );
+        let copy = Parameters::new(&VIEW);
+        assert!(!matches(&project, &copy, StateKind::Duplicate));
+        apply(&project, &copy, StateKind::Duplicate);
+        assert_eq!(copy.plain(1usize), 1.0);
+        assert!(matches(&project, &copy, StateKind::Duplicate));
     }
 
     #[test]

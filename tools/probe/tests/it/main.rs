@@ -138,6 +138,10 @@ const TESTS: &[Test] = &[
         probe::a_project_keeps_the_mode_transport_and_host_the_processor_last_saw,
     ),
     (
+        "a_duplicate_holds_what_a_project_does_and_says_it_is_one",
+        probe::a_duplicate_holds_what_a_project_does_and_says_it_is_one,
+    ),
+    (
         "the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it",
         probe::the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it,
     ),

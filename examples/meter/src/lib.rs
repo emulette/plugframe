@@ -97,18 +97,18 @@ impl Plugin for Meter {
         Some(Box::new(editor::editor(Arc::clone(&self.levels))))
     }
 
-    /// The highest peak, which a project keeps: a preset is what makes the sound, and a peak does not.
+    /// The highest peak, which a project keeps, and a duplicate: a preset is what makes the sound, and a peak does not.
     fn save(&self, kind: StateKind) -> Vec<u8> {
-        if kind == StateKind::Project {
-            self.levels.highest().to_le_bytes().to_vec()
-        } else {
+        if kind == StateKind::Preset {
             Vec::new()
+        } else {
+            self.levels.highest().to_le_bytes().to_vec()
         }
     }
 
-    /// Takes back the highest peak a project saved; a preset holds none, and leaves the peak as it is.
+    /// Takes back the highest peak a project or a duplicate saved; a preset holds none, and leaves the peak as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
-        if kind == StateKind::Project {
+        if kind != StateKind::Preset {
             let peak: [u8; 4] = bytes
                 .try_into()
                 .map_err(|_| "the saved highest peak is not four bytes")?;

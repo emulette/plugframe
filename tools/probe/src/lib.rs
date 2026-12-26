@@ -554,10 +554,10 @@ impl Plugin for Probe {
         }
     }
 
-    /// A project keeps the editor's zoom, then `SEEN_MARK` and the record of what the instance last saw, then the Name;
-    /// a preset keeps nothing beside the parameters.
+    /// A project, and a duplicate, keeps the editor's zoom, then `SEEN_MARK` and the record of what the instance last
+    /// saw, then the Name; a preset keeps nothing beside the parameters.
     fn save(&self, kind: StateKind) -> Vec<u8> {
-        if kind != StateKind::Project {
+        if kind == StateKind::Preset {
             return Vec::new();
         }
         let mut bytes = self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec();

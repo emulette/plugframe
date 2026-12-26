@@ -109,8 +109,11 @@ pub enum Tail {
 
 /// What the host keeps a state for.
 ///
-/// Hosts do not all tell the two apart: some give a preset as `Project`, and some neither save nor restore a state,
+/// Hosts do not all tell them apart: some give a preset as `Project`, and some neither save nor restore a state,
 /// keeping the parameters' values alone. Keep what makes the sound in parameters, and the state for what a session adds.
+///
+/// `Preset` is the kind that holds less: a plugin that keeps more in a project than in a preset tests for `Preset`, so
+/// that a duplicate keeps what a project does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateKind {
@@ -118,6 +121,11 @@ pub enum StateKind {
     Project,
     /// A preset: what makes the sound.
     Preset,
+    /// A copy of an instance the host is making, as of a track or a plugin duplicated: it holds what a project's does.
+    /// CLAP hosts alone tell it; elsewhere a duplicate comes as a project's. The original is asked to `save` it, and the
+    /// copy to `restore` it: a plugin that keeps an identity of its own in a project, as a link to a track or a
+    /// measurement of one, drops it as it takes a duplicate back.
+    Duplicate,
 }
 
 /// An error a plugin gives when it cannot do what the host asks.

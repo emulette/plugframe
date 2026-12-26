@@ -1,6 +1,6 @@
 //! The state the host keeps: plugframe's, the parameters and the plugin's own. A host that says what it keeps a state
-//! for, through the state-context extension, has a preset saved as one; any other state is the project's. A state
-//! loaded asks the host to read the parameters' values again, even one whose plugin's own part was not taken back. The
+//! for, through the state-context extension, has a preset and a duplicate saved as one; any other state is the project's.
+//! A state loaded asks the host to read the parameters' values again, even one whose plugin's own part was not taken back. The
 //! next activation takes the latency they give: a state loaded while the plugin is active that gives another latency
 //! asks the host to restart it.
 
@@ -34,6 +34,7 @@ fn read_at_most(input: impl Read, most: u64) -> Result<Vec<u8>, PluginError> {
 fn kind(context: StateContextType) -> StateKind {
     match context {
         StateContextType::ForPreset => StateKind::Preset,
+        StateContextType::ForDuplicate => StateKind::Duplicate,
         _ => StateKind::Project,
     }
 }
@@ -236,6 +237,17 @@ mod tests {
             Some(&bytes[..])
         );
         assert!(read_at_most(&bytes[..], 63).is_err());
+    }
+
+    #[test]
+    fn a_state_s_context_says_what_it_is_for() {
+        for (context, expected) in [
+            (StateContextType::ForPreset, StateKind::Preset),
+            (StateContextType::ForDuplicate, StateKind::Duplicate),
+            (StateContextType::ForProject, StateKind::Project),
+        ] {
+            assert_eq!(kind(context), expected);
+        }
     }
 
     #[test]
