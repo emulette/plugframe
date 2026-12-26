@@ -56,6 +56,7 @@ use crate::notifier::Notice;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
 use crate::preset::Preset;
+use crate::project::Project;
 mod measure;
 
 use crate::wrapper::{
@@ -251,6 +252,12 @@ impl<P: Plugin> TestHost<P> {
     /// The instance told it runs in `host` (`Plugin::set_host`), as a format tells it once it knows.
     pub fn with_host_info(self, host: &Host) -> Self {
         self.instance.plugin.set_host(host);
+        self
+    }
+
+    /// The instance told it is in `project` (`Plugin::set_project`), as a host tells it.
+    pub fn with_project(self, project: &Project) -> Self {
+        self.instance.plugin.set_project(project);
         self
     }
 

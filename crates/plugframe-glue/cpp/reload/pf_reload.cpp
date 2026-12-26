@@ -135,6 +135,9 @@ struct PF_Told
 	bool hasHost = false;
 	std::string hostName, hostVersion;
 	bool hostNameNull = true, hostVersionNull = true;
+	/// The host's language and the project's path, as the glue gave them; none where it gave none, and empty for null,
+	/// which tells the same.
+	std::optional<std::string> language, projectPath;
 	bool hasRole = false;
 	uint32_t role = 0;
 	bool refusesBypass = false;
@@ -579,6 +582,10 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 	if (said.hasHost)
 		image->plugframe_set_host(inner, said.hostNameNull ? nullptr : said.hostName.c_str(),
 		                          said.hostVersionNull ? nullptr : said.hostVersion.c_str(), true);
+	if (said.language)
+		image->plugframe_set_host_language(inner, said.language->c_str(), true);
+	if (said.projectPath)
+		image->plugframe_set_project_path(inner, said.projectPath->c_str(), true);
 	if (said.hasRole)
 		image->plugframe_set_role(inner, said.role);
 	if (said.refusesBypass)
@@ -1067,6 +1074,28 @@ void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* ve
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_host(guard.inner, name, version, on_main_thread);
+}
+
+void plugframe_set_host_language(const PfPlugin* plugin, const char* language, bool on_main_thread)
+{
+	PF_Handle* const handle = HandleOf(plugin);
+	{
+		const std::lock_guard<std::mutex> told(handle->told);
+		handle->said.language = language ? language : "";
+	}
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_set_host_language(guard.inner, language, on_main_thread);
+}
+
+void plugframe_set_project_path(const PfPlugin* plugin, const char* path, bool on_main_thread)
+{
+	PF_Handle* const handle = HandleOf(plugin);
+	{
+		const std::lock_guard<std::mutex> told(handle->told);
+		handle->said.projectPath = path ? path : "";
+	}
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_set_project_path(guard.inner, path, on_main_thread);
 }
 
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role)

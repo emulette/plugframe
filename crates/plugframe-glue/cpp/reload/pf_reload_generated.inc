@@ -65,6 +65,8 @@ struct PfImage {
 	bool (*plugframe_switch_offline)(const PfPlugin* plugin, bool offline);
 	void (*plugframe_set_track)(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread);
 	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
+	void (*plugframe_set_host_language)(const PfPlugin* plugin, const char* language, bool on_main_thread);
+	void (*plugframe_set_project_path)(const PfPlugin* plugin, const char* path, bool on_main_thread);
 	void (*plugframe_tell_deferred)(const PfPlugin* plugin);
 	void (*plugframe_set_role)(const PfPlugin* plugin, uint32_t role);
 	bool (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
@@ -193,6 +195,8 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_switch_offline = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_switch_offline"));
 	image.plugframe_set_track = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_track"));
 	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host"));
+	image.plugframe_set_host_language = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* language, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host_language"));
+	image.plugframe_set_project_path = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* path, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_project_path"));
 	image.plugframe_tell_deferred = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tell_deferred"));
 	image.plugframe_set_role = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t role)>(PF_Symbol(image.library, "plugframe_set_role"));
 	image.plugframe_process = reinterpret_cast<bool (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
@@ -382,6 +386,10 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_track";
 	if (!image.plugframe_set_host)
 		return "plugframe_set_host";
+	if (!image.plugframe_set_host_language)
+		return "plugframe_set_host_language";
+	if (!image.plugframe_set_project_path)
+		return "plugframe_set_project_path";
 	if (!image.plugframe_tell_deferred)
 		return "plugframe_tell_deferred";
 	if (!image.plugframe_set_role)

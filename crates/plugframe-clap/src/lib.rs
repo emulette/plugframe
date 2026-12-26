@@ -11,7 +11,9 @@
 //! silences one key.
 //!
 //! A plugin with a gain reduction meter (`Plugin::GAIN_REDUCTION_METER`) offers CLAP's draft
-//! `gain-adjustment-metering`, which gives the most of the last block, not its last sample's.
+//! `gain-adjustment-metering`, which gives the most of the last block, not its last sample's. Every plugin offers the
+//! drafts `octave-number` and `project-location`, through which a host tells it the octave it writes middle C with
+//! (`plugframe::Host::middle_c_octave`) and where in the project it is (`plugframe::Plugin::set_project`).
 //!
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
@@ -33,11 +35,13 @@ pub mod hot_reload;
 mod mini_curve_display;
 mod notes;
 mod notices;
+mod octave_number;
 mod params;
 mod plugin;
 mod ports;
 mod presets;
 mod processor;
+mod project_location;
 mod reaper;
 mod remote_controls;
 mod state;

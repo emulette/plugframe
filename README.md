@@ -89,11 +89,12 @@ What the formats and hosts leave out:
   the draft `mini-curve-display` every one; an AU host can read an equalizer's as the unit's frequency response, and
   VST3 has none.
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
-  the transport's own record button alone), or that the
-  host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name and
-  which instances are one multi-mono insert's, but no identifier, place or slot (`Track`); only VST3 tells those, and
-  an AU host tells the name alone. Each format tells the
-  host (`Host`) in its own form, and an AU host may not tell it at all.
+  the transport's own record button alone), or that the host plays at half speed. VST3 and Audio Unit do not tell that
+  the host scrubs. AAX tells the track's name and which instances are one multi-mono insert's, but no identifier, place
+  or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the host (`Host`) in
+  its own form, and an AU host may not tell it at all. Only Pro Tools tells the host's language, from 2024.3 on, and the
+  session's file (`Plugin::set_project`), and only CLAP hosts with the draft extensions `octave-number` and
+  `project-location` tell which octave they write middle C with and where in the project the instance is.
 - Keys: a host may keep a key before a plugin's editor has it, as REAPER on macOS keeps Esc and the space bar from a
   CLAP or AU editor; [`Frame::take_keys`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.Frame.html#method.take_keys)
   says what the user can set.

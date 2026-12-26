@@ -18,8 +18,8 @@ use plugframe::wrapper::{
 };
 use plugframe::{
     AuxBus, AuxDirection, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note,
-    Notice, Role, Scale, StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging,
-    panics,
+    Notice, Project, Role, Scale, StateKind, Tail, TimeSignature, Timecode, Track, Transport,
+    logging, panics,
 };
 
 use super::changes::PendingChanges;
@@ -105,8 +105,12 @@ pub struct PfPlugin {
     pub(crate) unscanned: AtomicBool,
     /// The track the host told of off its main thread, which the plugin is yet to be told of there.
     track: Deferred<Track>,
+    /// What the host told of itself, one call after another, which the plugin is told whole.
+    known_host: Mutex<Host>,
     /// The host told of off its main thread, as the track.
     host: Deferred<Host>,
+    /// The project told of off the host's main thread, as the track.
+    project: Deferred<Project>,
     /// The last change of each parameter that has yet to reach the audio, for a host that gives changes ahead of it.
     pub(super) pending_changes: PendingChanges,
 }
@@ -139,6 +143,22 @@ impl<T> Deferred<T> {
 }
 
 impl PfPlugin {
+    /// Notes what the host tells of itself, as `note` writes it, and tells the plugin all the host told, as
+    /// `Deferred::now` has it.
+    fn tell_host(&self, note: impl FnOnce(&mut Host), on_main_thread: bool) {
+        let host = {
+            let mut known = self
+                .known_host
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            note(&mut known);
+            known.clone()
+        };
+        if let Some(host) = self.host.now(host, on_main_thread) {
+            self.glued().set_host(&host);
+        }
+    }
+
     pub(crate) fn glued(&self) -> &dyn Glued {
         self.glued.as_ref()
     }
@@ -377,7 +397,9 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             ahead: AtomicU32::new(0),
             unscanned: AtomicBool::new(false),
             track: Deferred::new(),
+            known_host: Mutex::default(),
             host: Deferred::new(),
+            project: Deferred::new(),
         }))
     })
 }
@@ -669,8 +691,8 @@ unsafe fn text_or_none(text: *const c_char) -> Option<String> {
     })
 }
 
-/// Tells the plugin the host it runs in, its name and version as UTF-8 up to their nuls, each null where the host
-/// does not tell it, when `plugframe_set_track` tells the track's.
+/// Tells the plugin the host it runs in, its name and version as UTF-8 up to their nuls, each null where the host does
+/// not tell it, beside the language told, when `plugframe_set_track` tells the track's.
 ///
 /// # Safety
 ///
@@ -683,22 +705,81 @@ pub(super) unsafe extern "C" fn plugframe_set_host(
     on_main_thread: bool,
 ) {
     panics::caught((), || {
-        let mut host = Host::default();
         // SAFETY: the caller passes null or nul-terminated strings.
-        unsafe {
-            host.name = text_or_none(name);
-            host.version = text_or_none(version);
-        }
+        let (name, version) = unsafe { (text_or_none(name), text_or_none(version)) };
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
-        if let Some(host) = plugin.host.now(host, on_main_thread) {
-            plugin.glued().set_host(&host);
+        plugin.tell_host(
+            |host| {
+                host.name = name;
+                host.version = version;
+            },
+            on_main_thread,
+        );
+    });
+}
+
+/// Tells the plugin the language the host shows itself in, as UTF-8 up to its nul, as Pro Tools writes it: null or
+/// empty where the host does not tell it, beside the name and the version told, when `plugframe_set_track` tells
+/// the track's.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `language` null or a nul-terminated string.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_set_host_language(
+    plugin: *const PfPlugin,
+    language: *const c_char,
+    on_main_thread: bool,
+) {
+    panics::caught((), || {
+        // SAFETY: the caller passes null or a nul-terminated string.
+        let language = unsafe { text_or_none(language) }.filter(|language| !language.is_empty());
+        // SAFETY: the caller passes a live instance.
+        let plugin = unsafe { &*plugin };
+        plugin.tell_host(
+            |host| host.language = language.map(language_tag),
+            on_main_thread,
+        );
+    });
+}
+
+/// The BCP 47 tag of a language as Pro Tools writes it. Its names of Chinese alone are no tags of what it shows: its
+/// `zh-CN` is Traditional Chinese, where the tag is the Chinese of China, which is Simplified.
+fn language_tag(language: String) -> String {
+    match language.as_str() {
+        "zh-CHS" => "zh-Hans".to_owned(),
+        "zh-CN" => "zh-Hant".to_owned(),
+        _ => language,
+    }
+}
+
+/// Tells the plugin the file of the project the instance is in, as UTF-8 up to its nul, as the host writes it: null or
+/// empty for a project without one, when `plugframe_set_track` tells the track's name.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `path` null or a nul-terminated string.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_set_project_path(
+    plugin: *const PfPlugin,
+    path: *const c_char,
+    on_main_thread: bool,
+) {
+    panics::caught((), || {
+        let mut project = Project::default();
+        // SAFETY: the caller passes null or a nul-terminated string.
+        project.path = unsafe { text_or_none(path) }.filter(|path| !path.is_empty());
+        // SAFETY: the caller passes a live instance.
+        let plugin = unsafe { &*plugin };
+        if let Some(project) = plugin.project.now(project, on_main_thread) {
+            plugin.glued().set_project(&project);
         }
     });
 }
 
-/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track and the host said last off
-/// that thread, where it is yet to be told of them.
+/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track, the host and the project
+/// said last off that thread, where it is yet to be told of them.
 ///
 /// # Safety
 ///
@@ -713,6 +794,9 @@ pub(super) unsafe extern "C" fn plugframe_tell_deferred(plugin: *const PfPlugin)
         }
         if let Some(host) = plugin.host.replace(None) {
             plugin.glued().set_host(&host);
+        }
+        if let Some(project) = plugin.project.replace(None) {
+            plugin.glued().set_project(&project);
         }
     });
 }
@@ -2089,10 +2173,14 @@ pub(crate) mod tests {
     /// The tracks `Tracked` was told, in order.
     static TRACKS: std::sync::Mutex<Vec<Track>> = std::sync::Mutex::new(Vec::new());
 
-    /// The hosts `Tracked` was told, in order.
-    static HOSTS: std::sync::Mutex<Vec<Host>> = std::sync::Mutex::new(Vec::new());
+    thread_local! {
+        /// The hosts each `Tracked` of the test's thread was told, in order.
+        static HOSTS: RefCell<Vec<Host>> = const { RefCell::new(Vec::new()) };
+        /// The projects it was told.
+        static PROJECTS: RefCell<Vec<Project>> = const { RefCell::new(Vec::new()) };
+    }
 
-    /// Notes each track, and each host, it is told.
+    /// Notes each track, and each host and project, it is told.
     struct Tracked;
 
     impl Plugin for Tracked {
@@ -2121,9 +2209,11 @@ pub(crate) mod tests {
         }
 
         fn set_host(&self, host: &Host) {
-            if let Ok(mut hosts) = HOSTS.lock() {
-                hosts.push(host.clone());
-            }
+            HOSTS.with_borrow_mut(|hosts| hosts.push(host.clone()));
+        }
+
+        fn set_project(&self, project: &Project) {
+            PROJECTS.with_borrow_mut(|projects| projects.push(project.clone()));
         }
     }
 
@@ -2191,10 +2281,9 @@ pub(crate) mod tests {
             plugframe_free(plugin);
         }
         let hosts: Vec<_> = HOSTS
-            .lock()
-            .expect("the test plugin panics as it is made")
-            .iter()
-            .map(|host| (host.name.clone(), host.version.clone()))
+            .take()
+            .into_iter()
+            .map(|host| (host.name, host.version))
             .collect();
         assert_eq!(
             hosts,
@@ -2205,6 +2294,79 @@ pub(crate) mod tests {
                 ),
                 (Some("Pro Tools Ultimate 26.4.0.175".to_owned()), None),
                 (None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_host_s_language_reaches_the_plugin_as_a_tag_beside_its_name_whichever_comes_first() {
+        // SAFETY: the format, the name and the languages are nul-terminated strings; the instance is freed below and
+        // used only before.
+        unsafe {
+            let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_host_language(plugin, c"ko-KR".as_ptr(), true);
+            plugframe_set_host(plugin, c"Pro Tools".as_ptr(), ptr::null(), true);
+            // Off the main thread, what waits is all the host told.
+            plugframe_set_host_language(plugin, c"zh-CHS".as_ptr(), false);
+            plugframe_tell_deferred(plugin);
+            plugframe_set_host_language(plugin, c"".as_ptr(), true);
+            plugframe_free(plugin);
+        }
+        let hosts: Vec<_> = HOSTS
+            .take()
+            .into_iter()
+            .map(|host| (host.name, host.language))
+            .collect();
+        let told = |name: Option<&str>, language: Option<&str>| {
+            (name.map(str::to_owned), language.map(str::to_owned))
+        };
+        assert_eq!(
+            hosts,
+            [
+                told(None, Some("ko-KR")),
+                told(Some("Pro Tools"), Some("ko-KR")),
+                told(Some("Pro Tools"), Some("zh-Hans")),
+                told(Some("Pro Tools"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn pro_tools_names_of_chinese_become_the_tags_of_their_scripts_and_the_others_stay() {
+        for (language, tag) in [
+            ("zh-CHS", "zh-Hans"),
+            ("zh-CN", "zh-Hant"),
+            ("en-US", "en-US"),
+            ("ko-KR", "ko-KR"),
+        ] {
+            assert_eq!(language_tag(language.to_owned()), tag);
+        }
+    }
+
+    #[test]
+    fn a_project_s_path_reaches_the_plugin_on_the_main_thread_and_an_empty_one_tells_none() {
+        // SAFETY: the format and the paths are nul-terminated strings; the instance is freed below and used only
+        // before.
+        unsafe {
+            let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_project_path(plugin, c"/Songs/One.ptx".as_ptr(), true);
+            plugframe_set_project_path(plugin, c"/Songs/Two.ptx".as_ptr(), false);
+            assert_eq!(PROJECTS.with_borrow(Vec::len), 1);
+            plugframe_tell_deferred(plugin);
+            plugframe_set_project_path(plugin, c"".as_ptr(), true);
+            plugframe_free(plugin);
+        }
+        let paths: Vec<_> = PROJECTS
+            .take()
+            .into_iter()
+            .map(|project| project.path)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                Some("/Songs/One.ptx".to_owned()),
+                Some("/Songs/Two.ptx".to_owned()),
+                None
             ]
         );
     }

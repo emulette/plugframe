@@ -23,6 +23,8 @@ Hosts get:
 - the state, latency, tail, render mode and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (the draft `gain-adjustment-metering`)
 - the curves, for a plugin with `Plugin::CURVES` (the draft `mini-curve-display`)
+- a way to tell the plugin the octave of middle C and its place in the project (the drafts `octave-number` and
+  `project-location`)
 
 `cargo plugframe bundle` builds the `.clap`.
 

@@ -2,14 +2,15 @@
 //! its musical time, its timecode and film count, whether it bypasses the plugin, the key's channels, how many blocks
 //! started over, and the set-up, layouts and latency the processor was made with. The processor writes it each block,
 //! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the
-//! main thread: the track, the kind of the last state taken back and how often the processor had that thread call it.
+//! main thread: the track, the host, the project, the kind of the last state taken back and how often the processor had
+//! that thread call it.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use plugframe::{
-    Block, Chord, FeetFrames, Host, Layout, ProcessMode, Scale, Setup, StateKind, TimeSignature,
-    Timecode, Track, TrackKind, Transport,
+    Block, Chord, FeetFrames, Host, Layout, ProcessMode, Project, ProjectElement, Scale, Setup,
+    StateKind, TimeSignature, Timecode, Track, TrackKind, Transport,
 };
 
 use crate::LAYOUTS;
@@ -117,6 +118,20 @@ pub struct Seen {
     track: Mutex<Option<Track>>,
     /// The host the format last told; `None` before it told one.
     host: Mutex<Option<Host>>,
+    /// The project the host last told; `None` before it told one.
+    project: Mutex<Option<Project>>,
+}
+
+/// `location` as a line, each element's kind and name after the one it is in: "Project Song / Track Vocals / Device".
+pub fn location_text(location: &[ProjectElement]) -> String {
+    let elements: Vec<_> = location
+        .iter()
+        .map(|element| match &element.name {
+            Some(name) => format!("{:?} {name}", element.kind),
+            None => format!("{:?}", element.kind),
+        })
+        .collect();
+    elements.join(" / ")
 }
 
 /// What a project's state keeps of `Seen`, as `Seen::record` writes it and `SeenRecord::read` reads it.
@@ -146,6 +161,10 @@ pub struct SeenRecord {
     pub key: Option<Layout>,
     /// How many calls on the main thread the processor asked for came.
     pub main_thread_calls: u32,
+    /// The path of the project the host last told.
+    pub project_path: Option<String>,
+    /// Where in the project the host last told the instance is, as `location_text` writes it; empty for nowhere told.
+    pub location: String,
     /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
     pub restored: Option<StateKind>,
 }
@@ -274,6 +293,11 @@ impl SeenRecord {
                 let mut host = Host::default();
                 host.name = reader.text()?;
                 host.version = reader.text()?;
+                host.language = reader.text()?;
+                host.middle_c_octave = match reader.byte()? {
+                    0 => None,
+                    _ => Some(i8::from_le_bytes(reader.array()?)),
+                };
                 Some(host)
             }
         };
@@ -281,6 +305,8 @@ impl SeenRecord {
         let steady_position = i64::from_le_bytes(reader.array()?);
         let (layout, key) = (reader.byte()?, reader.byte()?);
         let main_thread_calls = u32::from_le_bytes(reader.array()?);
+        let project_path = reader.text()?;
+        let location = reader.text()?.unwrap_or_default();
         let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
@@ -295,6 +321,8 @@ impl SeenRecord {
             layout: loaded(layout),
             key: loaded(key),
             main_thread_calls,
+            project_path,
+            location,
             restored,
         })
     }
@@ -347,6 +375,7 @@ impl Default for Seen {
             restored: AtomicU8::new(0),
             track: Mutex::new(None),
             host: Mutex::new(None),
+            project: Mutex::new(None),
         }
     }
 }
@@ -553,6 +582,18 @@ impl Seen {
         self.host.lock().ok().and_then(|host| host.clone())
     }
 
+    /// Notes, on the main thread, the project the host told.
+    pub fn told_project(&self, project: &Project) {
+        if let Ok(mut told) = self.project.lock() {
+            *told = Some(project.clone());
+        }
+    }
+
+    /// The project the host last told.
+    pub fn project(&self) -> Option<Project> {
+        self.project.lock().ok().and_then(|project| project.clone())
+    }
+
     /// Notes a call on the main thread the processor asked for.
     pub fn called_on_main_thread(&self) {
         self.main_thread_calls.fetch_add(1, Ordering::Relaxed);
@@ -588,11 +629,13 @@ impl Seen {
     /// track, or 1 and the track's name (its length, all lengths two bytes, `u16::MAX` for none, at most
     /// `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as `track_kind_byte` gives
     /// it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no host, or 1 and the
-    /// host's name and version, as the track's name, then the key's channels (0 for none), four bytes, then the last
+    /// host's name, version and language, as the track's name, and 0 for no octave of middle C or 1 and the octave, a
+    /// signed byte, then the key's channels (0 for none), four bytes, then the last
     /// block's steady position (`i64::MIN` for none), then the main and the key layout the processor was made with, a
-    /// byte each, as `stored` gives them, then, once a state other than a project's was taken back, its kind, as
-    /// `kind_byte` gives it: a project's is left out, so that a project taken back saves the bytes it was. Numbers are
-    /// little-endian.
+    /// byte each, as `stored` gives them, then how many calls on the main thread came, four bytes, then the project's
+    /// path and the instance's location in it (`location_text`), as the track's name, then, once a state other than a
+    /// project's was taken back, its kind, as `kind_byte` gives it: a project's is left out, so that a project taken
+    /// back saves the bytes it was. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -622,6 +665,11 @@ impl Seen {
                 bytes.push(1);
                 write_text(&mut bytes, host.name.as_deref());
                 write_text(&mut bytes, host.version.as_deref());
+                write_text(&mut bytes, host.language.as_deref());
+                match host.middle_c_octave {
+                    None => bytes.push(0),
+                    Some(octave) => bytes.extend([1, octave.to_le_bytes()[0]]),
+                }
             }
         }
         bytes.extend_from_slice(&self.key_channels().unwrap_or(0).to_le_bytes());
@@ -629,6 +677,9 @@ impl Seen {
         bytes.extend_from_slice(&steady_position.to_le_bytes());
         bytes.extend([&self.layout, &self.key].map(|layout| layout.load(Ordering::Relaxed)));
         bytes.extend_from_slice(&self.main_thread_calls().to_le_bytes());
+        let project = self.project().unwrap_or_default();
+        write_text(&mut bytes, project.path.as_deref());
+        write_text(&mut bytes, Some(&location_text(&project.location)));
         if let Some(kind) = self
             .last_restored()
             .filter(|&kind| kind != StateKind::Project)

@@ -542,6 +542,7 @@ mod tests {
             curve_display: None,
             gui: Gui::default(),
             lives: Rc::default(),
+            told: std::cell::RefCell::default(),
         };
         let configuration = GuiConfiguration {
             api_type: API,

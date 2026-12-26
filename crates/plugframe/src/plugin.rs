@@ -30,6 +30,7 @@ use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
+use crate::project::Project;
 use crate::state::Saved;
 use crate::track::Track;
 
@@ -542,9 +543,14 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// Tells the instance the host it runs in (`Host`), on the host's main thread, once its format tells it: a VST3
     /// instance as it is initialized, a CLAP and an AAX one as it is made, and an AU one as the host sets its host
-    /// identifier, which not every AU host does. A host may tell it again, and one that tells nothing never calls it.
-    /// Nothing by default.
+    /// identifier, which not every AU host does. A host may tell it again, and does with what it tells later, as its
+    /// language, beside all it told before; one that tells nothing never calls it. Nothing by default.
     fn set_host(&self, _host: &Host) {}
+
+    /// Tells the instance the project it is in (`Project`), as far as its host does, on the main thread, each time the
+    /// host tells it, before or after `restore`: Pro Tools the session's file, CLAP hosts with the draft extension
+    /// `project-location` where in the project the instance is. The other hosts never call it. Nothing by default.
+    fn set_project(&self, _project: &Project) {}
 
     /// Gives the instance's context outside its editor, on the host's main thread: edits made through it reach the host
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as

@@ -794,6 +794,14 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
 		plugframe_set_track(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(),
 		                    InstanceGroup(*Controller()), OnTimerThread());
+	// Pro Tools 2024.3 and later tell the language, which may come before EffectInit gives the name or after it.
+	if (inNotificationType == AAX_eNotificationEvent_HostLocale && inNotificationData)
+		plugframe_set_host_language(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(),
+		                            OnTimerThread());
+	// Pro Tools 11.1 and later tell the session's path.
+	if (inNotificationType == AAX_eNotificationEvent_SessionPathChanged && inNotificationData)
+		plugframe_set_project_path(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(),
+		                           OnTimerThread());
 	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
 	// glue sets its processing up in the mode, whose latency the host takes before the first block. Pro Tools tells of
 	// each on its main thread, where processing is set up.

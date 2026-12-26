@@ -442,10 +442,16 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline);
 /// on_main_thread says this is, and otherwise at the next plugframe_tell_deferred.
 void plugframe_set_track(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread);
 /// Tells the plugin the host it runs in, its name and version as UTF-8, each null where the host does not tell it,
-/// when plugframe_set_track tells the track's.
+/// beside the language told, when plugframe_set_track tells the track's.
 void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
-/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track's name and the host set last
-/// off that thread, where it is yet to be told of them.
+/// Tells the plugin the language the host shows itself in, as UTF-8, as Pro Tools writes it: null or empty where the
+/// host does not tell it, beside the name and the version told, when plugframe_set_track tells the track's.
+void plugframe_set_host_language(const PfPlugin* plugin, const char* language, bool on_main_thread);
+/// Tells the plugin the file of the project the instance is in, as UTF-8, as the host writes it: null or empty for a
+/// project without one, when plugframe_set_track tells the track's name.
+void plugframe_set_project_path(const PfPlugin* plugin, const char* path, bool on_main_thread);
+/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track's name, the host and the
+/// project set last off that thread, where it is yet to be told of them.
 void plugframe_tell_deferred(const PfPlugin* plugin);
 /// What plugframe_set_role takes.
 const uint32_t PF_ROLE_AUDIOSUITE = 1;

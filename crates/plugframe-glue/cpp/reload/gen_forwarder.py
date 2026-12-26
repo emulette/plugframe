@@ -38,6 +38,8 @@ SPECIAL = {
     "plugframe_switch_offline",
     "plugframe_set_track",
     "plugframe_set_host",
+    "plugframe_set_host_language",
+    "plugframe_set_project_path",
     "plugframe_set_role",
     "plugframe_prepare",
     "plugframe_prepare_per_channel",

@@ -26,8 +26,10 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 use super::Proxy;
 use crate::gain_reduction::*;
 use crate::mini_curve_display::*;
+use crate::octave_number::*;
+use crate::project_location::*;
 
-pub(super) const EXTENSION_COUNT: usize = 21;
+pub(super) const EXTENSION_COUNT: usize = 23;
 
 pub(super) const AUDIO_PORTS: usize = 0;
 pub(super) const PARAMS: usize = 1;
@@ -50,6 +52,8 @@ pub(super) const TRACK_INFO: usize = 17;
 pub(super) const REMOTE_CONTROLS: usize = 18;
 pub(super) const GAIN_ADJUSTMENT_METERING: usize = 19;
 pub(super) const MINI_CURVE_DISPLAY: usize = 20;
+pub(super) const PROJECT_LOCATION: usize = 21;
+pub(super) const OCTAVE_NUMBER: usize = 22;
 
 /// The ids of each extension, by its index in an instance's extensions.
 pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
@@ -83,6 +87,8 @@ pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
     &[CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT],
     &[CLAP_EXT_GAIN_ADJUSTMENT_METERING],
     &[CLAP_EXT_MINI_CURVE_DISPLAY],
+    &[CLAP_EXT_PROJECT_LOCATION],
+    &[CLAP_EXT_OCTAVE_NUMBER],
 ];
 
 unsafe extern "C" fn audio_ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
@@ -1270,6 +1276,53 @@ unsafe extern "C" fn mini_curve_display_get_axis_name(
     result
 }
 
+unsafe extern "C" fn project_location_set(
+    plugin: *const clap_plugin,
+    path: *const clap_project_location_element,
+    num_elements: u32,
+) {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return ();
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(21)
+        .cast::<clap_plugin_project_location>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.set) else {
+        return ();
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, path, num_elements) };
+    drop(instance);
+    super::project_location_set(proxy, path, num_elements);
+    result
+}
+
+unsafe extern "C" fn octave_number_set_note60_octave(
+    plugin: *const clap_plugin,
+    octave_number: i8,
+) {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return ();
+    };
+    let instance = proxy.hold();
+    let extension = instance.extension(22).cast::<clap_plugin_octave_number>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) =
+        (unsafe { extension.as_ref() }).and_then(|extension| extension.set_note60_octave)
+    else {
+        return ();
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, octave_number) };
+    drop(instance);
+    super::octave_number_set_note60_octave(proxy, octave_number);
+    result
+}
+
 /// The shell's table of each extension, by its index.
 pub(super) fn table(index: usize) -> *const c_void {
     match index {
@@ -1436,6 +1489,18 @@ pub(super) fn table(index: usize) -> *const c_void {
                 render: Some(mini_curve_display_render),
                 set_observed: Some(mini_curve_display_set_observed),
                 get_axis_name: Some(mini_curve_display_get_axis_name),
+            };
+            (&raw const TABLE).cast()
+        }
+        21 => {
+            static TABLE: clap_plugin_project_location = clap_plugin_project_location {
+                set: Some(project_location_set),
+            };
+            (&raw const TABLE).cast()
+        }
+        22 => {
+            static TABLE: clap_plugin_octave_number = clap_plugin_octave_number {
+                set_note60_octave: Some(octave_number_set_note60_octave),
             };
             (&raw const TABLE).cast()
         }

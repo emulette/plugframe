@@ -5,6 +5,7 @@
 //! The render mode arrives from the host on the main thread, before activation or while active; processing set up
 //! offline renders offline, and from then on each block is taken as offline or not as the mode is when it arrives.
 
+use std::cell::RefCell;
 use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -43,8 +44,10 @@ use crate::gain_reduction::{LastReduction, PluginGainAdjustmentMetering};
 use crate::gui::Gui;
 use crate::mini_curve_display::{Drawn, HostMiniCurveDisplay, PluginMiniCurveDisplay};
 use crate::notices::Waking;
+use crate::octave_number::PluginOctaveNumber;
 use crate::ports;
 use crate::processor::AudioProcessor;
+use crate::project_location::PluginProjectLocation;
 use crate::remote_controls;
 use crate::swap_activation::PluginSwapActivation;
 
@@ -86,6 +89,8 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         }
         builder
             .register::<PluginTrackInfo>()
+            .register::<PluginProjectLocation>()
+            .register::<PluginOctaveNumber>()
             .register::<PluginSwapActivation>();
         if !P::REMOTE_CONTROLS.is_empty() {
             builder.register::<PluginRemoteControls>();
@@ -195,14 +200,15 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             curve_display,
             gui: Gui::default(),
             lives: Rc::new(()),
+            told: RefCell::default(),
         };
         let info = host.info();
-        let mut told = Host::default();
-        told.name = info.name().map(|name| name.to_string_lossy().into_owned());
-        told.version = info
-            .version()
-            .map(|version| version.to_string_lossy().into_owned());
-        panics::caught((), || shared.instance.plugin.set_host(&told));
+        main_thread.tell_host(|told| {
+            told.name = info.name().map(|name| name.to_string_lossy().into_owned());
+            told.version = info
+                .version()
+                .map(|version| version.to_string_lossy().into_owned());
+        });
         main_thread.tell_track();
         Ok(main_thread)
     }
@@ -302,6 +308,21 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) gui: Gui,
     /// What a context the plugin got outside its editor holds weakly, to reach the host no more once this part is gone.
     pub(crate) lives: Rc<()>,
+    /// What the host told of itself, which the plugin is told whole each time the host adds to it.
+    pub(crate) told: RefCell<Host>,
+}
+
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// Notes what the host tells of itself, as `note` writes it, and tells the plugin all the host told.
+    pub(crate) fn tell_host(&self, note: impl FnOnce(&mut Host)) {
+        // A copy, as the plugin may have the host call back while it is told.
+        let told = {
+            let mut told = self.told.borrow_mut();
+            note(&mut told);
+            told.clone()
+        };
+        panics::caught((), || self.shared.instance.plugin.set_host(&told));
+    }
 }
 
 impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {
@@ -407,8 +428,9 @@ mod tests {
     use plugframe::{Automation, HostNotifier, Parameter, Parameters, Range, Setup};
 
     use super::*;
+    use crate::octave_number::{CLAP_EXT_OCTAVE_NUMBER, clap_plugin_octave_number};
     use crate::processor::AudioProcessor;
-    use crate::testing::{BARE_HOST, Passing};
+    use crate::testing::{BARE_HOST, Passing, with_initialized};
 
     const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
         "lookahead",
@@ -613,8 +635,12 @@ mod tests {
         assert_eq!(feature_list::<Field>(), [AUDIO_EFFECT, STEREO, AMBISONIC]);
     }
 
-    /// Notes each host it is told.
-    struct Hosted(std::sync::Mutex<Vec<Host>>);
+    thread_local! {
+        /// The hosts each `Hosted` of the test's thread was told, in order.
+        static HOSTS: RefCell<Vec<Host>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Hosted;
 
     impl plugframe::Plugin for Hosted {
         const NAME: &'static str = "Hosted";
@@ -624,7 +650,7 @@ mod tests {
         type Processor = Passing;
 
         fn new() -> Self {
-            Hosted(std::sync::Mutex::default())
+            Hosted
         }
 
         fn processor(
@@ -636,7 +662,7 @@ mod tests {
         }
 
         fn set_host(&self, host: &Host) {
-            self.0.lock().expect("the test panics").push(host.clone());
+            HOSTS.with_borrow_mut(|hosts| hosts.push(host.clone()));
         }
     }
 
@@ -647,33 +673,38 @@ mod tests {
     }
 
     #[test]
-    fn the_plugin_is_told_the_host_s_name_and_version_as_it_is_made() {
+    fn the_plugin_is_told_the_host_as_it_is_made_and_again_with_middle_c_s_octave() {
         static NAMED: clap_host = clap_host {
             name: c"Bitwig Studio".as_ptr(),
             version: c"6.1.10".as_ptr(),
             ..BARE_HOST
         };
-        let raw = NonNull::from(&NAMED);
-        // SAFETY: the host is a static, valid for the test.
-        let shared = Clap::<Hosted>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
-            .expect("the test panics");
-        // SAFETY: as above.
-        let _main_thread = Clap::<Hosted>::new_main_thread(
-            unsafe { HostMainThreadHandle::from_raw(raw) },
-            &shared,
-        )
-        .expect("the test panics");
-        let told = shared
-            .instance
-            .plugin
-            .0
-            .lock()
-            .expect("the test panics")
-            .clone();
-        let hosts: Vec<_> = told
-            .iter()
-            .map(|host| (host.name.as_deref(), host.version.as_deref()))
+        HOSTS.take();
+        with_initialized::<Hosted, _>(&NAMED, |plugin| {
+            // SAFETY: clack's function of the plugin it made, on the test's thread, its main thread; the id is
+            // nul-terminated, and the table the extension's.
+            let set = unsafe {
+                (*plugin).get_extension.expect("the test panics")(
+                    plugin,
+                    CLAP_EXT_OCTAVE_NUMBER.as_ptr(),
+                )
+                .cast::<clap_plugin_octave_number>()
+                .as_ref()
+            }
+            .and_then(|table| table.set_note60_octave)
+            .expect("every plugin offers the extension");
+            // SAFETY: as above.
+            unsafe { set(plugin, 4) };
+        });
+        let hosts: Vec<_> = HOSTS
+            .take()
+            .into_iter()
+            .map(|host| (host.name, host.version, host.middle_c_octave))
             .collect();
-        assert_eq!(hosts, [(Some("Bitwig Studio"), Some("6.1.10"))]);
+        let told = |octave| {
+            let (name, version) = ("Bitwig Studio".to_owned(), "6.1.10".to_owned());
+            (Some(name), Some(version), octave)
+        };
+        assert_eq!(hosts, [told(None), told(Some(4))]);
     }
 }

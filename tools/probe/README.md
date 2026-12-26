@@ -11,36 +11,36 @@ Listen plays in place of the input (a mono key on every channel, no key as silen
 that carries its stereo auxiliary input, Return, where the host gives one, and the main input otherwise (a mono input on
 both channels), delayed by the lookahead and not changed by the gain; a mono auxiliary output, Gain CV, that carries the
 gain as a control voltage, on from the start in VST3, or with Drive Kind at Reduction how far it lowers the level, as
-Reduction CV; a frequency that changes nothing of the sound, on
-a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values, more than a control
-surface takes, whose text the instance gives, "12 measured" while Measure's latency is measured; a Threshold that
-changes nothing of the sound either, a level along a taper of segments, −∞ at its least and Auto at its most; a Drive
-that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gain or "6.0 dB less", and whose name
-follows it, Reduction for reduction, which the processor tells the host of; a read-only Peak and Gain Reduction, in
-which the processor shows the output's peak and how far the gain lowers it while Show Levels is on; a Phase that changes
-nothing of the sound, whose 360° lies next to 0°; a Snap and a Depth that change nothing of it either, one on every 1.5
-dB, the other with a control that runs from its most to its least; a Macro that moves Fine Steps along with it; a hidden
-Mark, which the editor alone sets; an Echo that repeats the output 50 ms later at half its level, which is its tail; a
-Measure that stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from
-the audio thread, from which it also has the main thread call the probe, which counts the calls; an Offline Wait that
-has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting for its worker
-would; an Offline Fail that has the processor say it could not process each offline block; each parameter in a group of
-its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline Wait, Offline Fail, Macro
-and Show Levels, which share one, Snap and Depth, which are in Range within it, and Lookahead and Low Latency, which
-share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor
-with zoom, resize limits and presets, and a panel of what the instance last saw: the track the host told, the kind of
-the last state taken back, how many of those calls on the main thread came, the sample rate, the latency, whether the
-host processes it as an offline edit, the bypass, how many blocks started over, the layout and the speaker each channel
-feeds, the key, the transport, the musical position, the time signature, the loop, the timecode and the rest a host may
-say of its timeline, a line each, the panel scrolling where it has no room for them. A project keeps the editor's zoom,
-which it opens at; the process mode, the offline edit, the transport, its steady position, the blocks that started over,
-the track, the calls on the main thread and the last state's kind unless a project's, which the bundle tests read; and
-the Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the size that fits
-the screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes
-typing, an input method's included, and logs its text as it changes; its About button opens a window beside the host's,
-its Website button plugframe's web page in the browser, its Play and Stop buttons ask the host to play and stop, its
-Panel button a panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of
-its own in popups outside the editor, with a submenu.
+Reduction CV; a frequency that changes nothing of the sound, on a logarithmic range finer than a control surface's knob
+steps; Fine Steps, 4,097 whole values, more than a control surface takes, whose text the instance gives, "12 measured"
+while Measure's latency is measured; a Threshold that changes nothing of the sound either, a level along a taper of
+segments, −∞ at its least and Auto at its most; a Drive that changes nothing of the sound, whose text reads Drive Kind,
+"+6.0 dB" of gain or "6.0 dB less", and whose name follows it, Reduction for reduction, which the processor tells the
+host of; a read-only Peak and Gain Reduction, in which the processor shows the output's peak and how far the gain lowers
+it while Show Levels is on; a Phase that changes nothing of the sound, whose 360° lies next to 0°; a Snap and a Depth
+that change nothing of it either, one on every 1.5 dB, the other with a control that runs from its most to its least; a
+Macro that moves Fine Steps along with it; a hidden Mark, which the editor alone sets; an Echo that repeats the output
+50 ms later at half its level, which is its tail; a Measure that stands for a measurement the processor makes, adding 32
+samples to the latency and telling the host so from the audio thread, from which it also has the main thread call the
+probe, which counts the calls; an Offline Wait that has each processor's first offline block wait 3 seconds before it is
+processed, as a plugin waiting for its worker would; an Offline Fail that has the processor say it could not process
+each offline block; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
+Drive Kind, Drive, Offline Wait, Offline Fail, Macro and Show Levels, which share one, Snap and Depth, which are in
+Range within it, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both
+processes the clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the
+instance last saw: the track, the host and the project it was told, the kind of the last state taken back, how many of
+those calls on the main thread came, the sample rate, the latency, whether the host processes it as an offline edit, the
+bypass, how many blocks started over, the layout and the speaker each channel feeds, the key, the transport, the musical
+position, the time signature, the loop, the timecode and the rest a host may say of its timeline, a line each, the panel
+scrolling where it has no room for them. A project keeps the editor's zoom, which it opens at; the process mode, the
+offline edit, the transport, its steady position, the blocks that started over, the track, the host, the project, the
+calls on the main thread and the last state's kind unless a project's, which the bundle tests read; and the Name field's
+text, a setting, which the plugin tells the host of as it changes; the editor shows the size that fits the screen and
+asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes typing, an
+input method's included, and logs its text as it changes; its About button opens a window beside the host's, its Website
+button plugframe's web page in the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a
+panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups
+outside the editor, with a submenu.
 
 ## Building
 
@@ -140,7 +140,12 @@ Every host:
 - Instance group (AAX): the log's "track told" and the panel give the instances of a multi-mono insert one number, also
   after the track is renamed, and those of another multi-mono insert another.
 - Host: the probe's panel shows the host's name and version as each format tells them: Logic's bundle identifier and
-  version, Pro Tools' name with its version in it.
+  version, Pro Tools' name with its version in it. In Pro Tools set to Korean, and to each of its two kinds of Chinese,
+  the language is ko-KR, zh-Hans for Simplified and zh-Hant for Traditional. In a CLAP host with the draft
+  `octave-number`, if Bitwig or REAPER has it, middle C is the one the host's piano roll shows.
+- Project: in Pro Tools, the panel's Session is the session's file, and the new one after Save As. In a CLAP host with
+  the draft `project-location`, if Bitwig or REAPER has it, Place in the project names the project, the track and the
+  probe, and follows the probe as it is moved to another track.
 - Main thread: with the editor closed, turn Measure on in the host's own view while the probe plays, then open the
   editor: the panel says one call on the main thread came, and one more each time Measure is switched.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature

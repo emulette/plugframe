@@ -14,7 +14,7 @@ use plugframe::wrapper::{
 use plugframe::{
     Analysis, AuxBus, AuxDirection, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host,
     HostEdits, Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Processor,
-    Role, StateKind, Tail, Track, Transport,
+    Project, Role, StateKind, Tail, Track, Transport,
 };
 
 use crate::midi_maps::MidiMaps;
@@ -83,6 +83,8 @@ pub(crate) trait Glued {
     fn set_track(&self, track: &Track);
     /// Tells the plugin the host it runs in.
     fn set_host(&self, host: &Host);
+    /// Tells the plugin the project the instance is in.
+    fn set_project(&self, project: &Project);
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
     /// now.
     fn set_role(&self, role: Role);
@@ -561,6 +563,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn set_host(&self, host: &Host) {
         self.instance.plugin.set_host(host);
+    }
+
+    fn set_project(&self, project: &Project) {
+        self.instance.plugin.set_project(project);
     }
 
     fn set_role(&self, role: Role) {

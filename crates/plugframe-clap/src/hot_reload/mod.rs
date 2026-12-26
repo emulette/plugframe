@@ -79,14 +79,18 @@ use crate::mini_curve_display::{
     CLAP_MINI_CURVE_DISPLAY_CURVE_CHANGED, clap_host_mini_curve_display,
     clap_plugin_mini_curve_display,
 };
+use crate::octave_number::clap_plugin_octave_number;
+use crate::project_location::{
+    clap_plugin_project_location, clap_project_location_element, elements,
+};
 use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 
 mod extensions;
 
 use extensions::{
     AUDIO_PORTS, AUDIO_PORTS_ACTIVATION, AUDIO_PORTS_CONFIG, CONFIGURABLE_AUDIO_PORTS,
-    EXTENSION_COUNT, GUI, IDS, LATENCY, MINI_CURVE_DISPLAY, NOTE_PORTS, PARAMS, REMOTE_CONTROLS,
-    RENDER, STATE, TAIL, VOICE_INFO,
+    EXTENSION_COUNT, GUI, IDS, LATENCY, MINI_CURVE_DISPLAY, NOTE_PORTS, OCTAVE_NUMBER, PARAMS,
+    PROJECT_LOCATION, REMOTE_CONTROLS, RENDER, STATE, TAIL, VOICE_INFO,
 };
 
 pub use plugframe::wrapper::hot_reload::Shell;
@@ -669,6 +673,10 @@ struct Told {
     configurations: Vec<Configuration>,
     /// The host shows the plugin's curves.
     curves_observed: bool,
+    /// Where in its project the host said the plugin is; none before it said.
+    location: Option<Vec<clap_project_location_element>>,
+    /// The octave number of middle C.
+    octave: Option<i8>,
 }
 
 /// How the host configured the ports.
@@ -1271,6 +1279,20 @@ fn mini_curve_display_set_observed(proxy: &Proxy, observed: bool) {
     proxy.told().curves_observed = observed;
 }
 
+fn project_location_set(
+    proxy: &Proxy,
+    path: *const clap_project_location_element,
+    num_elements: u32,
+) {
+    // SAFETY: the host passes null or `num_elements` elements, for its call.
+    let location = unsafe { elements(path, num_elements) }.to_vec();
+    proxy.told().location = Some(location);
+}
+
+fn octave_number_set_note60_octave(proxy: &Proxy, octave_number: i8) {
+    proxy.told().octave = Some(octave_number);
+}
+
 fn gui_create(proxy: &Proxy, api: *const c_char, floating: bool, created: bool) {
     if created && !api.is_null() {
         proxy.told().gui = Some(GuiTold {
@@ -1765,6 +1787,20 @@ fn tell(new: &Instance, told: &Told) {
             for &(is_input, index, active, sample_size) in &told.ports {
                 set_active(new.plugin, is_input, index, active, sample_size);
             }
+        }
+        if let (Some(octave), Some(set)) = (
+            told.octave,
+            new.extension_ref::<clap_plugin_octave_number>(OCTAVE_NUMBER)
+                .and_then(|octave| octave.set_note60_octave),
+        ) {
+            set(new.plugin, octave);
+        }
+        if let (Some(location), Some(set)) = (
+            &told.location,
+            new.extension_ref::<clap_plugin_project_location>(PROJECT_LOCATION)
+                .and_then(|location| location.set),
+        ) {
+            set(new.plugin, location.as_ptr(), location.len() as u32);
         }
     }
 }

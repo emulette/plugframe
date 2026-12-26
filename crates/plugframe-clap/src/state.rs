@@ -331,6 +331,7 @@ pub(crate) mod tests {
             curve_display: None,
             gui: Gui::default(),
             lives: std::rc::Rc::default(),
+            told: std::cell::RefCell::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();

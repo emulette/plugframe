@@ -15,4 +15,10 @@ pub struct Host {
     pub name: Option<String>,
     /// The host's version, where the format tells it apart from the name.
     pub version: Option<String>,
+    /// The language the host shows itself in, as a BCP 47 tag, as `ko-KR`: from Pro Tools 2024.3 on. The other formats
+    /// tell none, and a plugin asks the system.
+    pub language: Option<String>,
+    /// The octave number the host writes middle C with, MIDI key 60: 3 for C3, 4 for C4, for a plugin's own texts
+    /// (`text::note_with_octave`). From CLAP hosts with the draft extension `octave-number`.
+    pub middle_c_octave: Option<i8>,
 }

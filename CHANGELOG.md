@@ -45,6 +45,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: `Track::instance_group` tells which instances are one multi-mono insert's, by a number they share and no other instance has while they live.
 - `HostNotifier::call_on_main_thread` has the host's main thread call the plugin's `Plugin::on_main_thread`, from any thread, the audio thread too, and with no editor open, with a context that edits the parameters and asks the host as an editor's does; `TestHost::call_main_thread` makes the call in a test.
 - An auxiliary bus may be on from the start in a VST3 host, where it is off until the user routes it (`AuxBus::on_from_start`), and be told a VST3 host as one of control voltages (`AuxBus::control_voltage`), and `Plugin::aux_name` names an auxiliary bus as the plugin runs, which `Notice::AuxNames` tells VST3, CLAP and AU hosts of.
+- A plugin learns more of its host: `Host::language`, the language Pro Tools 2024.3 and later shows itself in, `Host::middle_c_octave`, the octave a CLAP host with the draft extension `octave-number` writes middle C with, and through `Plugin::set_project` a `Project` with the session's file in Pro Tools and the instance's place in the project in CLAP hosts with the draft extension `project-location`; `TestHost::with_project` tells one in a test.
 
 ### Changed
 

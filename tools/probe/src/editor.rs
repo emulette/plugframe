@@ -20,7 +20,7 @@ use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
 use crate::popup_menu::{self, Menu};
-use crate::seen::Seen;
+use crate::seen::{Seen, location_text};
 use crate::{
     BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SOLO,
 };
@@ -466,11 +466,23 @@ fn report(shown: &Shown) -> Vec<String> {
     }
     lines.push(match seen.host() {
         Some(host) => format!(
-            "Host: {}, version {}",
+            "Host: {}, version {}, language {}, middle C {}",
             host.name.as_deref().unwrap_or("no name"),
-            host.version.as_deref().unwrap_or("none")
+            host.version.as_deref().unwrap_or("none"),
+            host.language.as_deref().unwrap_or("none"),
+            host.middle_c_octave
+                .map_or_else(|| "none".to_owned(), |octave| format!("C{octave}"))
         ),
         None => "Host: none told".to_owned(),
+    });
+    let project = seen.project().unwrap_or_default();
+    lines.push(format!(
+        "Session: {}",
+        project.path.as_deref().unwrap_or("none told")
+    ));
+    lines.push(match location_text(&project.location) {
+        text if text.is_empty() => "Place in the project: none told".to_owned(),
+        text => format!("Place in the project: {text}"),
     });
     lines.push(match seen.last_restored() {
         Some(kind) => format!("Last state taken back: {kind:?}"),
