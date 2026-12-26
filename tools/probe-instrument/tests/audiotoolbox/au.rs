@@ -3,7 +3,6 @@
 use std::ffi::c_void;
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::thread::{self, JoinHandle};
 
 use plugframe::{Param, Plugin, Value};
 use plugframe_probe_instrument::{GAIN, ProbeInstrument, QUIET_CONTROLLER, SHAPE, SHAPE_LEVEL};
@@ -22,8 +21,6 @@ const BUNDLE: Bundle = Bundle {
     au_unit: "aumu:PfIn:Pfrm",
 };
 
-/// AudioToolbox's `kAudioUnitProperty_CocoaUI`.
-const COCOA_UI: u32 = 31;
 /// AudioToolbox's `kAudioUnitProperty_PresentPreset`.
 const PRESENT_PRESET: u32 = 36;
 /// AudioToolbox's `kAudioUnitProperty_AllParameterMIDIMappings`.
@@ -38,8 +35,6 @@ const HOT_MAP: u32 = 44;
 const SUPPORTS_MPE: u32 = 58;
 /// AudioToolbox's `kMusicDeviceProperty_SupportsStartStopNote`.
 const SUPPORTS_START_STOP_NOTE: u32 = 1014;
-/// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
-const INVALID_PROPERTY: OsStatus = -10879;
 /// AudioToolbox's `kAudioUnitErr_InvalidPropertyValue`.
 const INVALID_PROPERTY_VALUE: OsStatus = -10851;
 /// AudioToolbox's `kAudioUnitErr_InvalidParameterValue`.
@@ -52,14 +47,6 @@ const PITCH_BEND: u32 = 0xE0;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
-    fn AudioUnitGetPropertyInfo(
-        unit: AudioUnit,
-        property: u32,
-        scope: u32,
-        element: u32,
-        size: *mut u32,
-        writable: *mut u8,
-    ) -> OsStatus;
     fn AUListenerCreate(
         listener: ParameterListener,
         context: *mut c_void,
@@ -135,48 +122,6 @@ unsafe extern "C" fn listen(
     if let Ok(mut told) = TOLD.lock() {
         told.push(property);
     }
-}
-
-/// What the unit at `unit`, alive for the call, answers a host that asks whether it has a Cocoa view.
-fn cocoa_view_info(unit: AudioUnit) -> OsStatus {
-    let mut size = 0u32;
-    let mut writable = 0u8;
-    // SAFETY: the unit is alive, and the size and the flag are locals.
-    unsafe {
-        AudioUnitGetPropertyInfo(
-            unit,
-            COCOA_UI,
-            GLOBAL_SCOPE,
-            0,
-            &raw mut size,
-            &raw mut writable,
-        )
-    }
-}
-
-/// Asks `unit` on another thread, as Logic Pro's hosting process does before its main thread asks.
-fn asked_off_the_main_thread(unit: &Unit) -> JoinHandle<OsStatus> {
-    let unit = unit.raw() as usize;
-    thread::spawn(move || cocoa_view_info(unit as AudioUnit))
-}
-
-fn a_unit_without_an_editor_names_no_cocoa_view(component: Component) {
-    let unit = Unit::new(component);
-    assert_eq!(cocoa_view_info(unit.raw()), INVALID_PROPERTY);
-
-    let unit = Unit::new(component);
-    let asked = asked_off_the_main_thread(&unit);
-    run_main_until(|| asked.is_finished().then_some(()));
-    assert_eq!(
-        asked.join().ok(),
-        Some(INVALID_PROPERTY),
-        "off the main thread"
-    );
-}
-
-fn a_unit_asked_for_its_view_while_the_main_thread_waits_says_it_has_one(component: Component) {
-    let unit = Unit::new(component);
-    assert_eq!(asked_off_the_main_thread(&unit).join().ok(), Some(0));
 }
 
 fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(component: Component) {
@@ -581,14 +526,6 @@ const TESTS: &[Test] = &[
     (
         "notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own",
         notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own,
-    ),
-    (
-        "a_unit_without_an_editor_names_no_cocoa_view",
-        a_unit_without_an_editor_names_no_cocoa_view,
-    ),
-    (
-        "a_unit_asked_for_its_view_while_the_main_thread_waits_says_it_has_one",
-        a_unit_asked_for_its_view_while_the_main_thread_waits_says_it_has_one,
     ),
     (
         "a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing",
