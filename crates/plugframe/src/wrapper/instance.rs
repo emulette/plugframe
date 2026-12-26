@@ -12,7 +12,7 @@ use crate::bypass::{Bypassable, ResetRequest};
 use crate::curve::{self, CurveKind};
 use crate::editor::{EditorContext, HostEdits};
 use crate::edits::{self, ParameterEdits};
-use crate::errors;
+use crate::errors::{NotSetUp, StateNotRestored};
 use crate::hashes::Hashes;
 use crate::layout::{self, Buses, Layout};
 use crate::meter;
@@ -441,9 +441,7 @@ impl<P: Plugin> Instance<P> {
     /// was last told then stays as it was.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
         let prepared = self.prepared();
-        let setup = prepared
-            .setup()
-            .ok_or("processing was not set up before it was activated")?;
+        let setup = prepared.setup().ok_or(NotSetUp)?;
         let buses = prepared.bus.buses;
         // The processor and its latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
@@ -559,6 +557,10 @@ impl<P: Plugin> Instance<P> {
     /// then has the plugin take its own part back, which may fail after the parameters took theirs. Bytes that are not
     /// a state plugframe saved nor one the plugin adopts (`adopt_state`), or that `check_state` refuses, change nothing.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
+        let nothing = |error: StateNotRestored| {
+            log::warn!("{error}");
+            Restored::Nothing(error.into_cause())
+        };
         let decoded = state::decode(bytes).or_else(|error| {
             if error != StateError::NotPlugframe {
                 return Err(error);
@@ -570,26 +572,17 @@ impl<P: Plugin> Instance<P> {
         });
         let saved = match decoded {
             Ok(saved) => saved,
-            Err(error) => {
-                log::warn!("{}: {error}", errors::STATE_NOT_RESTORED);
-                return Restored::Nothing(error.into());
-            }
+            Err(error) => return nothing(StateNotRestored::Unread(error.into())),
         };
         let plugin = match self.plugin_bytes(&saved, kind) {
             Ok(plugin) => plugin,
-            Err(error) => {
-                let prefix = if error.is::<StateError>() {
-                    errors::STATE_NOT_RESTORED
-                } else {
-                    "the plugin could not take its state from an older version, which was not restored"
-                };
-                log::warn!("{prefix}: {error}");
-                return Restored::Nothing(error);
+            Err(error) if error.is::<StateError>() => {
+                return nothing(StateNotRestored::Unread(error));
             }
+            Err(error) => return nothing(StateNotRestored::NotMigrated(error)),
         };
         if let Err(error) = self.plugin.check_state(&plugin, kind) {
-            log::warn!("the plugin refused the state, which was not restored: {error}");
-            return Restored::Nothing(error);
+            return nothing(StateNotRestored::Refused(error));
         }
         for (index, _) in state::kept(&self.parameters, kind) {
             self.edits.supersede(index);
