@@ -56,6 +56,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Function::EqualizerBypass` and `Function::DynamicsBypass`: the switches that take the plugin's equalizer or its dynamics out, which control surfaces have a button for in AAX and which list the plugin in that category too.
 - `Plugin::equalizer_band`, with `EqualizerBand`, `BandKind` and `BandState`: the kind of an equalizer's band and whether it is in, which AAX control surfaces show by their lamps.
 - `Plugin::noise_floor` and `Notice::NoiseFloor`: the level of the noise the plugin makes by itself, below which Pro Tools' Dynamic Plug-In Processing takes a track as silent and rests its plugins.
+- AAX: the host is told the least size of the plugin's window, the editor's resize limits' or its size without any.
 
 ### Changed
 

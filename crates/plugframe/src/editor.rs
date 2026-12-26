@@ -579,7 +579,8 @@ pub trait Editor {
     fn size(&self) -> (f64, f64);
 
     /// How far a host may resize the editor by its window's edges; `None`, by default, for an editor that sets its own
-    /// size. VST3 and CLAP hosts take them; AU and AAX hosts do not resize an editor.
+    /// size. VST3 and CLAP hosts take them; AU and AAX hosts do not resize an editor, and an AAX host is told the least
+    /// size alone.
     fn resize_limits(&self) -> Option<ResizeLimits> {
         None
     }

@@ -76,6 +76,19 @@ AAX_Result PF_AAX_GUI::GetViewSize(AAX_Point* oViewSize) const
 	return AAX_SUCCESS;
 }
 
+AAX_Result PF_AAX_GUI::GetMinimumViewSize(AAX_Point* oMinimumViewSize) const
+{
+	const PfPlugin* const plugin = Plugin();
+	if (!plugin)
+		return AAX_ERROR_NULL_OBJECT;
+	// While the editor opens, the instance is not to be asked, as for the view's size.
+	const PfSize least = mLeastSize ? *mLeastSize : plugframe_editor_least_size(plugin);
+	if (least.width <= 0 || least.height <= 0)
+		return GetViewSize(oMinimumViewSize);
+	*oMinimumViewSize = ToPoint(least);
+	return AAX_SUCCESS;
+}
+
 void PF_AAX_GUI::CreateViewContents()
 {
 	// The editor's contents are made when it opens in a view container.
@@ -94,7 +107,9 @@ void PF_AAX_GUI::CreateViewContainer()
 	const bool scaled = GetViewContainer()->GetScalingFactor(&scale) == AAX_SUCCESS && IsScale(scale);
 	mScale = scaled ? scale : 1.0;
 	mSize = plugframe_editor_size(plugin);
+	mLeastSize = plugframe_editor_least_size(plugin);
 	mEditor = plugframe_editor_open(plugin, parent, PfEditorHost{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse });
+	mLeastSize.reset();
 	if (!mEditor)
 	{
 		mSize.reset();

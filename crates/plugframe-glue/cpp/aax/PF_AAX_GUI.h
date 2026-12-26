@@ -22,6 +22,8 @@ public:
 	PF_AAX_GUI& operator=(const PF_AAX_GUI&) = delete;
 
 	AAX_Result GetViewSize(AAX_Point* oViewSize) const AAX_OVERRIDE;
+	/// The editor's least size by its resize limits, or the size it has where it has none.
+	AAX_Result GetMinimumViewSize(AAX_Point* oMinimumViewSize) const AAX_OVERRIDE;
 	/// The view moved to a screen of another scale: the editor draws at it and asks for its size again.
 	AAX_Result UpdateScalingFactor(IACFUnknown* inViewContainer, float inScalingFactor) AAX_OVERRIDE;
 	/// The texts the manifest gives the AudioSuite window: its buttons' labels and what a rendered clip's name ends in.
@@ -49,4 +51,6 @@ private:
 	double mScale;
 	/// The size the editor has, or is asking for, from its opening until it is closed; none otherwise.
 	std::optional<PfSize> mSize;
+	/// The editor's least size as it began to open, while it opens; none otherwise.
+	std::optional<PfSize> mLeastSize;
 };

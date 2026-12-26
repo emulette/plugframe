@@ -94,6 +94,31 @@ pub(super) unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -
     })
 }
 
+/// The least size the plugin's editor takes as it is resized, at its aspect ratio where it keeps one; zero for one
+/// without resize limits, which has the size it sets, and for a plugin without an editor. Not called while the editor
+/// opens.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_editor_least_size(plugin: *const PfPlugin) -> PfSize {
+    let none = PfSize {
+        width: 0.0,
+        height: 0.0,
+    };
+    panics::caught(none, || {
+        // SAFETY: the caller passes a live instance.
+        let limits = unsafe { &*plugin }.with_editor(|editor| editor.resize_limits());
+        let Some(limits) = limits.flatten() else {
+            return none;
+        };
+        let (width, height) = limits.min();
+        let (width, height) = limits.constrain(width, height);
+        PfSize { width, height }
+    })
+}
+
 /// Opens the plugin's editor in the host's view `parent`; it reaches the glue's host through `host`. The editor, for the
 /// glue to close with `plugframe_editor_close`, or null for a plugin without one or one that did not open.
 ///
@@ -390,7 +415,7 @@ mod tests {
 
     use plugframe::{
         Editor, EditorContext, HostNotifier, OpenEditor, Param, Parameter, ParameterEdits,
-        Parameters, Plugin, PluginError, Range, Setup,
+        Parameters, Plugin, PluginError, Range, ResizeLimits, Setup,
     };
 
     use super::*;
@@ -546,6 +571,10 @@ mod tests {
             (300.0, 200.0)
         }
 
+        fn resize_limits(&self) -> Option<ResizeLimits> {
+            ResizeLimits::new((200.0, 100.0), (800.0, 600.0))?.with_aspect_ratio(4, 3)
+        }
+
         fn open(
             &mut self,
             _parent: ParentWindow,
@@ -646,6 +675,21 @@ mod tests {
             plugframe_free(plugin);
         }
         assert_eq!(ASKED.get(), Some((600.0, 400.0)));
+    }
+
+    #[test]
+    fn an_editor_s_least_size_is_its_limits_and_none_without_them() {
+        // SAFETY: the format is a nul-terminated string; each instance is freed once, after its last use.
+        unsafe {
+            let limited = new::<Resizing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let size = plugframe_editor_least_size(limited);
+            // The least width at the ratio, higher than the least height.
+            assert_eq!((size.width, size.height), (200.0, 150.0));
+            plugframe_free(limited);
+            let none = new::<Connected>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert_eq!(plugframe_editor_least_size(none).width, 0.0);
+            plugframe_free(none);
+        }
     }
 
     #[test]

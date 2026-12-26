@@ -205,6 +205,8 @@ Pro Tools (AAX, Pro Tools Developer):
 - Mouse: on the gain's slider in the editor, ⌃⌥⌘-click opens Pro Tools' menu that enables the gain's automation, and
   ⌃⌘-click shows the gain's automation on the track in the Edit window; neither moves the gain, and an Avid plug-in's
   control does the same. Between the controls neither does anything.
+- Least window: on a display too small for the editor at 200%, note whether Pro Tools keeps the window at the editor's
+  least size or more, which it need not.
 - Curve: the probe is listed under EQ. With the Mix window's EQ Curve view shown, the gain at +12 dB draws a bell at the
   Frequency parameter's place, which follows the two as the editor, the automation and a control surface move them,
   stopped as well as playing, and is flat at 0 dB.
