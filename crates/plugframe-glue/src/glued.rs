@@ -546,7 +546,7 @@ impl<P: Plugin> Glued for Glue<P> {
             })
             .flatten();
         if held.is_none() {
-            parameters.set_normalized(index, normalized);
+            wrapper::set_by_host(parameters, index, normalized);
         }
     }
 
@@ -749,9 +749,16 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn curve_values(&self, kind: CurveKind, inputs: &[f32], values: &mut [f32]) -> bool {
-        self.curved
-            .as_ref()
-            .is_some_and(|parameters| self.instance.curve_values(kind, parameters, inputs, values))
+        let Some(curved) = &self.curved else {
+            return false;
+        };
+        // A host has none of the hidden ones to give (`set_curve_parameter`).
+        for (index, parameter) in P::PARAMETERS.iter().enumerate() {
+            if parameter.is_hidden() {
+                curved.set_normalized(index, self.instance.parameters.normalized(index));
+            }
+        }
+        self.instance.curve_values(kind, curved, inputs, values)
     }
 
     fn latency(&self) -> u32 {

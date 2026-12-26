@@ -3,7 +3,7 @@
 use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
     DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, GAIN_REDUCTION,
-    KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT,
+    KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MARK, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT,
     OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord,
     THRESHOLD, echo_samples,
 };
@@ -976,6 +976,27 @@ pub fn a_read_only_parameter_shows_the_host_what_the_processor_measured(format: 
             "{} is {value:?}, not {expected}",
             parameter.id()
         );
+    }
+}
+
+pub fn a_hidden_parameter_is_not_the_host_s_to_show_or_set(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let id = u64::from(parameter(MARK.index()).numeric_id());
+    let listed = plugin
+        .chain
+        .parameters(0)
+        .expect("plughost loads the plugin")
+        .into_iter()
+        .find(|(info, _)| info.id == id);
+    match format {
+        #[cfg(target_os = "macos")]
+        Format::Au => assert!(listed.is_none(), "{listed:?}"),
+        Format::Vst3 | Format::Clap => {
+            let (info, value) = listed.expect("the host reads the parameter's flags");
+            assert!(info.flags.hidden && info.flags.read_only);
+            assert!(!info.flags.automatable);
+            assert_eq!(value, Some(0.0));
+        }
     }
 }
 

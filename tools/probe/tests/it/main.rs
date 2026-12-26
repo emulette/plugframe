@@ -150,6 +150,10 @@ const TESTS: &[Test] = &[
         probe::a_read_only_parameter_shows_the_host_what_the_processor_measured,
     ),
     (
+        "a_hidden_parameter_is_not_the_host_s_to_show_or_set",
+        probe::a_hidden_parameter_is_not_the_host_s_to_show_or_set,
+    ),
+    (
         "a_vst3_host_finds_parameters_by_their_functions",
         probe::a_vst3_host_finds_parameters_by_their_functions,
     ),

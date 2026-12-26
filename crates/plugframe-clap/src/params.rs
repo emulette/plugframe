@@ -138,6 +138,12 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         if parameter.is_read_only() {
             flags |= ParamInfoFlags::IS_READONLY;
         }
+        if parameter.is_hidden() {
+            flags |= ParamInfoFlags::IS_HIDDEN | ParamInfoFlags::IS_READONLY;
+        }
+        if parameter.is_wrapping() {
+            flags |= ParamInfoFlags::IS_PERIODIC;
+        }
         let (min, max) = parameter.bounds();
         info.set(&ParamInfo {
             id: ClapId::new(parameter.numeric_id()),
@@ -186,7 +192,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         // Inactive, nothing is modulated: activation starts every amount at 0.
         take_changes(input, self.shared, |index, _, taken| {
             if let Taken::Value(normalized) = taken {
-                parameters.set_normalized(index, normalized);
+                wrapper::set_by_host(parameters, index, normalized);
             }
         });
         self.shared.edits.send(output, self.shared.host);
@@ -239,8 +245,9 @@ impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
 #[cfg(test)]
 mod tests {
     use clap_sys::ext::params::{
-        CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_READONLY, clap_param_info,
-        clap_param_info_flags, clap_plugin_params,
+        CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_PERIODIC,
+        CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED, clap_param_info, clap_param_info_flags,
+        clap_plugin_params,
     };
 
     use crate::ClapPlugin;
@@ -273,7 +280,12 @@ mod tests {
     fn a_parameter_s_flags_say_what_a_host_may_do_with_it() {
         assert_eq!(
             flags::<Metering>(),
-            [CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_READONLY]
+            [
+                CLAP_PARAM_IS_AUTOMATABLE,
+                CLAP_PARAM_IS_READONLY,
+                CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_PERIODIC,
+                CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_READONLY,
+            ]
         );
     }
 }

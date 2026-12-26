@@ -5,7 +5,7 @@ use plugframe::wrapper::Shown;
 use plugframe::{Parameter, Parameters};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
-    kCanAutomate, kIsBypass, kIsList, kIsReadOnly,
+    kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsReadOnly, kIsWrapAround,
 };
 use vst3::Steinberg::Vst::{
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParamID, ParameterInfo,
@@ -49,6 +49,12 @@ pub(crate) fn info(
     }
     if parameter.is_read_only() {
         flags |= kIsReadOnly;
+    }
+    if parameter.is_hidden() {
+        flags |= kIsHidden | kIsReadOnly;
+    }
+    if parameter.is_wrapping() {
+        flags |= kIsWrapAround;
     }
     info.flags = flags;
 }
@@ -205,9 +211,11 @@ mod tests {
         }
     }
 
-    const METERED: [Parameter; 2] = [
+    const METERED: [Parameter; 4] = [
         Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.0),
         Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 2.0 }, 0.0).read_only(),
+        Parameter::new("angle", "Angle", Range::Steps { min: 0, max: 359 }, 0.0).wrapping(),
+        Parameter::new("own", "Own", Range::Linear { min: 0.0, max: 1.0 }, 0.0).hidden(),
     ];
     const LEVEL: Param<f64> = Param::new(&METERED, 1);
 
@@ -245,15 +253,30 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_s_flags_say_what_a_host_may_do_with_it() {
+        let component = Component::<Metering>::new();
+        let flags = [0, 1, 2, 3].map(|index| {
+            // SAFETY: `ParameterInfo` is plain data, valid zeroed, and lives for the call.
+            unsafe {
+                let mut info: ParameterInfo = std::mem::zeroed();
+                assert_eq!(component.getParameterInfo(index, &mut info), kResultOk);
+                info.flags
+            }
+        });
+        assert_eq!(
+            flags,
+            [
+                kCanAutomate,
+                kIsReadOnly,
+                kCanAutomate | kIsWrapAround,
+                kIsHidden | kIsReadOnly
+            ]
+        );
+    }
+
+    #[test]
     fn a_read_only_parameter_is_given_as_an_output_change_once_the_processor_changed_it() {
         let component = Component::<Metering>::new();
-        // SAFETY: `ParameterInfo` is plain data, valid zeroed, and lives for the call.
-        let info = unsafe {
-            let mut info: ParameterInfo = std::mem::zeroed();
-            assert_eq!(component.getParameterInfo(1, &mut info), kResultOk);
-            info
-        };
-        assert_eq!(info.flags, kIsReadOnly);
         let mut setup = ProcessSetup {
             processMode: enums::as_i32(ProcessModes_::kRealtime),
             symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),

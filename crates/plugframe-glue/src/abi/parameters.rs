@@ -23,6 +23,10 @@ pub const PF_LABEL_SHORT_NAME: u32 = 3;
 
 /// A bit of `PfParameterInfo::flags`: hosts only read it. A format whose hosts have no such parameter leaves it out.
 pub const PF_PARAMETER_READ_ONLY: u32 = 1;
+/// A bit of `PfParameterInfo::flags`: the plugin's own, which the glue leaves out of its host's parameters.
+pub const PF_PARAMETER_HIDDEN: u32 = 2;
+/// A bit of `PfParameterInfo::flags`: its most value lies next to its least.
+pub const PF_PARAMETER_WRAPPING: u32 = 4;
 
 /// A parameter as the glue describes it to its host.
 #[repr(C)]
@@ -126,10 +130,14 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
 
 /// `PfParameterInfo::flags` of `parameter`.
 fn flags(parameter: &Parameter) -> u32 {
-    [(parameter.is_read_only(), PF_PARAMETER_READ_ONLY)]
-        .into_iter()
-        .filter(|&(is, _)| is)
-        .fold(0, |flags, (_, flag)| flags | flag)
+    [
+        (parameter.is_read_only(), PF_PARAMETER_READ_ONLY),
+        (parameter.is_hidden(), PF_PARAMETER_HIDDEN),
+        (parameter.is_wrapping(), PF_PARAMETER_WRAPPING),
+    ]
+    .into_iter()
+    .filter(|&(is, _)| is)
+    .fold(0, |flags, (_, flag)| flags | flag)
 }
 
 /// What `plugframe_parameter_info` gives past the last parameter.
@@ -511,7 +519,7 @@ pub(super) unsafe extern "C" fn plugframe_set_normalized(
             return false;
         }
         let current = parameters.normalized(index as usize);
-        parameters.set_normalized(index as usize, from_aax_host(value, current));
+        wrapper::set_by_host(parameters, index as usize, from_aax_host(value, current));
         check_latency && glued.changes_latency(index as usize) && glued.update_latency()
     })
 }

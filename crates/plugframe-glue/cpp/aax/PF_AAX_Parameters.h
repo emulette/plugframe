@@ -79,6 +79,10 @@ public:
 	AAX_Result GetParameterNameOfLength(AAX_CParamID iParameterID, AAX_IString* oName,
 	                                    int32_t iNameLength) const AAX_OVERRIDE;
 
+	/// Whether a control surface's control of the parameter turns on past its ends, which a wrapping parameter's does
+	/// both ways.
+	AAX_Result GetParameterValueInfo(AAX_CParamID iParameterID, int32_t iSelector, int32_t* oValue) const AAX_OVERRIDE;
+
 	/// A parameter's name and short name, the short name empty where there is none of its own.
 	using Names = std::pair<std::string, std::string>;
 

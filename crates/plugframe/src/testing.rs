@@ -60,6 +60,7 @@ mod measure;
 
 use crate::wrapper::{
     Active, HostBuffers, Instance, MAX_AUX, MAX_CHANNELS, Processing, Restored, process_host,
+    set_by_host,
 };
 pub use measure::{
     BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
@@ -438,7 +439,7 @@ impl<P: Plugin> TestHost<P> {
                 active.change_at(&self.instance.parameters, index, frame, normalized);
             }
             None => {
-                self.instance.parameters.set_normalized(index, normalized);
+                set_by_host(&self.instance.parameters, index, normalized);
             }
         }
     }
@@ -1387,11 +1388,13 @@ mod tests {
         assert_eq!(host.parameters().value(GAIN), 1.0);
     }
 
-    const LEVEL_AND_GAIN: [Parameter; 2] = [
+    const LEVEL_AND_GAIN: [Parameter; 3] = [
         Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 1.0 }, 0.0).read_only(),
         Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.0),
+        Parameter::new("view", "View", Range::Linear { min: 0.0, max: 1.0 }, 0.0).hidden(),
     ];
     const LEVEL: Param<f64> = Param::new(&LEVEL_AND_GAIN, 0);
+    const VIEW: Param<f64> = Param::new(&LEVEL_AND_GAIN, 2);
 
     /// Shows the first sample of each block, and what the block then reads, in its first two samples.
     struct Showing;
@@ -1452,6 +1455,40 @@ mod tests {
         context.apply_settings(&context.settings());
         assert_eq!(host.parameters().value(LEVEL), 0.5);
         assert_eq!(recording.take(), []);
+    }
+
+    #[test]
+    fn a_hidden_parameter_is_the_editor_s_a_preset_s_and_a_state_s_and_not_the_host_s() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Showing>::new()
+            .with_layout(Layout::Mono)
+            .with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        host.change_at(VIEW, 0, 1.0);
+        host.activate(48_000.0, 4, ProcessMode::Realtime)
+            .expect("the processor is made");
+        host.change_at(VIEW, 0, 1.0);
+        host.change_at(VIEW, 2, 1.0);
+        host.process(&mut [&mut [0.0; 4]], Transport::default());
+        assert_eq!(host.parameters().value(VIEW), 0.0);
+        let saved = host.save(StateKind::Project);
+        let context = host.editor_context();
+        context.begin(VIEW);
+        context.set_value(VIEW, 0.5);
+        assert_eq!(host.parameters().value(VIEW), 0.5);
+        assert_eq!(host.take_notices(), []);
+        context.end(VIEW);
+        assert_eq!(host.take_notices(), [Notice::State]);
+        assert!(!context.open_host_menu(VIEW, 0.0, 0.0));
+        assert!(!host.state_matches(&saved, StateKind::Project));
+        assert_eq!(recording.take(), []);
+        context.apply_preset(&Preset::new("wide", "Wide", &[("view", 1.0)]));
+        assert_eq!(host.parameters().value(VIEW), 1.0);
+        assert_eq!(host.take_notices(), [Notice::State]);
+        let told = recording.take();
+        assert!(!told.contains(&HostEdit::Begin(VIEW.index())), "{told:?}");
+        host.restore(&saved, StateKind::Project)
+            .expect("the state is the plugin's");
+        assert_eq!(host.parameters().value(VIEW), 0.0);
     }
 
     #[test]

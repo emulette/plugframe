@@ -14,6 +14,7 @@ use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
 use crate::bypass::{Bypassable, spans};
+use crate::wrapper::set_by_host;
 
 /// A host block's audio by the pointers to its channels, as VST3 hosts and the C++ glue give it.
 #[derive(Clone, Copy, Default)]
@@ -415,13 +416,13 @@ impl<T: Processor> AudioSlot<T> {
     /// thread makes, never keeps a block from being processed. Allocates nothing.
     pub fn change_at(&self, parameters: &Parameters, index: usize, frame: usize, normalized: f64) {
         if frame == 0 {
-            parameters.set_normalized(index, normalized);
+            set_by_host(parameters, index, normalized);
         } else if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.change_at(parameters, index, frame, normalized);
         } else {
-            parameters.set_normalized(index, normalized);
+            set_by_host(parameters, index, normalized);
         }
     }
 

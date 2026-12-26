@@ -400,6 +400,17 @@ AAX_Result PF_AAX_Parameters::GetParameterNameOfLength(AAX_CParamID iParameterID
 	return AAX_CMonolithicParameters::GetParameterNameOfLength(iParameterID, oName, iNameLength);
 }
 
+AAX_Result PF_AAX_Parameters::GetParameterValueInfo(AAX_CParamID iParameterID, int32_t iSelector,
+                                                    int32_t* oValue) const
+{
+	const int index = IndexOf(iParameterID);
+	if (iSelector != AAX_ePageTable_WraparoundMode || !oValue || index < 0)
+		return AAX_CMonolithicParameters::GetParameterValueInfo(iParameterID, iSelector, oValue);
+	const PfParameterInfo info = plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index));
+	*oValue = (info.flags & PF_PARAMETER_WRAPPING) != 0 ? AAX_eWraparoundMode_LeftRight : AAX_eWraparoundMode_None;
+	return AAX_SUCCESS;
+}
+
 AAX_Result PF_AAX_Parameters::GetNumberOfChanges(int32_t* oNumChanges) const
 {
 	const AAX_Result result = AAX_CMonolithicParameters::GetNumberOfChanges(oNumChanges);

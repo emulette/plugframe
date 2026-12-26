@@ -59,6 +59,10 @@ struct PfTransport {
 /// A bit of PfParameterInfo's flags: hosts only read the parameter. A format whose hosts have no such parameter leaves
 /// it out.
 const uint32_t PF_PARAMETER_READ_ONLY = 1;
+/// A bit of PfParameterInfo's flags: the plugin's own parameter, which the glue leaves out of its host's.
+const uint32_t PF_PARAMETER_HIDDEN = 2;
+/// A bit of PfParameterInfo's flags: the parameter's most value lies next to its least.
+const uint32_t PF_PARAMETER_WRAPPING = 4;
 
 /// A parameter as the glue describes it to its host.
 struct PfParameterInfo {

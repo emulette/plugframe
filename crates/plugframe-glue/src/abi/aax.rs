@@ -93,7 +93,7 @@ pub(super) unsafe extern "C" fn plugframe_aax_pages(
 
 /// Whether an AAX host has `parameter`, as `PF_AAX_HasParameter` says of its flags.
 fn has(parameter: &Parameter) -> bool {
-    !parameter.is_read_only()
+    !parameter.is_read_only() && !parameter.is_hidden()
 }
 
 /// Each parameter's slot on pages of `size`, from each one's group as `Parameters::group` numbers it, then the
@@ -193,7 +193,7 @@ mod tests {
         }
     }
 
-    /// A plugin whose second parameter, alone in its group, an AAX host does not have.
+    /// A plugin of which an AAX host does not have the second parameter, alone in its group, and the third.
     struct Showing;
 
     const fn level(id: &'static str) -> Parameter {
@@ -211,6 +211,7 @@ mod tests {
         const PARAMETERS: &'static [Parameter] = &[
             level("input"),
             level("shown").read_only().with_group("Shown"),
+            level("own").hidden(),
             level("output").with_group("Output"),
         ];
         type Processor = Passing;
@@ -232,10 +233,10 @@ mod tests {
     fn a_parameter_the_host_does_not_have_takes_no_slot_and_leaves_no_page_empty() {
         // SAFETY: the format is a nul-terminated string.
         let plugin = unsafe { new::<Showing>(c"test".as_ptr(), PF_KIND_EFFECT) };
-        let mut slots = [0; 4];
+        let mut slots = [0; 5];
         // SAFETY: the instance is live, and `slots` holds as many slots as passed.
-        let pages = unsafe { plugframe_aax_pages(plugin, 5, slots.as_mut_ptr(), 4) };
-        assert_eq!((pages, slots), (3, [0, PF_NO_SLOT, 5, 10]));
+        let pages = unsafe { plugframe_aax_pages(plugin, 5, slots.as_mut_ptr(), 5) };
+        assert_eq!((pages, slots), (3, [0, PF_NO_SLOT, PF_NO_SLOT, 5, 10]));
         // SAFETY: the instance is live, freed once.
         unsafe { plugframe_free(plugin) };
     }

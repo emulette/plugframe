@@ -392,13 +392,12 @@ public:
 		if (mSendsMIDI)
 			mPackets.assign(cPF_PacketListWords, 0);
 		const UInt32 count = plugframe_parameter_count(mPlugin);
-		mIds.reserve(count);
+		mParameters.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
 		{
 			const PfParameterInfo info = plugframe_parameter_info(mPlugin, index);
-			mIds.push_back(info.id);
-			// The element holds what a host sets and a state saves, which a read-only parameter's value is not.
-			if (IsReadOnly(index))
+			mParameters.emplace_back(info.id, info.flags);
+			if (!IsHosts(index))
 				continue;
 			this->Globals()->SetParameter(info.id,
 			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
@@ -584,9 +583,15 @@ public:
 	{
 		if (inScope != kAudioUnitScope_Global)
 			return Base::GetParameterList(inScope, outParameterList, outNumParameters);
-		outNumParameters = static_cast<UInt32>(mIds.size());
-		if (outParameterList)
-			std::copy(mIds.begin(), mIds.end(), outParameterList);
+		outNumParameters = 0;
+		for (const auto& [id, flags] : mParameters)
+		{
+			if ((flags & PF_PARAMETER_HIDDEN) != 0)
+				continue;
+			if (outParameterList)
+				outParameterList[outNumParameters] = id;
+			outNumParameters++;
+		}
 		return noErr;
 	}
 
@@ -667,7 +672,7 @@ public:
 	                      AudioUnitParameterValue& outValue) AUSDK_RTSAFE override
 	{
 		const int index = IndexOf(inScope, inID);
-		if (index < 0 || inElement != 0 || !IsReadOnly(static_cast<uint32_t>(index)))
+		if (index < 0 || inElement != 0 || IsHosts(static_cast<uint32_t>(index)))
 			return Base::GetParameter(inID, inScope, inElement, outValue);
 		outValue =
 			static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index)));
@@ -679,7 +684,7 @@ public:
 	                      AudioUnitParameterValue inValue, UInt32 inBufferOffsetInFrames) override
 	{
 		const int index = IndexOf(inScope, inID);
-		if (index >= 0 && IsReadOnly(static_cast<uint32_t>(index)))
+		if ((index >= 0 && !IsHosts(static_cast<uint32_t>(index))) || IsHidden(inScope, inID))
 			return kAudioUnitErr_InvalidParameter;
 		const OSStatus result = Base::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
 		if (result == noErr && index >= 0 &&
@@ -1612,15 +1617,16 @@ private:
 	/// host's listeners of each when notify, and has the latency checked.
 	void TakeValues(bool notify)
 	{
-		for (size_t index = 0; index < mIds.size(); index++)
+		for (size_t index = 0; index < mParameters.size(); index++)
 		{
-			if (IsReadOnly(static_cast<uint32_t>(index)))
+			if (!IsHosts(static_cast<uint32_t>(index)))
 				continue;
-			this->Globals()->SetParameter(mIds[index], static_cast<AudioUnitParameterValue>(plugframe_parameter_value(
-														   mPlugin, static_cast<uint32_t>(index))));
+			const AudioUnitParameterID id = mParameters[index].first;
+			this->Globals()->SetParameter(id, static_cast<AudioUnitParameterValue>(
+												  plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index))));
 			if (notify)
 			{
-				const AudioUnitParameter parameter{ this->GetComponentInstance(), mIds[index], kAudioUnitScope_Global, 0 };
+				const AudioUnitParameter parameter{ this->GetComponentInstance(), id, kAudioUnitScope_Global, 0 };
 				AUParameterListenerNotify(nullptr, nullptr, &parameter);
 			}
 		}
@@ -1698,8 +1704,9 @@ private:
 			// The property's element is the parameter whose values' texts changed. The parameters' info does not tell
 			// of them: the v2 bridge keeps its tree while the info reads the same.
 			if ((taken & PF_NOTICE_PARAMETER_TEXTS) != 0)
-				for (const AudioUnitParameterID id : mIds)
-					changed.emplace_back(kAudioUnitProperty_ParameterValueStrings, id);
+				for (const auto& [id, flags] : mParameters)
+					if ((flags & PF_PARAMETER_HIDDEN) == 0)
+						changed.emplace_back(kAudioUnitProperty_ParameterValueStrings, id);
 			// Logic Pro hears of a changed state only as the present preset changing, and takes the values of a
 			// gesture under way when it does as a preset's, recording none of them: the state waits for the
 			// gestures to end.
@@ -1849,21 +1856,31 @@ private:
 		                 [](void* context) { plugframe_free(static_cast<PfPlugin*>(context)); });
 	}
 
-	/// The index of the parameter with id, in the global scope; -1 for none.
+	/// The index of the host's parameter with id, in the global scope; -1 for none, as for a hidden one.
 	int IndexOf(AudioUnitScope scope, AudioUnitParameterID id) const
 	{
 		if (scope != kAudioUnitScope_Global)
 			return -1;
-		for (size_t index = 0; index < mIds.size(); index++)
-			if (mIds[index] == id)
+		for (size_t index = 0; index < mParameters.size(); index++)
+			if (mParameters[index].first == id && (mParameters[index].second & PF_PARAMETER_HIDDEN) == 0)
 				return static_cast<int>(index);
 		return -1;
 	}
 
-	/// Whether hosts only read the parameter at index. Allocates nothing.
-	bool IsReadOnly(uint32_t index) const AUSDK_RTSAFE
+	/// Whether hosts set the parameter at index, whose value the element then holds, as what the base saves and its hosts
+	/// read: neither a read-only parameter nor a hidden one.
+	bool IsHosts(uint32_t index) const AUSDK_RTSAFE
 	{
-		return (plugframe_parameter_info(mPlugin, index).flags & PF_PARAMETER_READ_ONLY) != 0;
+		return (mParameters[index].second & (PF_PARAMETER_READ_ONLY | PF_PARAMETER_HIDDEN)) == 0;
+	}
+
+	/// Whether id is a hidden parameter's, in the global scope.
+	bool IsHidden(AudioUnitScope scope, AudioUnitParameterID id) const AUSDK_RTSAFE
+	{
+		return scope == kAudioUnitScope_Global &&
+		       std::any_of(mParameters.begin(), mParameters.end(), [id](const auto& parameter) {
+				   return parameter.first == id && (parameter.second & PF_PARAMETER_HIDDEN) != 0;
+			   });
 	}
 
 	/// Whether classInfo is this unit's, as the base checks it before it restores any of it: the global state, not a
@@ -2014,8 +2031,8 @@ private:
 	std::array<std::array<float*, cPF_MaxChannels>, cPF_MaxAux> mAuxOutputs{};
 	/// Each output element the render under way prepared buffers for, the main one first.
 	std::array<bool, 1 + cPF_MaxAux> mRendered{};
-	/// Each parameter's id, by index.
-	std::vector<AudioUnitParameterID> mIds;
+	/// Each parameter's id and flags (PF_PARAMETER_*), by index.
+	std::vector<std::pair<AudioUnitParameterID, uint32_t>> mParameters;
 	/// The factory presets, by index, with their names.
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.

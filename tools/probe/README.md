@@ -15,7 +15,8 @@ surface takes, whose text the instance gives, "12 measured" while Measure's late
 changes nothing of the sound either, a level along a taper of segments, −∞ at its least and Auto at its most; a Drive
 that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gain or "6.0 dB less", and whose name
 follows it, Reduction for reduction, which the processor tells the host of; a read-only Peak and Gain Reduction, in
-which the processor shows the output's peak and how far the gain lowers it; an Echo that repeats the output 50 ms later
+which the processor shows the output's peak and how far the gain lowers it; a Phase that changes nothing of the sound,
+whose 360° lies next to 0°; a hidden Mark, which the editor alone sets; an Echo that repeats the output 50 ms later
 at half its level, which is its tail; a Measure that stands for a measurement the processor makes, adding 32 samples to
 the latency and telling the host so from the audio thread; an Offline Wait that has each processor's first offline block
 wait 3 seconds before it is processed, as a plugin waiting for its worker would; an Offline Fail that has the processor
@@ -84,6 +85,8 @@ Every host:
   own views of the parameters show the new text only once they are opened again.
 - Read-only: while the probe plays, the host's own view of the parameters shows Peak and Gain Reduction follow the
   sound, takes no change of them and offers no automation of them; Pro Tools lists neither.
+- Hidden: no list of the parameters has Mark, nor does the host's automation. Turned on in the editor, it marks the
+  project as changed, is no step of the host's undo, and is on again in the project saved and reopened.
 - Website: the editor's Website button opens plugframe's page in the system's default browser, the editor staying open.
 - Host's menu: a click of the secondary button on the gain's slider in the probe's editor opens the host's menu of the
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
@@ -238,7 +241,7 @@ Pro Tools (AAX, Pro Tools Developer):
   though the probe tells nothing of it: Pro Tools counts a move or a resize of a plug-in's window as a change.
 - Fine Steps: the AAX Validator passes its parameters test, and automation reaches every one of its values.
 - A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole
-  range.
+  range; Phase turns on past 360° to 0° and back.
 - Scale (Windows, a screen at 150% and another at 100%): on the first the editor opens filling its window, neither cut
   nor with room beside it, its text sharp, and each zoom stays so; dragged to the other screen and back, it and its
   window keep the size they have beside Pro Tools' own windows.

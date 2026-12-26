@@ -292,7 +292,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             {
                 return kResultOk;
             }
-            self.shared.instance.parameters.set_normalized(index, value);
+            wrapper::set_by_host(&self.shared.instance.parameters, index, value);
             // The host may have sent the same value to the processor first: the latency is checked whatever the
             // value was.
             if self.shared.instance.changes_latency(index) {

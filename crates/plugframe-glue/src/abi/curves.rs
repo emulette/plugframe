@@ -144,19 +144,32 @@ mod tests {
     use crate::abi::plugin::tests::Passing;
     use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free};
 
-    const PARAMETERS: [Parameter; 1] = [Parameter::new(
-        "threshold",
-        "Threshold",
-        Range::Linear {
-            min: -60.0,
-            max: 0.0,
-        },
-        -20.0,
-    )];
+    const PARAMETERS: [Parameter; 2] = [
+        Parameter::new(
+            "threshold",
+            "Threshold",
+            Range::Linear {
+                min: -60.0,
+                max: 0.0,
+            },
+            -20.0,
+        ),
+        Parameter::new(
+            "trim",
+            "Trim",
+            Range::Linear {
+                min: -12.0,
+                max: 12.0,
+            },
+            0.0,
+        )
+        .hidden(),
+    ];
     const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 0);
+    const TRIM: Param<f64> = Param::new(&PARAMETERS, 1);
 
-    /// A limiter at its threshold, whose curve is not a number at an input that is not one, and falls to nothing below
-    /// -100 dB.
+    /// A limiter at its threshold and its trim, which hosts do not have, whose curve is not a number at an input that is
+    /// not one, and falls to nothing below -100 dB.
     struct Limiter;
 
     impl Plugin for Limiter {
@@ -191,7 +204,7 @@ mod tests {
             inputs: &[f32],
             values: &mut [f32],
         ) {
-            let threshold = parameters.value(THRESHOLD) as f32;
+            let threshold = (parameters.value(THRESHOLD) + parameters.value(TRIM)) as f32;
             for (value, &input) in values.iter_mut().zip(inputs) {
                 *value = if input < -100.0 {
                     f32::NEG_INFINITY
@@ -234,6 +247,12 @@ mod tests {
         assert_eq!(
             values(PF_CURVE_DYNAMICS),
             Some([-40.0, -40.0, -48.0, -48.0])
+        );
+        glued.parameters().set_value(TRIM, -12.0);
+        assert_eq!(
+            values(PF_CURVE_DYNAMICS),
+            Some([-52.0, -52.0, -48.0, -48.0]),
+            "a hidden parameter as the instance has it"
         );
         for none in [PF_CURVE_EQUALIZER, PF_CURVE_REDUCTION, 3] {
             assert_eq!(values(none), None);

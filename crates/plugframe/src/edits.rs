@@ -4,12 +4,12 @@ use std::cell::RefCell;
 use std::fmt;
 use std::ops::Deref;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{self, AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::editor::HostEdits;
-use crate::notifier::HostNotifier;
+use crate::notifier::{HostNotifier, Notice};
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -21,7 +21,8 @@ use crate::parameters::Parameters;
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
 /// allocates. `set` stores the value into the instance's `Parameters` at once, where the processor's next block and the
 /// editor read it; a value set on the audio thread during a block applies from the next. An index past the last
-/// parameter does nothing, nor does a read-only parameter's (`Parameter::read_only`).
+/// parameter does nothing, nor does a read-only parameter's (`Parameter::read_only`). A hidden parameter's change
+/// (`Parameter::hidden`) reaches the host as a changed state alone, as `Notice::State` tells it, once its gesture ends.
 ///
 /// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices, with or
 /// without the editor open:
@@ -90,9 +91,11 @@ impl ParameterEdits {
 
     /// Runs `edit` on what the instance shares, while it lives, then, that let go of, wakes the adapter if `edit` noted
     /// something for the host.
-    fn with(&self, edit: impl FnOnce(&Shared) -> bool) {
-        if self.shared.upgrade().is_some_and(|shared| edit(&shared)) {
-            self.notifier.notify_edits();
+    fn with(&self, edit: impl FnOnce(&Shared) -> Noted) {
+        match self.shared.upgrade().map(|shared| edit(&shared)) {
+            Some(Noted::Edit) => self.notifier.notify_edits(),
+            Some(Noted::State) => self.notifier.notify(Notice::State),
+            Some(Noted::Nothing) | None => {}
         }
     }
 
@@ -112,9 +115,12 @@ impl ParameterEdits {
     /// Sets the parameter `param` to `value`, as `set` does.
     pub fn set_value<T: Value>(&self, param: Param<T>, value: T) {
         self.with(|shared| {
-            shared.parameters.info(param).is_some_and(|parameter| {
-                shared.set(param.into(), parameter.normalized(value.to_plain()))
-            })
+            shared
+                .parameters
+                .info(param)
+                .map_or(Noted::Nothing, |parameter| {
+                    shared.set(param.into(), parameter.normalized(value.to_plain()))
+                })
         });
     }
 
@@ -131,8 +137,25 @@ impl ParameterEdits {
             let index = index.into();
             let began = shared.begin(index);
             let set = shared.set(index, normalized);
-            shared.end(index) || began || set
+            shared.end(index).or(set).or(began)
         });
+    }
+}
+
+/// What a call noted for the host, which its adapter is then woken for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Noted {
+    Nothing,
+    /// An edit of a parameter hosts set.
+    Edit,
+    /// A hidden parameter's change, which is one of the state.
+    State,
+}
+
+impl Noted {
+    /// It, or `other` where it is nothing.
+    fn or(self, other: Self) -> Self {
+        if self == Self::Nothing { other } else { self }
     }
 }
 
@@ -155,6 +178,8 @@ struct Slot {
     sets: AtomicU32,
     /// The editors' gestures begun and not yet ended, on the main thread.
     editor: AtomicU32,
+    /// Whether a hidden parameter's value changed since the host was last told of the state, from any thread.
+    changed: AtomicBool,
     /// Whether the host was told a begin of the handles' that it has not been told the end of, on the main thread.
     told: AtomicBool,
     /// `sets` as the host was last told the value, stored on the main thread once the parameter took that value, and
@@ -188,35 +213,49 @@ impl Shared {
         slot.pending.fetch_or(pending, Ordering::Release);
     }
 
-    /// Whether it noted something for the host, as `set` and `end` say too.
-    fn begin(&self, index: usize) -> bool {
-        let Some(slot) = self.slots.get(index) else {
-            return false;
-        };
-        // Neither the plugin's edits nor the host set it.
-        if self
-            .parameters
+    /// Whether the parameter at `index` is hidden.
+    fn hidden(&self, index: usize) -> bool {
+        self.parameters
             .info(index)
-            .is_some_and(Parameter::is_read_only)
-        {
-            return false;
-        }
-        slot.open.store(true, Ordering::Relaxed);
-        Self::note(slot, GESTURE);
-        true
+            .is_some_and(Parameter::is_hidden)
     }
 
-    fn set(&self, index: usize, normalized: f64) -> bool {
+    /// What it noted for the host, as `set` and `end` say too.
+    fn begin(&self, index: usize) -> Noted {
+        let (Some(slot), Some(parameter)) = (self.slots.get(index), self.parameters.info(index))
+        else {
+            return Noted::Nothing;
+        };
+        // Neither the plugin's edits nor the host set it.
+        if parameter.is_read_only() {
+            return Noted::Nothing;
+        }
+        slot.open.store(true, Ordering::Relaxed);
+        if parameter.is_hidden() {
+            return Noted::Nothing;
+        }
+        Self::note(slot, GESTURE);
+        Noted::Edit
+    }
+
+    fn set(&self, index: usize, normalized: f64) -> Noted {
+        if self.hidden(index) {
+            return if self.parameters.set_normalized(index, normalized) {
+                self.hidden_changed(index)
+            } else {
+                Noted::Nothing
+            };
+        }
         let changed = self.parameters.set_normalized(index, normalized);
         self.settle(index, normalized, changed)
     }
 
     /// What `set` does once the parameter at `index` took `normalized`, `changed` saying whether its value changed:
     /// notes the value for the host, unless the parameter had it already and no value set before waits to be told.
-    fn settle(&self, index: usize, normalized: f64, changed: bool) -> bool {
+    fn settle(&self, index: usize, normalized: f64, changed: bool) -> Noted {
         let (Some(slot), Some(parameter)) = (self.slots.get(index), self.parameters.info(index))
         else {
-            return false;
+            return Noted::Nothing;
         };
         if !changed {
             // A value the parameter has already is still the last set while one set before waits to be told: the
@@ -229,7 +268,7 @@ impl Shared {
             if sets == slot.told_sets.load(Ordering::Acquire)
                 && !self.parameters.set_normalized(index, normalized)
             {
-                return false;
+                return Noted::Nothing;
             }
         }
         let stored = parameter.normalized(parameter.plain(normalized));
@@ -237,18 +276,52 @@ impl Shared {
         // After the value: the main thread that reads this count reads the value with it.
         slot.sets.fetch_add(1, Ordering::Release);
         Self::note(slot, VALUE);
-        true
+        Noted::Edit
     }
 
-    fn end(&self, index: usize) -> bool {
+    fn end(&self, index: usize) -> Noted {
         let Some(slot) = self.slots.get(index) else {
-            return false;
+            return Noted::Nothing;
         };
         if !slot.open.swap(false, Ordering::Relaxed) {
-            return false;
+            return Noted::Nothing;
+        }
+        if self.hidden(index) {
+            return Self::hidden_ended(slot);
         }
         Self::note(slot, GESTURE);
-        true
+        Noted::Edit
+    }
+
+    /// The hidden parameter at `index` took another value: a change of the state, once no gesture holds the parameter.
+    fn hidden_changed(&self, index: usize) -> Noted {
+        let Some(slot) = self.slots.get(index) else {
+            return Noted::Nothing;
+        };
+        slot.changed.store(true, Ordering::Relaxed);
+        // With the fence in `hidden_ended`: either the gesture is seen ended here, or its end sees the change.
+        atomic::fence(Ordering::SeqCst);
+        if slot.open.load(Ordering::Relaxed) || slot.editor.load(Ordering::Relaxed) > 0 {
+            return Noted::Nothing;
+        }
+        Self::hidden_ended(slot)
+    }
+
+    /// A gesture on a hidden parameter ended: the state changed if the parameter's value did.
+    fn hidden_ended(slot: &Slot) -> Noted {
+        atomic::fence(Ordering::SeqCst);
+        if slot.changed.swap(false, Ordering::Relaxed) {
+            Noted::State
+        } else {
+            Noted::Nothing
+        }
+    }
+
+    /// Tells the host's adapter of what the instance's editor `noted` of a hidden parameter, on the main thread.
+    fn tell_state(&self, noted: Noted) {
+        if noted == Noted::State {
+            self.notifier.notify(Notice::State);
+        }
     }
 
     /// On the main thread: the value the handles last set, if they set one since the host was last told, which it is
@@ -325,6 +398,9 @@ impl Shared {
         let before = slot.editor.load(Ordering::Relaxed);
         slot.editor
             .store(before.saturating_add(1), Ordering::Relaxed);
+        if self.hidden(index) {
+            return false;
+        }
         before == 0 && !slot.told.load(Ordering::Relaxed)
     }
 
@@ -336,6 +412,12 @@ impl Shared {
         };
         let after = slot.editor.load(Ordering::Relaxed).saturating_sub(ending);
         slot.editor.store(after, Ordering::Relaxed);
+        if self.hidden(index) {
+            if after == 0 {
+                self.tell_state(Self::hidden_ended(slot));
+            }
+            return false;
+        }
         after == 0 && !slot.told.load(Ordering::Relaxed)
     }
 }
@@ -426,6 +508,13 @@ impl EditorGestures {
         self.shared
             .upgrade()
             .is_some_and(|shared| shared.supersede(index))
+    }
+
+    /// The context set the hidden parameter at `index` to another value.
+    pub(crate) fn hidden_changed(&self, index: usize) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.tell_state(shared.hidden_changed(index));
+        }
     }
 
     /// The context begins a gesture on the parameter at `index`: the host is told unless it knows of one on it.
@@ -521,6 +610,44 @@ mod tests {
         edits.begin(0usize);
         assert_eq!(shared.parameters.normalized(0usize), 0.0);
         assert_eq!(told(&shared), []);
+    }
+
+    #[test]
+    fn a_hidden_parameter_s_edit_is_a_changed_state_once_no_gesture_holds_it() {
+        const OWN: [Parameter; 1] = [LIST[0].hidden()];
+        let notifier = HostNotifier::default();
+        let shared = Owner::new(Shared::new(
+            Arc::new(Parameters::new(&OWN)),
+            notifier.clone(),
+        ));
+        let edits = ParameterEdits::of(&shared);
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
+        let state_changed = || notifier.take().contains(Notice::State);
+        edits.set(0usize, 0.25);
+        assert!(state_changed());
+        edits.edit(0usize, 0.25);
+        assert!(!state_changed(), "the value it had");
+        edits.begin(0usize);
+        edits.set(0usize, 0.5);
+        assert!(!state_changed());
+        edits.end(0usize);
+        assert!(state_changed());
+        editor.begin(0);
+        edits.edit(0usize, 0.75);
+        shared.parameters.set_normalized(0usize, 1.0);
+        editor.hidden_changed(0);
+        notifier.take();
+        editor.hidden_changed(0);
+        assert!(!state_changed());
+        editor.end(0);
+        assert!(state_changed());
+        editor.begin(0);
+        editor.hidden_changed(0);
+        drop(editor);
+        assert!(state_changed(), "an editor gone amid its gesture ends it");
+        assert_eq!(told(&shared), []);
+        assert_eq!(host.take(), []);
     }
 
     #[test]
@@ -721,7 +848,7 @@ mod tests {
                 HostEdit::End(0)
             ]
         );
-        assert!(shared.settle(0, 0.25, false));
+        assert_eq!(shared.settle(0, 0.25, false), Noted::Edit);
         shared.notifier.notify_edits();
         assert_eq!(
             told(&shared),

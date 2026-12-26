@@ -571,7 +571,7 @@ impl<T: Processor> Bypassable<T> {
     /// Sets the parameter at `index` of `parameters` to `normalized` from `frame` of the next block on, as a host's
     /// automation within a block does: at once at frame 0, and at a frame past the block's end once the block is
     /// processed. Allocates nothing; once the block holds as many changes as it can, a change takes effect at once and
-    /// the parameter's earlier changes in the block are dropped. Nothing for a read-only parameter.
+    /// the parameter's earlier changes in the block are dropped. Nothing for a parameter hosts do not set.
     pub fn change_at(
         &mut self,
         parameters: &Parameters,
@@ -580,7 +580,7 @@ impl<T: Processor> Bypassable<T> {
         normalized: f64,
     ) {
         // A change of one would split the block for nothing.
-        if parameters.info(index).is_some_and(Parameter::is_read_only) {
+        if !parameters.info(index).is_some_and(Parameter::is_the_hosts) {
             return;
         }
         if frame == 0 {

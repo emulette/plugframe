@@ -78,7 +78,34 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
                 "a read-only parameter is automatable, modulatable or changes the latency, which no host sets: leave with_automation and with_modulation off it"
             );
         }
+        if list[index].hidden
+            && (list[index].modulatable
+                || list[index].read_only
+                || list[index].function.is_some()
+                || !matches!(list[index].automation, Automation::NotAutomatable))
+        {
+            panic!(
+                "a hidden parameter is automatable, modulatable, read-only, changes the latency or has a function, which are for hosts to use: leave with_automation, with_modulation, read_only and with_function off it"
+            );
+        }
+        if list[index].wrapping && !wraps(&list[index].range) {
+            panic!(
+                "a wrapping parameter's most value lies next to no least: give it a continuous range, steps, or a taper without negative infinity and a top label"
+            );
+        }
         index += 1;
+    }
+}
+
+/// Whether a most value of `range` can lie next to its least: a range of values, each as far from the next.
+const fn wraps(range: &Range) -> bool {
+    match range {
+        Range::Linear { .. }
+        | Range::Logarithmic { .. }
+        | Range::Skewed { .. }
+        | Range::Steps { .. } => true,
+        Range::Tapered(taper) => !taper.has_negative_infinity() && taper.top_label().is_none(),
+        Range::Toggle | Range::Choice(_) | Range::SlottedChoice { .. } => false,
     }
 }
 
@@ -464,6 +491,7 @@ impl Values<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parameter::{Segment, Taper};
 
     fn checked(list: &[Parameter]) {
         check(list, &Hashes::ids(list));
@@ -580,6 +608,41 @@ mod tests {
             REDUCTION.with_modulation(),
         ] {
             assert!(refused(parameter), "{parameter:?}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_parameter_a_host_could_use_fails_the_check() {
+        const OWN: Parameter = LIST[0].hidden();
+        checked(&[OWN, LOW_LATENCY]);
+        for parameter in [
+            OWN.with_automation(Automation::Automatable),
+            LIST[0].with_automation(Automation::ChangesLatency).hidden(),
+            OWN.with_modulation(),
+            OWN.read_only(),
+            LOW_LATENCY.hidden(),
+        ] {
+            assert!(refused(parameter), "{parameter:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrapping_parameter_without_a_least_next_to_its_most_fails_the_check() {
+        const LEVEL: Taper = Taper::from_segments(&[Segment::linear(1.0, -60.0, 0.0)]);
+        let of = |range| Parameter::new("angle", "Angle", range, 0.0).wrapping();
+        checked(&[of(Range::Steps { min: 0, max: 11 })]);
+        checked(&[of(Range::Tapered(LEVEL))]);
+        for range in [
+            Range::Toggle,
+            Range::Choice(&["A", "B"]),
+            Range::SlottedChoice {
+                labels: &["A", "B"],
+                slots: 4,
+            },
+            Range::Tapered(LEVEL.with_negative_infinity()),
+            Range::Tapered(LEVEL.with_top_label("Auto")),
+        ] {
+            assert!(refused(of(range)), "{range:?}");
         }
     }
 
@@ -829,7 +892,6 @@ mod tests {
 
     #[test]
     fn tapers_that_map_their_values_pass_the_check() {
-        use crate::parameter::{Segment, Taper};
         const SEGMENTS: [Segment; 2] = [
             Segment::linear(0.5, 0.0, 1.0),
             Segment::linear(1.0, 2.0, 2.0),

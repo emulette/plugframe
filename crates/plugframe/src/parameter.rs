@@ -409,7 +409,7 @@ pub(crate) enum OwnText {
 }
 
 /// A parameter of the plugin. Made with `new` and the `with_*` builders, and read with the accessor of each property's
-/// name, all but the plugin's own text and parse; `is_read_only` reads `read_only`.
+/// name, all but the plugin's own text and parse; a property that is or is not, as `read_only`, reads as `is_read_only`.
 #[derive(Debug, Clone, Copy)]
 pub struct Parameter {
     pub(crate) id: &'static str,
@@ -424,6 +424,8 @@ pub struct Parameter {
     pub(crate) modulatable: bool,
     pub(crate) in_presets: bool,
     pub(crate) read_only: bool,
+    pub(crate) hidden: bool,
+    pub(crate) wrapping: bool,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
 }
@@ -474,6 +476,8 @@ impl Parameter {
             modulatable: false,
             in_presets: true,
             read_only: false,
+            hidden: false,
+            wrapping: false,
             group: "",
             function: None,
         }
@@ -501,6 +505,32 @@ impl Parameter {
             read_only: true,
             automation: self.automation.without_host(),
             in_presets: false,
+            ..self
+        }
+    }
+
+    /// The plugin's own: hosts neither show nor set it. Its editor, a preset and a state do, as any parameter. It is not
+    /// automatable, and one that is modulatable, read-only, given `Automation` again or a function (`with_function`) does
+    /// not build.
+    ///
+    /// AU and AAX hosts are not told of it, and VST3 and CLAP ones that it is hidden and theirs to read alone. An edit of
+    /// it, the editor's or one of the plugin's `ParameterEdits`, is none to the host, which records no automation and no
+    /// undo of it: as the edit ends, the host is told that the plugin's state changed (`Notice::State`).
+    pub const fn hidden(self) -> Self {
+        Self {
+            hidden: true,
+            automation: self.automation.without_host(),
+            ..self
+        }
+    }
+
+    /// Its most value lies next to its least, as an angle's or a phase's: a host's control, a surface's knob say, may
+    /// turn on past an end to the other. VST3, CLAP and AAX hosts are told so; AU has no word for it. Its range is one
+    /// from a least to a most, continuous or in steps: the build fails for a toggle or a choice, and for a taper with
+    /// −∞ or a top label.
+    pub const fn wrapping(self) -> Self {
+        Self {
+            wrapping: true,
             ..self
         }
     }
@@ -622,6 +652,21 @@ impl Parameter {
     /// Whether hosts and the editor only read it (`read_only`).
     pub const fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether it is the plugin's own, which hosts neither show nor set (`hidden`).
+    pub const fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Whether its most value lies next to its least (`wrapping`).
+    pub const fn is_wrapping(&self) -> bool {
+        self.wrapping
+    }
+
+    /// Whether hosts set it: neither a read-only parameter nor a hidden one.
+    pub(crate) const fn is_the_hosts(&self) -> bool {
+        !self.read_only && !self.hidden
     }
 
     /// Whether presets hold it: a project's state holds every parameter but a read-only one.

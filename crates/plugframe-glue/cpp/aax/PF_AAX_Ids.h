@@ -26,11 +26,11 @@ const AAX_CTypeID cPF_FirstMeterID = 'PFm0';
 /// The longest text a parameter's value, name or id takes.
 constexpr size_t cPF_TextBytes = 256;
 
-/// Whether the host has plugin's parameter at index: Pro Tools has no parameter it only reads, and would automate and
-/// save one.
+/// Whether the host has plugin's parameter at index: not a hidden one, nor a read-only one, as Pro Tools has no
+/// parameter it only reads, and would automate and save one.
 inline bool PF_AAX_HasParameter(const PfPlugin* plugin, uint32_t index)
 {
-	return (plugframe_parameter_info(plugin, index).flags & PF_PARAMETER_READ_ONLY) == 0;
+	return (plugframe_parameter_info(plugin, index).flags & (PF_PARAMETER_READ_ONLY | PF_PARAMETER_HIDDEN)) == 0;
 }
 
 /// The Rust instance of the data model parameters; null without the data model or its instance.

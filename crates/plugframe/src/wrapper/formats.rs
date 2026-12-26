@@ -4,6 +4,7 @@
 
 use crate::meter::MeterKind;
 use crate::parameter::{Parameter, Range};
+use crate::parameters::Parameters;
 use crate::plugin::{Role, Tail};
 
 /// `tail` in samples; `None` for one that may sound on for ever.
@@ -64,6 +65,13 @@ pub fn gain_adjustment(reduction: f32) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Sets the parameter at `index` of `parameters` to `normalized`, as a host's change does; whether that changed its
+/// value. Nothing for one hosts do not set: a read-only or a hidden one. Allocates nothing.
+pub fn set_by_host(parameters: &Parameters, index: usize, normalized: f64) -> bool {
+    parameters.info(index).is_some_and(Parameter::is_the_hosts)
+        && parameters.set_normalized(index, normalized)
 }
 
 /// `plain`, a value of `parameter`, as a format that takes plain values gives it to its host: within the parameter's

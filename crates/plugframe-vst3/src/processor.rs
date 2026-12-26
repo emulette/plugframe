@@ -530,7 +530,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // Hosts send parameter changes in calls without audio too: those take effect at once.
             if (frames == 0 || !audio) && taken == 0 {
                 parameters::take_changes(changes, parameters, |index, _, value| {
-                    parameters.set_normalized(index, value);
+                    wrapper::set_by_host(parameters, index, value);
                 });
                 // Without an input the outputs hold whatever the host left in them: they are silence.
                 if frames > 0 && outputs_given {

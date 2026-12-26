@@ -304,10 +304,12 @@ shaped! {
     const MIDI_OUTPUT: bool = true;
 }
 
-/// `GAIN`, and a level the processor shows.
-pub(crate) const LEVELED: [Parameter; 2] = [
+/// `GAIN`, a level the processor shows, an angle and a parameter of the plugin's own.
+pub(crate) const LEVELED: [Parameter; 4] = [
     GAIN[0],
     Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 2.0 }, 0.0).read_only(),
+    Parameter::new("angle", "Angle", Range::Steps { min: 0, max: 359 }, 0.0).wrapping(),
+    Parameter::new("own", "Own", Range::Linear { min: 0.0, max: 1.0 }, 0.0).hidden(),
 ];
 const LEVEL: Param<f64> = Param::new(&LEVELED, 1);
 

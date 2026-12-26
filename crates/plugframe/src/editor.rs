@@ -218,6 +218,29 @@ impl EditorContext {
             .is_some_and(Parameter::is_read_only)
     }
 
+    /// Whether the parameter at `index` is hidden, whose edits are none to the host.
+    fn hides(&self, index: usize) -> bool {
+        self.parameters
+            .info(index)
+            .is_some_and(Parameter::is_hidden)
+    }
+
+    /// Whether the host may be told of the control of the parameter at `index`: it sets the parameter.
+    fn shows_control(&self, index: usize) -> bool {
+        self.parameters
+            .info(index)
+            .is_none_or(Parameter::is_the_hosts)
+    }
+
+    /// Tells the host the value of the parameter at `index`, which changed.
+    fn tell_value(&self, index: usize) {
+        if !self.hides(index) {
+            self.host.perform(index, self.parameters.normalized(index));
+        } else if let Some(gestures) = &self.gestures {
+            gestures.hidden_changed(index);
+        }
+    }
+
     /// The parameters' values as they are now, for a parameter's text that reads others (`Parameter::text_in`).
     pub fn values(&self) -> Values<'_> {
         self.parameters.values()
@@ -230,7 +253,9 @@ impl EditorContext {
     /// begins and an end as the last ends. A gesture the context and its clones leave open ends as the last of them is
     /// dropped, as when the editor's window closes amid a drag.
     ///
-    /// A read-only parameter (`Parameter::read_only`) takes no change, and the host is told of none.
+    /// A read-only parameter (`Parameter::read_only`) takes no change, and the host is told of none. A hidden one
+    /// (`Parameter::hidden`) does, of which the host is told as the change ends that the plugin's state changed, and
+    /// nothing in a context made with `new`.
     pub fn begin(&self, index: impl Into<usize>) {
         let index = index.into();
         if self.reads_only(index) {
@@ -238,6 +263,7 @@ impl EditorContext {
         }
         match &self.gestures {
             Some(gestures) => gestures.begin(index),
+            None if self.hides(index) => {}
             None => self.host.begin(index),
         }
     }
@@ -260,7 +286,7 @@ impl EditorContext {
             .as_ref()
             .is_some_and(|gestures| gestures.supersede(index));
         if self.parameters.set_normalized(index, normalized) || superseded {
-            self.host.perform(index, self.parameters.normalized(index));
+            self.tell_value(index);
         }
     }
 
@@ -316,7 +342,7 @@ impl EditorContext {
                 let restored = self.parameters.normalized(index);
                 if restored.to_bits() != set.normalized(index).to_bits() {
                     self.begin(index);
-                    self.host.perform(index, restored);
+                    self.tell_value(index);
                     self.end(index);
                 }
             }
@@ -359,6 +385,7 @@ impl EditorContext {
         }
         match &self.gestures {
             Some(gestures) => gestures.end(index),
+            None if self.hides(index) => {}
             None => self.host.end(index),
         }
     }
@@ -384,10 +411,10 @@ impl EditorContext {
     /// controllers, `x` and `y` logical pixels from the editor's top left corner; whether it did, which it does in the
     /// VST3 hosts that have one. The call may return once the menu has closed, and the host may close the editor
     /// meanwhile. plugframe-ui opens it for a secondary click on a parameter's control (`Frame::control`). There is none
-    /// of a read-only parameter.
+    /// of a read-only or a hidden parameter.
     pub fn open_host_menu(&self, index: impl Into<usize>, x: f64, y: f64) -> bool {
         let index = index.into();
-        !self.reads_only(index) && self.host.open_menu(index, x, y)
+        self.shows_control(index) && self.host.open_menu(index, x, y)
     }
 
     /// Offers the host a press on the control of the parameter at `index`, an index or a `Param`, with the secondary
@@ -395,10 +422,10 @@ impl EditorContext {
     /// Pro Tools does with the modifiers it has clicks of its own for: ⌃⌥⌘ for the automation menu. The editor then
     /// leaves the press alone, with its drag and its release, which it offers the host too, whatever they return.
     /// plugframe-ui does so for the controls of its widgets and those told of with `Frame::control`. A host is offered
-    /// none on a read-only parameter's.
+    /// none on a read-only or a hidden parameter's.
     pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
         let index = index.into();
-        !self.reads_only(index) && self.host.mouse(index, phase, secondary)
+        self.shows_control(index) && self.host.mouse(index, phase, secondary)
     }
 
     /// What has the host's main thread call `OpenEditor::take_events` soon, from any thread, on Linux; none where the

@@ -15,6 +15,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a plugin of a mono layout that sets `Plugin::PROCESSOR_PER_CHANNEL` processes a stream of more channels than it has a layout for with a processor for each, as on a stereo track in Audacity, which sets the channels without asking for those the plugin takes, where the unit refuses such a stream otherwise.
 - `Parameter::read_only` makes a parameter that hosts and the editor show and only the processor sets, with `Block::show`: VST3, CLAP and AU hosts read it, and AAX, whose hosts have none, leaves it out.
 - VST3: hosts find the parameter that shows a plugin's gain reduction by its function, `Function::GainReduction`.
+- `Parameter::hidden` makes a parameter that hosts neither show nor set, only the plugin's editor, presets and states: an edit of it tells the host that the plugin's state changed.
+- `Parameter::wrapping` tells VST3, CLAP and AAX hosts that a parameter's most value lies next to its least, as an angle's or a phase's.
 
 ### Changed
 

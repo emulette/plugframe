@@ -24,7 +24,7 @@ pub use crate::notifier::Notices;
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
     RangeShape, aax_meter_type, gain_adjustment, host_plain, meter_level, range_shape,
-    renders_offline, tail_samples,
+    renders_offline, set_by_host, tail_samples,
 };
 pub use instance::{Active, ActiveChannels, Instance, Restored, ValueText};
 pub use kept_editor::KeptEditor;
