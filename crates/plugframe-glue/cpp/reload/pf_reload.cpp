@@ -544,10 +544,7 @@ void EndGestures(PF_Handle* handle)
 		host.end(host.context, index);
 }
 
-/// On the main thread: frees the swapped-out instances no call holds; every one where all, as the glue frees the
-/// handle, no call being under way then. A PF_Bound stays, as a guard that read it before the swap may still count
-/// itself in and out of it; but where all, when none can.
-/// What one call of the AU glue's take passes, for the retired instances' edits; null where the call is not one.
+/// What one call of the AU glue's take passes, for the swapped-out instances' edits.
 struct PF_AuTake
 {
 	void* unit;
@@ -555,33 +552,56 @@ struct PF_AuTake
 	bool (*alive)(void* context);
 };
 
-/// Frees the retired instances no call holds, every one where `all`, as the handle goes. Where the AU glue takes the
-/// edits, only its take frees them, with what it passes.
-void EndRetired(PF_Handle* handle, bool all, const PF_AuTake* take = nullptr)
+/// On the main thread: frees the swapped-out instances no call holds; every one where all, as the glue frees the
+/// handle, no call being under way then. A PF_Bound stays, as a guard that read it before the swap may still count
+/// itself in and out of it; but where all, when none can. Where the AU glue takes the edits, only its take, or the
+/// handle's end, frees them, the take after giving the host the edits they still hold.
+///
+/// Whether the handle still lives: a listener that hears those edits may dispose of the unit, which frees the handle.
+/// The instances are off its list by then, so that its end frees none of them; they are all freed here, and nothing of
+/// the handle's is reached.
+bool EndRetired(PF_Handle* handle, bool all, const PF_AuTake* take = nullptr)
 {
 #if defined(__APPLE__)
 	if (!all && handle->auTakes && !take)
-		return;
+		return true;
 #endif
-	std::vector<PF_Bound*> kept;
-	for (PF_Bound* retired : handle->retiring)
+	const auto end = [](PF_Bound* retired, bool last) {
+		retired->image->plugframe_free(retired->inner);
+		retired->inner = nullptr;
+		if (last)
+			delete retired;
+	};
+	std::vector<PF_Bound*> retiring, kept;
+	retiring.swap(handle->retiring);
+	bool lives = true;
+	for (PF_Bound* retired : retiring)
 	{
 		// Sequentially consistent, against the guard's count and its look at the handle again.
-		if (!all && retired->holders.load(std::memory_order_seq_cst) != 0)
+		if (!all && lives && retired->holders.load(std::memory_order_seq_cst) != 0)
 		{
 			kept.push_back(retired);
 			continue;
 		}
 #if defined(__APPLE__)
-		if (take)
+		if (take && lives)
+		{
 			retired->image->plugframe_au_take_edits(retired->inner, take->unit, take->context, take->alive);
+			lives = take->alive(take->context);
+		}
 #endif
-		retired->image->plugframe_free(retired->inner);
-		retired->inner = nullptr;
-		if (all)
-			delete retired;
+		end(retired, all || !lives);
 	}
-	handle->retiring.swap(kept);
+	if (!lives)
+	{
+		// The glue frees the handle with no call under way: none holds these any more.
+		for (PF_Bound* retired : kept)
+			end(retired, true);
+		return false;
+	}
+	// Before those a swap within the listeners added.
+	handle->retiring.insert(handle->retiring.begin(), kept.begin(), kept.end());
+	return true;
 }
 
 /// Swaps the handle's instance for one of image; why not, leaving it as it is, where the new one cannot take its place.
@@ -979,8 +999,8 @@ void plugframe_take_edits(const PfPlugin* plugin)
 	guard.image->plugframe_take_edits(guard.inner);
 }
 
-// Neither call on the main thread is held by a guard: the host may free the handle within it, and the instance, which
-// only this thread frees, is not reached once the plugin is called.
+// Neither call on the main thread is held by a guard, nor is the AU's take of the edits: the host may free the handle
+// within it, and the instance, which only this thread frees, is not reached once the plugin or a listener is called.
 void plugframe_call_main_thread(const PfPlugin* plugin)
 {
 	const PF_Bound* const bound = HandleOf(plugin)->bound.load(std::memory_order_acquire);
@@ -996,9 +1016,10 @@ void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, 
 	// Without the handles' lock: the host may call the unit back as it takes the edits. The retiring are the main
 	// thread's alone.
 	const PF_AuTake take{ unit, context, alive };
-	EndRetired(handle, false, &take);
-	const PF_Guard guard(plugin);
-	guard.image->plugframe_au_take_edits(guard.inner, unit, context, alive);
+	if (!EndRetired(handle, false, &take))
+		return;
+	const PF_Bound* const bound = handle->bound.load(std::memory_order_acquire);
+	bound->image->plugframe_au_take_edits(bound->inner, unit, context, alive);
 }
 
 void plugframe_au_call_main_thread(const PfPlugin* plugin, void* unit)
