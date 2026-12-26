@@ -11,6 +11,10 @@
 
 use crate::event::{Expression, MAX_BLOCK_SYSEX, Message, Note, NoteExpression};
 use crate::event::{from_midi, seven_bit, to_midi};
+use crate::rpn::{
+    ASSIGNABLE_BANK, ASSIGNABLE_INDEX, Chosen, DATA_ENTRY, DATA_ENTRY_FINE, REGISTERED_BANK,
+    REGISTERED_INDEX, Taken,
+};
 
 /// A packet's message types: a MIDI 1.0 channel message, system exclusive data and a MIDI 2.0 channel message.
 const MIDI1: u32 = 0x2;
@@ -45,17 +49,9 @@ const PITCH_ATTRIBUTE: u8 = 3;
 /// The registered per-note controller that is a note's pitch, in semitones of 1/2^25.
 const PITCH_PER_NOTE: u8 = 3;
 
-/// MIDI 1.0's controllers that select a bank, choose a registered or an assignable controller, and set it.
+/// MIDI 1.0's controllers that select a bank.
 const BANK: u8 = 0;
 const BANK_FINE: u8 = 32;
-const DATA_ENTRY: u8 = 6;
-const DATA_ENTRY_FINE: u8 = 38;
-const ASSIGNABLE_INDEX: u8 = 98;
-const ASSIGNABLE_BANK: u8 = 99;
-const REGISTERED_INDEX: u8 = 100;
-const REGISTERED_BANK: u8 = 101;
-/// The bank and index that choose no controller.
-const NONE_CHOSEN: u8 = 127;
 
 /// How far a per-note pitch bend reaches each way, in semitones: what a registered controller sets it to until it is
 /// sent, which MPE's member channels have too.
@@ -286,20 +282,17 @@ fn voice(
 
 /// What a channel's controllers chose, for the messages MIDI 2.0 joins with them.
 #[derive(Debug, Clone, Copy, Default)]
-struct Chosen {
-    /// Whether the controller chosen is an assignable one.
-    assignable: bool,
-    /// Its bank and its index, each once it is given.
-    controller: (Option<u8>, Option<u8>),
-    /// The coarse half of the value last set for it.
-    coarse: u8,
+struct Joined {
+    /// The registered or assignable controller.
+    chosen: Chosen,
+    /// The bank a program change selects, once it is given.
     bank: Option<(u8, u8)>,
 }
 
 /// Writes the packets of the messages a plugin sends, joining the controllers that MIDI 2.0 says with one message.
 #[derive(Debug, Default)]
 pub struct PacketWriter {
-    channels: [Chosen; 16],
+    channels: [Joined; 16],
 }
 
 impl PacketWriter {
@@ -379,10 +372,10 @@ impl PacketWriter {
                 controller,
                 value,
             } => {
-                let Some(chosen) = self.channels.get_mut(usize::from(channel)) else {
+                let Some(joined) = self.channels.get_mut(usize::from(channel)) else {
                     return;
                 };
-                match chosen.take(controller, seven_bit(value)) {
+                match joined.take(controller, seven_bit(value)) {
                     Taken::Plain => {
                         let value = thirty_two_bit(value);
                         send(CONTROL_CHANGE, channel, controller, 0, value);
@@ -395,7 +388,7 @@ impl PacketWriter {
                         value,
                     } => {
                         let opcode = if assignable { ASSIGNABLE } else { REGISTERED };
-                        send(opcode, channel, bank, index, fourteen_up(value));
+                        send(opcode, channel, bank, index, fourteen_up(value.into()));
                     }
                 }
             }
@@ -406,13 +399,13 @@ impl PacketWriter {
                 send(PITCH_BEND, channel, 0, 0, bend_bits(f64::from(value)));
             }
             Message::ProgramChange { channel, program } => {
-                let Some(chosen) = self.channels.get(usize::from(channel)) else {
+                let Some(joined) = self.channels.get(usize::from(channel)) else {
                     return;
                 };
                 if program >= 128 {
                     return;
                 }
-                let (options, (bank, bank_fine)) = match chosen.bank {
+                let (options, (bank, bank_fine)) = match joined.bank {
                     Some(bank) => (BANK_VALID, bank),
                     None => (0, (0, 0)),
                 };
@@ -425,62 +418,14 @@ impl PacketWriter {
     }
 }
 
-/// What a controller a plugin sends is in MIDI 2.0.
-enum Taken {
-    /// A controller of its own.
-    Plain,
-    /// The choice of what a later message sets, of which nothing is sent.
-    Chooses,
-    /// The value, of 14 bits, of the registered or assignable controller chosen before.
-    Sets {
-        assignable: bool,
-        bank: u8,
-        index: u8,
-        value: u32,
-    },
-}
-
-impl Chosen {
-    /// Takes `controller` at `value`, 0 to 127. Each half of a value sets the whole, the coarse one with the fine half
-    /// 0, so that a plugin that sends the coarse half alone is heard.
+impl Joined {
+    /// Takes `controller` at `value`, 0 to 127: what it is in MIDI 2.0, of which nothing is sent as it chooses what a
+    /// later message sets.
     fn take(&mut self, controller: u8, value: u8) -> Taken {
         match controller {
             BANK => self.bank = Some((value, self.bank.map_or(0, |(_, fine)| fine))),
             BANK_FINE => self.bank = Some((self.bank.map_or(0, |(coarse, _)| coarse), value)),
-            ASSIGNABLE_INDEX..=REGISTERED_BANK => {
-                let assignable = matches!(controller, ASSIGNABLE_INDEX | ASSIGNABLE_BANK);
-                if assignable != self.assignable {
-                    self.assignable = assignable;
-                    self.controller = (None, None);
-                }
-                if matches!(controller, ASSIGNABLE_BANK | REGISTERED_BANK) {
-                    self.controller.0 = Some(value);
-                } else {
-                    self.controller.1 = Some(value);
-                }
-                self.coarse = 0;
-            }
-            DATA_ENTRY | DATA_ENTRY_FINE => {
-                let (Some(bank), Some(index)) = self.controller else {
-                    return Taken::Plain;
-                };
-                if (bank, index) == (NONE_CHOSEN, NONE_CHOSEN) {
-                    return Taken::Chooses;
-                }
-                let fine = if controller == DATA_ENTRY {
-                    self.coarse = value;
-                    0
-                } else {
-                    value
-                };
-                return Taken::Sets {
-                    assignable: self.assignable,
-                    bank,
-                    index,
-                    value: u32::from(self.coarse) << 7 | u32::from(fine),
-                };
-            }
-            _ => return Taken::Plain,
+            _ => return self.chosen.take(controller, value),
         }
         Taken::Chooses
     }

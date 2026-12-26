@@ -47,6 +47,7 @@ mod parameters;
 mod plugin;
 mod preset;
 pub mod ring;
+mod rpn;
 mod smoothed;
 pub mod state;
 pub mod support_folder;
