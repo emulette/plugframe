@@ -33,6 +33,9 @@ pub(crate) const MAX_BLOCK_FRAMES: usize = 1 << 16;
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 
+/// The processors of the channels where each has its own, the first's and the further ones', and their latency.
+pub type ActiveChannels<P> = (Active<P>, Vec<Active<P>>, u32);
+
 /// A value's text for the host, as `Instance::value_text` gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValueText {
@@ -104,6 +107,15 @@ impl<P: Plugin> Instance<P> {
         const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
         const { layout::check_default(P::DEFAULT_BUSES, P::BUSES, P::LAYOUTS) };
         const { layout::check_aux(P::AUX_INPUTS, P::AUX_OUTPUTS, P::BUSES) };
+        const {
+            layout::check_per_channel(
+                P::PROCESSOR_PER_CHANNEL,
+                P::BUSES,
+                P::LAYOUTS,
+                P::MIDI_OUTPUT,
+                P::AUX_OUTPUTS,
+            );
+        };
         const { meter::check(P::METERS) };
         const { curve::check(P::CURVES, P::METERS.len()) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
@@ -440,14 +452,56 @@ impl<P: Plugin> Instance<P> {
     /// An `Err` when processing was not set up, or the plugin's `Err` from `Plugin::processor`; the latency the host
     /// was last told then stays as it was.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
+        let (active, _, latency) = self.activate_channels(0)?;
+        Ok((active, latency))
+    }
+
+    /// The processors for the processing set up, as `activate` makes one: one, and `further` more made with the same
+    /// set-up and parameter values, for a format that processes each channel with a processor of its own
+    /// (`Plugin::PROCESSOR_PER_CHANNEL`). They have one latency, found and told once.
+    ///
+    /// # Errors
+    ///
+    /// As `activate`, where any of them cannot be made.
+    pub fn activate_channels(&self, further: usize) -> Result<ActiveChannels<P>, PluginError> {
         let prepared = self.prepared();
         let setup = prepared.setup().ok_or(NotSetUp)?;
         let buses = prepared.bus.buses;
-        // The processor and its latency from the same values: a host or the editor may change them meanwhile.
+        // The processors and their latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
         let latency = self.plugin.latency(&setup, &parameters);
-        let processor = self.plugin.processor(&setup, &parameters)?;
+        let first = self.plugin.processor(&setup, &parameters)?;
+        let others = (0..further)
+            .map(|_| self.plugin.processor(&setup, &parameters))
+            .collect::<Result<Vec<_>, _>>()?;
         self.configured.tell_latency(latency);
+        let others = others
+            .into_iter()
+            .map(|processor| self.bypassable(processor, &prepared, &setup, latency, &parameters))
+            .collect();
+        let active = self.bypassable(first, &prepared, &setup, latency, &parameters);
+        log::info!(
+            "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",
+            setup.sample_rate,
+            buses.input(),
+            buses.output(),
+            setup.max_frames,
+            setup.mode
+        );
+        Ok((active, others, latency))
+    }
+
+    /// `processor`, made for `setup`, `prepared`'s, and `parameters`, with its bypass and what the plugin's
+    /// declarations have it given.
+    fn bypassable(
+        &self,
+        processor: P::Processor,
+        prepared: &Prepared,
+        setup: &Setup,
+        latency: u32,
+        parameters: &Parameters,
+    ) -> Active<P> {
+        let buses = prepared.bus.buses;
         let mut active = Bypassable::new(
             processor,
             buses.output().map_or(0, Layout::channels),
@@ -458,7 +512,7 @@ impl<P: Plugin> Instance<P> {
             parameters.bypassed(),
         )
         .with_reset_request(self.reset_request.clone())
-        .holding_values(parameters);
+        .holding_values(parameters.snapshot());
         if buses.input() != buses.output() {
             active = active.with_input_channels(buses.input().map_or(0, Layout::channels));
         }
@@ -475,15 +529,7 @@ impl<P: Plugin> Instance<P> {
         if !wrapper::renders_offline(prepared.role) {
             active = active.with_aligned_bypass();
         }
-        log::info!(
-            "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",
-            setup.sample_rate,
-            buses.input(),
-            buses.output(),
-            setup.max_frames,
-            setup.mode
-        );
-        Ok((active, latency))
+        active
     }
 
     /// The context an editor of the instance reads and changes it through, its edits reaching the host through

@@ -34,7 +34,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
@@ -107,20 +107,21 @@ struct Left {
     next: Option<i64>,
 }
 
-/// A request, from the editor, that the processor start over before its next block, as a Reset button asks; shared
-/// with the audio thread, which takes it without allocating or locking.
+/// The requests, from the editor, that the processor start over before its next block, as a Reset button asks: how many
+/// there were, wrapping, so that each processor of an instance with several takes each one. Shared with the audio
+/// thread, which takes them without allocating or locking.
 #[derive(Debug, Clone, Default)]
-pub struct ResetRequest(Arc<AtomicBool>);
+pub struct ResetRequest(Arc<AtomicU32>);
 
 impl ResetRequest {
     /// Asks for the reset.
     pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.fetch_add(1, Ordering::Release);
     }
 
-    /// Whether a reset was asked for since the last take.
-    fn take(&self) -> bool {
-        self.0.swap(false, Ordering::Acquire)
+    /// How many resets were asked for, wrapping.
+    fn asked(&self) -> u32 {
+        self.0.load(Ordering::Acquire)
     }
 }
 
@@ -202,8 +203,8 @@ pub struct Bypassable<T: Processor> {
     /// stands still is no jump, as some hosts play without moving it (Audacity gives every block as at 0). It is the
     /// host's way, which neither a reset nor a stop changes.
     moves: bool,
-    /// The editor's requests to start over.
-    reset_request: Option<ResetRequest>,
+    /// The editor's requests to start over, and how many of them this processor took.
+    reset_request: Option<(ResetRequest, u32)>,
     /// The host's parameter changes within the next block.
     changes: Vec<Change>,
     /// Each parameter's modulation, in plain units, which its blocks add to its value (`Block::plain`); none for a
@@ -559,9 +560,10 @@ impl<T: Processor> Bypassable<T> {
         self.output.as_ref().map_or(0, EventBuffer::dropped)
     }
 
-    /// Starts over before the next block whenever `request` is made.
+    /// Starts over before the next block whenever `request` is made from now on.
     pub fn with_reset_request(mut self, request: ResetRequest) -> Self {
-        self.reset_request = Some(request);
+        let asked = request.asked();
+        self.reset_request = Some((request, asked));
         self
     }
 
@@ -1031,8 +1033,11 @@ impl<T: Processor> Bypassable<T> {
 
     /// Starts a block of `frames` frames with `transport`, or the one held at its first frame, before its first span.
     fn begin(&mut self, frames: usize, transport: Transport) {
-        if self.reset_request.as_ref().is_some_and(ResetRequest::take) {
-            self.reset();
+        if let Some((request, taken)) = &mut self.reset_request {
+            let asked = request.asked();
+            if std::mem::replace(taken, asked) != asked {
+                self.reset();
+            }
         }
         // The transports in the order of their frames, the last given at a frame last.
         self.transports
@@ -2187,19 +2192,25 @@ mod tests {
     fn the_editor_s_reset_request_starts_the_next_block_over_once() {
         let parameters = Parameters::new(&LIST);
         let request = ResetRequest::default();
-        let mut processor =
+        // Two processors of one instance, as each channel's of an AU may be: the request reaches both.
+        let mut processors = [(); 2].map(|()| {
             Bypassable::new(Starts(Vec::with_capacity(8)), 1, 0, 0, 4, 48_000.0, false)
-                .with_reset_request(request.clone());
+                .with_reset_request(request.clone())
+        });
         let mut samples = [0.0; 4];
-        let mut play = |processor: &mut Bypassable<Starts>| {
-            process(processor, &mut [&mut samples[..]], &parameters);
+        let mut play = || {
+            for processor in &mut processors {
+                process(processor, &mut [&mut samples[..]], &parameters);
+            }
         };
-        play(&mut processor);
-        play(&mut processor);
+        play();
+        play();
         request.request();
-        play(&mut processor);
-        play(&mut processor);
-        assert_eq!(processor.processor.0, [true, false, true, false]);
+        play();
+        play();
+        for processor in processors {
+            assert_eq!(processor.processor.0, [true, false, true, false]);
+        }
     }
 
     #[test]

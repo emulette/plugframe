@@ -18,6 +18,7 @@ struct PfImage {
 	void (*plugframe_free)(PfPlugin* plugin);
 	bool (*plugframe_gain_reduction_meter)();
 	bool (*plugframe_sidechain)();
+	bool (*plugframe_processor_per_channel)();
 	uint32_t (*plugframe_aux_buses)(bool input, uint32_t* layouts, uint32_t capacity);
 	bool (*plugframe_aux_name)(bool input, uint32_t index, char* buffer, size_t capacity);
 	uint32_t (*plugframe_meter_count)();
@@ -48,6 +49,7 @@ struct PfImage {
 	void (*plugframe_host_connected)(const PfPlugin* plugin);
 	void (*plugframe_take_edits)(const PfPlugin* plugin);
 	bool (*plugframe_prepare)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key, uint32_t max_frames);
+	bool (*plugframe_prepare_per_channel)(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key, uint32_t max_frames);
 	uint32_t (*plugframe_layout)(const PfPlugin* plugin);
 	uint32_t (*plugframe_input_layout)(const PfPlugin* plugin);
 	uint32_t (*plugframe_layout_of)(const PfPlugin* plugin, uint32_t channels);
@@ -126,6 +128,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_free = reinterpret_cast<void (*)(PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_free"));
 	image.plugframe_gain_reduction_meter = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_gain_reduction_meter"));
 	image.plugframe_sidechain = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_sidechain"));
+	image.plugframe_processor_per_channel = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_processor_per_channel"));
 	image.plugframe_aux_buses = reinterpret_cast<uint32_t (*)(bool input, uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_aux_buses"));
 	image.plugframe_aux_name = reinterpret_cast<bool (*)(bool input, uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_aux_name"));
 	image.plugframe_meter_count = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_meter_count"));
@@ -156,6 +159,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_host_connected = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_host_connected"));
 	image.plugframe_take_edits = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_take_edits"));
 	image.plugframe_prepare = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key, uint32_t max_frames)>(PF_Symbol(image.library, "plugframe_prepare"));
+	image.plugframe_prepare_per_channel = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key, uint32_t max_frames)>(PF_Symbol(image.library, "plugframe_prepare_per_channel"));
 	image.plugframe_layout = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_layout"));
 	image.plugframe_input_layout = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_input_layout"));
 	image.plugframe_layout_of = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t channels)>(PF_Symbol(image.library, "plugframe_layout_of"));
@@ -248,6 +252,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_gain_reduction_meter";
 	if (!image.plugframe_sidechain)
 		return "plugframe_sidechain";
+	if (!image.plugframe_processor_per_channel)
+		return "plugframe_processor_per_channel";
 	if (!image.plugframe_aux_buses)
 		return "plugframe_aux_buses";
 	if (!image.plugframe_aux_name)
@@ -308,6 +314,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_take_edits";
 	if (!image.plugframe_prepare)
 		return "plugframe_prepare";
+	if (!image.plugframe_prepare_per_channel)
+		return "plugframe_prepare_per_channel";
 	if (!image.plugframe_layout)
 		return "plugframe_layout";
 	if (!image.plugframe_input_layout)
@@ -501,6 +509,14 @@ bool plugframe_sidechain()
 	if (!image)
 		return {};
 	return image->plugframe_sidechain();
+}
+
+bool plugframe_processor_per_channel()
+{
+	PfImage* const image = PF_CurrentImage();
+	if (!image)
+		return {};
+	return image->plugframe_processor_per_channel();
 }
 
 uint32_t plugframe_aux_buses(bool input, uint32_t* layouts, uint32_t capacity)

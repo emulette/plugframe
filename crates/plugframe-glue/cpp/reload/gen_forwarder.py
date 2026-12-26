@@ -38,6 +38,7 @@ SPECIAL = {
     "plugframe_set_host",
     "plugframe_set_role",
     "plugframe_prepare",
+    "plugframe_prepare_per_channel",
     "plugframe_stop",
     "plugframe_restore",
     "plugframe_update_latency",

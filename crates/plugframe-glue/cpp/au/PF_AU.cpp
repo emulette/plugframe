@@ -12,6 +12,10 @@
 //   in and out is processed in place, its elements' channels in one order, unless the host sets the unit not to; a
 //   pair of two, or an instrument's, has the plugin read the input apart from the output, and the unit refuses to
 //   process in place.
+// - A plugin that allows it (Plugin::PROCESSOR_PER_CHANNEL) processes an effect's stream of as many channels in and out
+//   that match none of its pairs with a processor for each, in place as a pair of one layout. The unit reports its
+//   pairs alone, so that a host that asks makes an instance for each channel, as Logic Pro does: it is for one that
+//   sets the stream's channels without asking, as Audacity does.
 // - A plugin with a key input has another input element, Sidechain, mono, stereo or one of the layouts of the plugin's
 //   pairs: an effect's second, an instrument's only. Each render pulls it before the main input and hands the plugin
 //   the key; an element the host feeds nothing gives no key, nor does one Logic Pro feeds the main input's audio, as it
@@ -380,6 +384,8 @@ public:
 				for (const uint32_t key : mKeyLayouts)
 					addChannelInfo(key, pair.output);
 		}
+		mInitializeInfo = mChannelInfo;
+		mInitializeInfo.push_back(AUChannelInfo{ -1, -1 });
 		mInputTags = Tags(inputs);
 		mOutputTags = Tags(outputs);
 		mKeyTags = Tags(mKeyLayouts);
@@ -461,7 +467,17 @@ public:
 
 	OSStatus Initialize() override
 	{
-		const OSStatus result = Base::Initialize();
+		// The effect base refuses channels SupportedNumChannels does not name, which SetUp may process one by one.
+		const OSStatus result = [this] {
+			// Off again however the base leaves, which may throw.
+			struct Initializing
+			{
+				bool& on;
+				explicit Initializing(bool& flag) : on(flag) { on = true; }
+				~Initializing() { on = false; }
+			} initializing(mInitializing);
+			return Base::Initialize();
+		}();
 		if (result != noErr)
 			return result;
 		if (!SetUp())
@@ -516,12 +532,15 @@ public:
 
 	/// The channels of each of the plugin's pairs, the input's those of input element 0: an instrument's key's, in each
 	/// of its layouts, or else its first auxiliary input's, and none for an instrument without either; nothing for a
-	/// MIDI effect.
+	/// MIDI effect. The effect base, as it initializes the unit, is given as many channels in as out too, for a plugin
+	/// that may process each with a processor of its own; a host is not.
 	UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override
 	{
+		const std::vector<AUChannelInfo>& info =
+			cPF_Effect && mInitializing && plugframe_processor_per_channel() ? mInitializeInfo : mChannelInfo;
 		if (outInfo)
-			*outInfo = mChannelInfo.data();
-		return static_cast<UInt32>(mChannelInfo.size());
+			*outInfo = info.data();
+		return static_cast<UInt32>(info.size());
 	}
 
 	/// The tags of the layouts each element takes: the main ones those of their side of the plugin's pairs, the key's
@@ -1430,18 +1449,31 @@ protected:
 	/// The channels of input element 0 and of the output with which the unit initializes, and the tags of the layouts
 	/// each element takes.
 	std::vector<AUChannelInfo> mChannelInfo;
+	/// mChannelInfo, and as many channels in as out, for the effect base while it initializes the unit.
+	std::vector<AUChannelInfo> mInitializeInfo;
+	bool mInitializing{ false };
 	std::vector<AudioChannelLayoutTag> mInputTags;
 	std::vector<AudioChannelLayoutTag> mOutputTags;
 	std::vector<AudioChannelLayoutTag> mKeyTags;
-	/// The layouts processing is set up in, of the input and the output, and their channels, none for none.
+	/// The layouts processing is set up in, of the input and the output, and their channels, none for none. Where each
+	/// channel has a processor of its own, the layouts are none, and the channels in the elements' order.
 	PF_ElementLayout mInputLayout;
 	PF_ElementLayout mOutputLayout;
 	UInt32 mInputChannels{ 0 };
 	UInt32 mOutputChannels{ 0 };
 
 private:
-	/// Sets processing up in the first of the plugin's pairs the elements match, holding the work lock; whether the
-	/// plugin took it.
+	/// Whether the plugin may process input and output, which match none of its pairs, with a processor for each
+	/// channel: an effect's that allows it, of as many channels, whose tags do not say that they come in other orders.
+	static bool PerChannel(const PF_Element& input, const PF_Element& output)
+	{
+		return cPF_Effect && plugframe_processor_per_channel() && input.channels == output.channels &&
+		       input.channels >= 2 && input.channels <= cPF_MaxChannels &&
+		       !(input.tagged && output.tagged && !input.tag.Same(output.tag));
+	}
+
+	/// Sets processing up in the first of the plugin's pairs the elements match, or where they match none and it may,
+	/// with a processor for each channel, holding the work lock; whether the plugin took it.
 	bool SetUp()
 	{
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
@@ -1494,14 +1526,31 @@ private:
 			mAuxOutputOrders[index] = ElementOf(kAudioUnitScope_Output, 1 + index).As(mAuxOutputLayouts[index]);
 			auxMatch = auxMatch && mAuxOutputOrders[index].layout != PF_LAYOUT_NONE;
 		}
-		if (!chosen || !auxMatch || (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
-		    !plugframe_prepare(mPlugin, SampleRate(), chosen->input, chosen->output, mKeyLayout.layout,
-		                       this->GetMaxFramesPerSlice()))
+		if (!(chosen || PerChannel(input, output)) || !auxMatch ||
+		    (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE))
 			return false;
-		mInputChannels = plugframe_layout_channels(chosen->input);
-		mOutputChannels = plugframe_layout_channels(chosen->output);
+		if (chosen)
+		{
+			if (!plugframe_prepare(mPlugin, SampleRate(), chosen->input, chosen->output, mKeyLayout.layout,
+			                       this->GetMaxFramesPerSlice()))
+				return false;
+			mInputChannels = plugframe_layout_channels(chosen->input);
+			mOutputChannels = plugframe_layout_channels(chosen->output);
+		}
+		else
+		{
+			if (!plugframe_prepare_per_channel(mPlugin, SampleRate(), input.channels, mKeyLayout.layout,
+			                                   this->GetMaxFramesPerSlice()))
+				return false;
+			mInputLayout = PF_ElementLayout{};
+			for (UInt32 channel = 0; channel < cPF_MaxChannels; channel++)
+				mInputLayout.order[channel] = channel;
+			mOutputLayout = mInputLayout;
+			mInputChannels = input.channels;
+			mOutputChannels = output.channels;
+		}
 		// An input of another layout than the output's is read apart from it, and has buffers of its own.
-		mApart = chosen->input != chosen->output;
+		mApart = chosen && chosen->input != chosen->output;
 		if constexpr (cPF_Effect)
 			this->SetProcessesInPlace(mInPlaceAsked && !mApart);
 		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);

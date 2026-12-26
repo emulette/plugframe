@@ -5,16 +5,16 @@ use std::borrow::Cow;
 use std::cell::{RefCell, RefMut};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use plugframe::wrapper::{
-    self, AudioSlot, HostBuffers, Instance, Notices, Outcome, PacketReader, PacketWriter,
-    Processing, Restored, Shape, ValueText, to_midi,
+    self, AudioSlot, HostBuffers, Instance, MAX_CHANNELS, MAX_METERS, Notices, Outcome,
+    PacketReader, PacketWriter, Processing, Restored, Shape, ValueText, to_midi,
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host, HostEdits,
-    Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Role, StateKind, Tail,
-    Track, Transport,
+    Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Processor, Role,
+    StateKind, Tail, Track, Transport,
 };
 
 use crate::note_ids::NoteIds;
@@ -33,6 +33,18 @@ pub(crate) trait Glued {
         &self,
         sample_rate: f64,
         buses: Buses,
+        key: Option<Layout>,
+        max_frames: usize,
+    ) -> bool;
+    /// Sets up processing for `channels` channels, 2 or more, each with a processor of its own made for mono in and
+    /// out, and the key in `key`, `None` keeping the key's; whether the plugin allows it
+    /// (`Plugin::PROCESSOR_PER_CHANNEL`) and can run so. Until processing is set up again or ends, `process` and
+    /// `process_host` give each channel, in and out, to its processor, and the changes, the events, the key and the
+    /// auxiliary inputs to each one.
+    fn prepare_per_channel(
+        &self,
+        sample_rate: f64,
+        channels: usize,
         key: Option<Layout>,
         max_frames: usize,
     ) -> bool;
@@ -197,10 +209,27 @@ pub(crate) trait Glued {
     fn layout_of(&self, channels: usize) -> Option<Layout>;
 }
 
+/// What processes the channels past the first where each has a processor of its own
+/// (`Plugin::PROCESSOR_PER_CHANNEL`).
+struct FurtherChannels<T: Processor> {
+    /// Each channel's, from the second on.
+    slots: Vec<AudioSlot<T>>,
+    /// The parameters' values as the block starts, before the first channel's processing takes them through the block's
+    /// changes.
+    before: Parameters,
+    /// The parameters a further channel is processed with, which its own changes take through the block.
+    own: Parameters,
+}
+
 /// An instance of `P` and its audio thread's side.
 pub(crate) struct Glue<P: Plugin> {
     instance: Instance<P>,
+    /// The processor, the first channel's where each has its own.
     audio: AudioSlot<P::Processor>,
+    /// The further channels', where each has a processor of its own; none in the plugin's own layouts. For a plugin
+    /// that allows it, whoever changes or runs the processors holds it, `audio`'s among them, so that a block, a
+    /// change and an event reach every channel or none; the audio thread takes it without waiting.
+    further: Mutex<Option<FurtherChannels<P::Processor>>>,
     offline: AtomicBool,
     /// The instance is an AudioSuite plugin's, whose clips are processed without playback.
     audiosuite: AtomicBool,
@@ -230,6 +259,7 @@ impl<P: Plugin> Glue<P> {
         let glue = Self {
             instance: Instance::new(),
             audio: AudioSlot::default(),
+            further: Mutex::new(None),
             offline: AtomicBool::new(false),
             audiosuite: AtomicBool::new(false),
             apart: AtomicBool::new(false),
@@ -257,6 +287,80 @@ impl<P: Plugin> Glue<P> {
         for index in 0..curved.count() {
             curved.set_normalized(index, self.instance.parameters.normalized(index));
         }
+    }
+
+    /// The further channels', once no block runs; off the audio thread.
+    fn further(&self) -> MutexGuard<'_, Option<FurtherChannels<P::Processor>>> {
+        self.further.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `with` on the further channels' processors, none where the channels do not each have one, without waiting:
+    /// `None`, `with` not run, while another thread holds them, as it sets processing up or resets it.
+    fn try_further<R>(
+        &self,
+        with: impl FnOnce(Option<&FurtherChannels<P::Processor>>) -> R,
+    ) -> Option<R> {
+        if !P::PROCESSOR_PER_CHANNEL {
+            return Some(with(None));
+        }
+        let further = match self.further.try_lock() {
+            Ok(further) => further,
+            // A processor that panicked left the slots as they were.
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(with(further.as_ref()))
+    }
+
+    /// On the audio thread: processes a block with `process`, given the processor and the parameters to run it with,
+    /// and the channel it is of where each has its own, which it is called for in turn. Every channel starts from the
+    /// values the parameters have before the block, and takes the block's changes through it on its own: the first the
+    /// instance's parameters, and the others a copy. What became of the block, failed where any channel's processor
+    /// failed; `None`, nothing processed, while another thread holds the processors. Allocates nothing.
+    fn process_each(
+        &self,
+        mut process: impl FnMut(&AudioSlot<P::Processor>, &Parameters, Option<usize>) -> Outcome,
+    ) -> Option<Outcome> {
+        let parameters = &self.instance.parameters;
+        self.try_further(|further| {
+            let Some(further) = further else {
+                return process(&self.audio, parameters, None);
+            };
+            further.before.copy_from(parameters);
+            let mut outcome = process(&self.audio, parameters, Some(0));
+            for (index, slot) in further.slots.iter().enumerate() {
+                further.own.copy_from(&further.before);
+                if process(slot, &further.own, Some(index + 1)) == Outcome::Failed {
+                    outcome = Outcome::Failed;
+                }
+            }
+            outcome
+        })
+    }
+
+    /// Ends processing, notes the buses, the key and the processing to set up, and whether the plugin takes them.
+    fn note_set_up(
+        &self,
+        sample_rate: f64,
+        buses: Buses,
+        key: Option<Layout>,
+        max_frames: usize,
+    ) -> bool {
+        self.stop();
+        if !(sample_rate >= 1.0 && sample_rate.is_finite())
+            || !self.instance.set_buses(buses)
+            || key.is_some_and(|key| !self.instance.set_key(key))
+        {
+            return false;
+        }
+        self.apart
+            .store(buses.input() != buses.output(), Ordering::Release);
+        self.instance.set_up(Processing {
+            sample_rate,
+            max_frames: max_frames.max(1),
+            mode: self.mode(),
+        });
+        true
     }
 
     fn mode(&self) -> ProcessMode {
@@ -303,27 +407,62 @@ impl<P: Plugin> Glued for Glue<P> {
         key: Option<Layout>,
         max_frames: usize,
     ) -> bool {
-        self.audio.set(None);
-        if !(sample_rate >= 1.0 && sample_rate.is_finite())
-            || !self.instance.set_buses(buses)
-            || key.is_some_and(|key| !self.instance.set_key(key))
+        self.note_set_up(sample_rate, buses, key, max_frames) && self.restart()
+    }
+
+    fn prepare_per_channel(
+        &self,
+        sample_rate: f64,
+        channels: usize,
+        key: Option<Layout>,
+        max_frames: usize,
+    ) -> bool {
+        if !P::PROCESSOR_PER_CHANNEL
+            || !(2..=MAX_CHANNELS).contains(&channels)
+            || !self.note_set_up(sample_rate, Buses::effect(Layout::Mono), key, max_frames)
         {
             return false;
         }
-        self.apart
-            .store(buses.input() != buses.output(), Ordering::Release);
-        self.instance.set_up(Processing {
-            sample_rate,
-            max_frames: max_frames.max(1),
-            mode: self.mode(),
+        *self.further() = Some(FurtherChannels {
+            slots: (1..channels).map(|_| AudioSlot::default()).collect(),
+            before: self.instance.parameters.snapshot(),
+            own: self.instance.parameters.snapshot(),
         });
-        self.restart()
+        let prepared = self.restart();
+        if prepared {
+            log::info!("each of the {channels} channels has a processor of its own");
+        } else {
+            self.stop();
+        }
+        prepared
     }
 
     fn restart(&self) -> bool {
-        match self.instance.activate() {
-            Ok((active, _latency)) => {
-                self.audio.replace(active);
+        let count = self
+            .further()
+            .as_ref()
+            .map_or(0, |further| further.slots.len());
+        match self.instance.activate_channels(count) {
+            Ok((first, others, _latency)) => {
+                // Dropped once the audio thread may process again.
+                let mut old = Vec::new();
+                let mut held = self.further();
+                self.audio.replace(first);
+                if let Some(further) = held.as_mut() {
+                    old = std::mem::replace(
+                        &mut further.slots,
+                        others
+                            .into_iter()
+                            .map(|active| {
+                                let slot = AudioSlot::default();
+                                slot.set(Some(active));
+                                slot
+                            })
+                            .collect(),
+                    );
+                }
+                drop(held);
+                drop(old);
                 true
             }
             Err(error) => {
@@ -334,11 +473,18 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn stop(&self) {
+        let mut further = self.further();
         self.audio.set(None);
+        *further = None;
     }
 
     fn reset(&self) {
+        let further = self.further();
         self.audio.reset();
+        for slot in further.iter().flat_map(|further| &further.slots) {
+            slot.reset();
+        }
+        drop(further);
         let (reader, writer) = &mut *self.packets.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(reader) = reader {
             reader.clear();
@@ -384,17 +530,48 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn change_at(&self, index: usize, frame: usize, normalized: f64) {
-        self.audio
-            .change_at(&self.instance.parameters, index, frame, normalized);
+        let parameters = &self.instance.parameters;
+        // At once, the change is among the values every channel starts the next block from, and leaves the processors
+        // alone, so that one on another thread never keeps a block from being processed.
+        let held = (frame > 0)
+            .then(|| {
+                self.try_further(|further| {
+                    self.audio.change_at(parameters, index, frame, normalized);
+                    if let Some(further) = further {
+                        for slot in &further.slots {
+                            slot.change_at(&further.own, index, frame, normalized);
+                        }
+                    }
+                })
+            })
+            .flatten();
+        if held.is_none() {
+            parameters.set_normalized(index, normalized);
+        }
     }
 
     fn apply_changes(&self) {
         self.processed.store(false, Ordering::Relaxed);
-        self.audio.apply_changes(&self.instance.parameters);
+        self.try_further(|further| {
+            self.audio.apply_changes(&self.instance.parameters);
+            if let Some(further) = further {
+                for slot in &further.slots {
+                    slot.apply_changes(&further.own);
+                }
+            }
+        });
     }
 
     fn push_event(&self, event: Event<'_>) -> bool {
-        let taken = self.audio.push_event(event);
+        let taken = self
+            .try_further(|further| {
+                let taken = self.audio.push_event(event);
+                for slot in further.iter().flat_map(|further| &further.slots) {
+                    slot.push_event(event);
+                }
+                taken
+            })
+            .unwrap_or(false);
         if taken {
             self.events_held.store(true, Ordering::Relaxed);
         }
@@ -418,13 +595,20 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> Outcome {
-        let outcome = self.audio.process_frames(
-            frames,
-            channels,
-            &self.instance.parameters,
-            self.block_transport(transport),
-            self.mode(),
-        );
+        let (transport, mode) = (self.block_transport(transport), self.mode());
+        let outcome = self.process_each(|slot, parameters, channel| {
+            let channels = match channel {
+                Some(channel) => channels.get_mut(channel..=channel).unwrap_or_default(),
+                None => &mut *channels,
+            };
+            slot.process_frames(frames, channels, parameters, transport, mode)
+        });
+        let outcome = outcome.unwrap_or_else(|| {
+            for channel in channels {
+                channel.fill(0.0);
+            }
+            Outcome::NotProcessed
+        });
         self.processed
             .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
         outcome
@@ -444,16 +628,31 @@ impl<P: Plugin> Glued for Glue<P> {
         buffers: HostBuffers<'_>,
         transport: Transport,
     ) -> Outcome {
-        // SAFETY: the caller passes buffers as `AudioSlot::process_host` takes them.
-        let outcome = unsafe {
-            self.audio.process_host(
-                frames,
-                buffers,
-                &self.instance.parameters,
-                self.block_transport(transport),
-                self.mode(),
-            )
-        };
+        let (transport, mode) = (self.block_transport(transport), self.mode());
+        let outcome = self.process_each(|slot, parameters, channel| {
+            let buffers = match channel {
+                Some(channel) => HostBuffers {
+                    inputs: buffers.inputs.get(channel..=channel).unwrap_or_default(),
+                    outputs: buffers.outputs.get(channel..=channel).unwrap_or_default(),
+                    ..buffers
+                },
+                None => buffers,
+            };
+            // SAFETY: the caller passes buffers as `AudioSlot::process_host` takes them, and a channel's are of them.
+            unsafe { slot.process_host(frames, buffers, parameters, transport, mode) }
+        });
+        let outcome = outcome.unwrap_or_else(|| {
+            for output in buffers
+                .outputs
+                .iter()
+                .take_while(|output| !output.is_null())
+            {
+                // SAFETY: the caller passes `frames` writable samples in each output up to the first null one. A plugin
+                // whose processors another thread may hold here has no auxiliary outputs.
+                unsafe { output.write_bytes(0, frames) };
+            }
+            Outcome::NotProcessed
+        });
         self.processed
             .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
         outcome
@@ -508,13 +707,32 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn gain_reduction_level(&self) -> f32 {
-        wrapper::meter_level(MeterKind::CompressorReduction, self.audio.gain_reduction())
+        let reduction = self
+            .try_further(|further| {
+                further
+                    .iter()
+                    .flat_map(|further| &further.slots)
+                    .map(AudioSlot::gain_reduction)
+                    .fold(self.audio.gain_reduction(), f32::max)
+            })
+            .unwrap_or(0.0);
+        wrapper::meter_level(MeterKind::CompressorReduction, reduction)
     }
 
     fn meter_levels(&self, levels: &mut [f32]) {
         let count = levels.len().min(P::METERS.len());
         let levels = &mut levels[..count];
-        self.audio.meters(levels);
+        levels.fill(0.0);
+        self.try_further(|further| {
+            self.audio.meters(levels);
+            for slot in further.iter().flat_map(|further| &further.slots) {
+                let mut own = [0.0; MAX_METERS];
+                slot.meters(&mut own);
+                for (level, own) in levels.iter_mut().zip(own) {
+                    *level = level.max(own);
+                }
+            }
+        });
         for (level, meter) in levels.iter_mut().zip(P::METERS) {
             *level = wrapper::meter_level(meter.kind(), *level);
         }
@@ -694,5 +912,72 @@ fn midi_length(status: u8) -> usize {
     match status & 0xF0 {
         0xC0 | 0xD0 => 2,
         _ => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{Block, Note, Parameter, PluginError, Range, Setup};
+
+    use super::*;
+
+    /// Leaves each block as it came, for each channel on its own.
+    struct Apart;
+
+    impl Processor for Apart {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Apart {
+        const NAME: &'static str = "Apart";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[Parameter::new("on", "On", Range::Toggle, 0.0)];
+        const LAYOUTS: &'static [Layout] = &[Layout::Mono];
+        const PROCESSOR_PER_CHANNEL: bool = true;
+        const MIDI_INPUT: bool = true;
+        type Processor = Apart;
+
+        fn new() -> Self {
+            Apart
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Apart, PluginError> {
+            Ok(Apart)
+        }
+    }
+
+    #[test]
+    fn while_another_thread_holds_the_processors_a_block_is_silence_and_a_change_is_taken_at_once()
+    {
+        let glue = Glue::<Apart>::new();
+        assert!(glue.prepare_per_channel(48_000.0, 2, None, 4));
+        let note = Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)));
+        let play = || {
+            let (mut left, mut right) = ([1.0f32; 4], [2.0f32; 4]);
+            let outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+            let buffers = HostBuffers {
+                inputs: &outputs.map(<*mut f32>::cast_const),
+                outputs: &outputs,
+                ..HostBuffers::default()
+            };
+            // SAFETY: each buffer holds the block's 4 frames, and each input is its output's.
+            let outcome = unsafe { glue.process_host(4, buffers, Transport::default()) };
+            (outcome, left, right)
+        };
+        let held = glue.further();
+        assert_eq!(play(), (Outcome::NotProcessed, [0.0; 4], [0.0; 4]));
+        glue.change_at(0, 2, 1.0);
+        assert_eq!(glue.parameters().normalized(0_usize), 1.0);
+        assert!(!glue.push_event(note));
+        drop(held);
+        assert_eq!(play(), (Outcome::Processed, [1.0; 4], [2.0; 4]));
+        assert!(glue.push_event(note));
     }
 }

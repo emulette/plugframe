@@ -240,6 +240,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// (`Buses::effect`). `None`, the default, leaves it to `LAYOUTS` and `BUSES`: stereo, or else the first. A pair the
     /// plugin does not take does not build.
     const DEFAULT_BUSES: Option<Buses> = None;
+    /// Whether an AU of the plugin may process a stream of more channels than it has a layout for with a processor for
+    /// each channel, each made for mono. Not by default.
+    ///
+    /// Hosts are told of the plugin's layouts alone, and one that asks, as Logic Pro does, makes its own instance for
+    /// each channel; it is for a host that sets the stream's channels without asking, as Audacity does, where the
+    /// plugin would otherwise be refused. `Plugin::processor` is then called once for each channel, with the same
+    /// `Setup`, whose layouts are mono, and the same parameters.
+    ///
+    /// The processors of an instance share the plugin and its parameters: a plugin that hands its processor something
+    /// only one may hold, as the end of a queue, leaves it off. Each processor gets the whole of the key, of the
+    /// auxiliary inputs and of the notes and MIDI. A plugin that sets it without taking mono in and out, or with
+    /// `MIDI_OUTPUT` or `AUX_OUTPUTS`, which the processors cannot share, does not build. VST3, CLAP and AAX hosts are
+    /// not concerned.
+    const PROCESSOR_PER_CHANNEL: bool = false;
     /// Whether the plugin takes notes and MIDI, which `Block::events` gives its processor. Not by default.
     ///
     /// The processor takes each controller, the channel pressure and the pitch bend as 0 until an event says otherwise,

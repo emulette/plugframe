@@ -75,7 +75,9 @@ What the formats and hosts leave out:
   alone, and an effect's for each pair of another layout in than out it names, as mono in and stereo out: an insert
   only, without AudioSuite or multi-mono. A pair whose output has fewer channels than its input, as stereo in and mono
   out, has no host bypass there: Pro Tools offers none, and a session or the editor leaves it off.
-- Audio Unit: an instrument that takes a key input takes it on its only input element.
+- Audio Unit: an instrument that takes a key input takes it on its only input element. An effect refuses a stream of
+  other channels than its layouts', which a host such as Audacity sets without asking for those it takes, unless a
+  mono one lets each channel have a processor of its own (`Plugin::PROCESSOR_PER_CHANNEL`).
 - Notes: only VST3 and CLAP tell whether the user plays a note live (`Event::live`).
 - Meters: a plugin's gain reduction (`Plugin::GAIN_REDUCTION_METER`) shows in Pro Tools, in the VST3 hosts that read
   PreSonus' `IGainReductionInfo` and in the CLAP hosts that read the draft `gain-adjustment-metering`; no AU host shows

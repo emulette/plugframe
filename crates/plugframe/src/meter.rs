@@ -47,7 +47,7 @@ pub enum MeterKind {
 }
 
 /// The most meters a plugin shows.
-pub(crate) const MAX_METERS: usize = 16;
+pub const MAX_METERS: usize = 16;
 /// The longest name of a meter, in bytes, which the glue's C++ takes the name in room for.
 const MAX_NAME_BYTES: usize = 255;
 

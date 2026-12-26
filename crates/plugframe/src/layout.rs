@@ -454,32 +454,33 @@ pub(crate) const fn check_buses(
     }
 }
 
+/// Whether a plugin takes `pair`, as a `const fn` finds it: one of `buses`, or where it lists none, one of `layouts`
+/// the same in and out.
+const fn takes(pair: Buses, buses: &[Buses], layouts: &[Layout]) -> bool {
+    let mut taken = false;
+    let mut each = 0;
+    if buses.is_empty() {
+        while each < layouts.len() {
+            let layout = Some(layouts[each]);
+            taken |= same(pair.input, layout) && same(pair.output, layout);
+            each += 1;
+        }
+    } else {
+        while each < buses.len() {
+            taken |= same(pair.input, buses[each].input) && same(pair.output, buses[each].output);
+            each += 1;
+        }
+    }
+    taken
+}
+
 /// Checks a plugin's default pair as it builds, none passing: one of `buses`, or where it lists none, one of `layouts`
 /// the same in and out.
 pub(crate) const fn check_default(default: Option<Buses>, buses: &[Buses], layouts: &[Layout]) {
     let Some(default) = default else {
         return;
     };
-    let taken = if buses.is_empty() {
-        let mut taken = false;
-        let mut each = 0;
-        while each < layouts.len() {
-            let layout = Some(layouts[each]);
-            taken |= same(default.input, layout) && same(default.output, layout);
-            each += 1;
-        }
-        taken
-    } else {
-        let mut taken = false;
-        let mut each = 0;
-        while each < buses.len() {
-            taken |=
-                same(default.input, buses[each].input) && same(default.output, buses[each].output);
-            each += 1;
-        }
-        taken
-    };
-    if !taken {
+    if !takes(default, buses, layouts) {
         panic!(
             "a plugin's DEFAULT_BUSES is not a pair it takes: name one of its BUSES, or where it lists none, one of its LAYOUTS the same in and out"
         );
@@ -516,6 +517,30 @@ pub(crate) const fn check_aux(inputs: &[AuxBus], outputs: &[AuxBus], buses: &[Bu
             );
         }
         each += 1;
+    }
+}
+
+/// Checks, as it builds, a plugin that asks for a processor for each channel (`Plugin::PROCESSOR_PER_CHANNEL`), any
+/// other passing: it takes mono in and out, and has no output but the main one, which the processors do not share.
+pub(crate) const fn check_per_channel(
+    per_channel: bool,
+    buses: &[Buses],
+    layouts: &[Layout],
+    midi_output: bool,
+    aux_outputs: &[AuxBus],
+) {
+    if !per_channel {
+        return;
+    }
+    if !takes(Buses::effect(Layout::Mono), buses, layouts) {
+        panic!(
+            "a plugin with PROCESSOR_PER_CHANNEL does not take mono in and out, which each channel's processor is made for: list it in its BUSES, or in its LAYOUTS where it lists none"
+        );
+    }
+    if midi_output || !aux_outputs.is_empty() {
+        panic!(
+            "a plugin with PROCESSOR_PER_CHANNEL sends MIDI (MIDI_OUTPUT) or has auxiliary outputs (AUX_OUTPUTS): its channels' processors would each write the same one"
+        );
     }
 }
 
@@ -776,5 +801,32 @@ mod tests {
     #[should_panic(expected = "name is empty")]
     fn an_auxiliary_bus_without_a_name_fails_the_check() {
         check_aux(&[], &[BANDS[0], AuxBus::new("", Layout::Mono)], &[]);
+    }
+
+    #[test]
+    fn a_processor_for_each_channel_of_a_plugin_that_takes_mono_passes_the_check() {
+        let mono = Buses::effect(Layout::Mono);
+        check_per_channel(true, &[], &[Layout::Stereo, Layout::Mono], false, &[]);
+        check_per_channel(true, &[mono], &[Layout::Stereo], false, &[]);
+        check_per_channel(false, &[], &[Layout::Stereo], true, &BANDS);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not take mono in and out")]
+    fn a_processor_for_each_channel_of_a_plugin_without_mono_in_and_out_fails_the_check() {
+        let widening = Buses::new(Layout::Mono, Layout::Stereo);
+        check_per_channel(true, &[widening], &[Layout::Mono], false, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "sends MIDI")]
+    fn a_processor_for_each_channel_with_a_midi_output_fails_the_check() {
+        check_per_channel(true, &[], &[Layout::Mono], true, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "auxiliary outputs")]
+    fn a_processor_for_each_channel_with_an_auxiliary_output_fails_the_check() {
+        check_per_channel(true, &[], &[Layout::Mono], false, &BANDS);
     }
 }

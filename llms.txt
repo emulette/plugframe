@@ -124,6 +124,8 @@ Each type's documentation holds the rest:
   2021.10 on.
 - Logic Pro tells an Audio Unit it is not recording while it records, compensates a new AU latency only once playback
   starts again, and gives an AU's key as many channels as its main input.
+- Audacity sets a stereo track's two channels on an Audio Unit of a mono plugin without asking, which refuses them
+  unless the plugin sets `Plugin::PROCESSOR_PER_CHANNEL`; Logic Pro asks, and makes an instance for each channel.
 - Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the
   window shows empty for a moment as the editor opens.
 - REAPER tells a CLAP plugin it is not recording while it records, and lists no CLAP factory presets.

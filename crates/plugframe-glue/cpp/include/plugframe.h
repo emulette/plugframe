@@ -204,6 +204,9 @@ void plugframe_free(PfPlugin* plugin);
 bool plugframe_gain_reduction_meter();
 /// Whether the plugin takes a key input, without an instance: as the AU's and the AAX plugin's inputs are described.
 bool plugframe_sidechain();
+/// Whether an AU of the plugin may process a stream of more channels than it has a layout for with a processor for
+/// each, without an instance: plugframe_prepare_per_channel.
+bool plugframe_processor_per_channel();
 /// Writes the layouts of the plugin's auxiliary inputs if input, or of its auxiliary outputs, without an instance, in
 /// its order, up to capacity, and returns how many there are, at most PF_MAX_AUX: as the AU's elements and the AAX
 /// plugin's auxiliary output stems are described. Each takes its own layout only.
@@ -291,6 +294,14 @@ void plugframe_take_edits(const PfPlugin* plugin);
 /// takes the layouts and can run so. Not called during plugframe_process.
 bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key,
                        uint32_t max_frames);
+/// Sets up processing for channels channels, 2 to PF_MAX_CHANNELS, each with a processor of its own made for mono in
+/// and out, and the key as plugframe_prepare does; whether the plugin allows it (plugframe_processor_per_channel) and
+/// can run so. Until processing is set up again or ends, plugframe_process takes as many inputs and outputs, in one
+/// order, and gives each processor its channel, with the whole of the key, of the auxiliary inputs, of the parameter
+/// changes and of the events; the key's and the auxiliary inputs' buffers are then no output's. The latency and the
+/// tail are the instance's, and the meters the most of the channels'. Not called during plugframe_process.
+bool plugframe_prepare_per_channel(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key,
+                                   uint32_t max_frames);
 /// The number of the main output's layout, mono for a plugin without audio: the plugin's default until
 /// plugframe_prepare sets up another.
 uint32_t plugframe_layout(const PfPlugin* plugin);

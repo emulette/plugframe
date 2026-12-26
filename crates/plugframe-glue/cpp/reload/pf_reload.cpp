@@ -146,6 +146,8 @@ struct PF_Told
 	bool prepared = false;
 	double sampleRate = 0.0;
 	uint32_t input = 0, output = 0, key = 0, maxFrames = 0;
+	/// The channels with a processor each (plugframe_prepare_per_channel); 0 where it is set up in input and output.
+	uint32_t channels = 0;
 };
 
 /// An editor the glue opened, which a swap closes and opens again on the new instance.
@@ -580,8 +582,12 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_set_bypass(inner, bypass != 0);
 	if (said.offline)
 		image->plugframe_set_offline(inner, true);
-	if (said.prepared &&
-	    !image->plugframe_prepare(inner, said.sampleRate, said.input, said.output, said.key, said.maxFrames))
+	const auto prepare = [&] {
+		return said.channels > 0
+		           ? image->plugframe_prepare_per_channel(inner, said.sampleRate, said.channels, said.key, said.maxFrames)
+		           : image->plugframe_prepare(inner, said.sampleRate, said.input, said.output, said.key, said.maxFrames);
+	};
+	if (said.prepared && !prepare())
 	{
 		image->plugframe_free(inner);
 		return "the new instance could not be set up as the old one was";
@@ -1049,6 +1055,28 @@ bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t inpu
 		handle->said.output = output;
 		handle->said.key = key;
 		handle->said.maxFrames = max_frames;
+		handle->said.channels = 0;
+		// Prepared again, the instance tells the latency it has.
+		handle->latencyChanged.store(false, std::memory_order_relaxed);
+	}
+	return prepared;
+}
+
+bool plugframe_prepare_per_channel(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key,
+                                   uint32_t max_frames)
+{
+	PF_Handle* const handle = HandleOf(plugin);
+	const PF_Guard guard(plugin);
+	const bool prepared =
+	    guard.image->plugframe_prepare_per_channel(guard.inner, sample_rate, channels, key, max_frames);
+	const std::lock_guard<std::mutex> told(handle->told);
+	handle->said.prepared = prepared;
+	if (prepared)
+	{
+		handle->said.sampleRate = sample_rate;
+		handle->said.key = key;
+		handle->said.maxFrames = max_frames;
+		handle->said.channels = channels;
 		// Prepared again, the instance tells the latency it has.
 		handle->latencyChanged.store(false, std::memory_order_relaxed);
 	}

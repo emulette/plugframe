@@ -14,8 +14,8 @@ use plugframe::wrapper::{
     Shape, from_midi,
 };
 use plugframe::{
-    AuxBus, Buses, Editor, Event, FrameRate, Host, Message, Note, Notice, Role, StateKind, Tail,
-    TimeSignature, Timecode, Track, Transport, logging, panics,
+    AuxBus, Buses, Editor, Event, FrameRate, Host, Layout, Message, Note, Notice, Role, StateKind,
+    Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
 use super::changes::PendingChanges;
@@ -435,15 +435,52 @@ pub(super) unsafe extern "C" fn plugframe_prepare(
         let Some(buses) = buses_of(input, output) else {
             return false;
         };
-        let key = match key {
-            PF_LAYOUT_NONE => None,
-            key => match layout::layout(key) {
-                Some(key) => Some(key),
-                None => return false,
-            },
+        let Some(key) = key_of(key) else {
+            return false;
         };
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.prepare(sample_rate, buses, key, max_frames as usize)
+    })
+}
+
+/// The key's layout numbered `key`, none for `PF_LAYOUT_NONE`, which keeps the key's; `None` for a number of no layout.
+fn key_of(key: u32) -> Option<Option<Layout>> {
+    match key {
+        PF_LAYOUT_NONE => Some(None),
+        key => layout::layout(key).map(Some),
+    }
+}
+
+/// Sets up processing for `channels` channels, 2 to `PF_MAX_CHANNELS`, each with a processor of its own made for mono
+/// in and out, and the key as `plugframe_prepare` does; whether the plugin allows it
+/// (`plugframe_processor_per_channel`) and can run so. Until processing is set up again or ends, `plugframe_process`
+/// takes as many inputs and outputs, in one order, and gives each processor its channel, with the whole of the key, of
+/// the auxiliary inputs, of the parameter changes and of the events; the key's and the auxiliary inputs' buffers are
+/// then no output's, as the first channel's is written before the next reads them. The latency and the tail are the
+/// instance's, and the meters the most of the channels'. Not called during `plugframe_process`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_prepare_per_channel(
+    plugin: *const PfPlugin,
+    sample_rate: f64,
+    channels: u32,
+    key: u32,
+    max_frames: u32,
+) -> bool {
+    panics::caught(false, || {
+        let Some(key) = key_of(key) else {
+            return false;
+        };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.prepare_per_channel(
+            sample_rate,
+            channels as usize,
+            key,
+            max_frames as usize,
+        )
     })
 }
 
@@ -3202,5 +3239,361 @@ pub(crate) mod tests {
             assert!(!plugframe_push_midi(plugin, 0, note.as_ptr(), note.len()));
             plugframe_free(plugin);
         }
+    }
+
+    /// Mono in and out with a key, taking MIDI, for an AU to run once for each channel: its output is the running sum
+    /// of its input, delayed by the latency, times the gain, with the key added and the velocity of the last note. It
+    /// has `Looking`'s parameters and `Fragile`'s latency and failure, fails at an input past 100, and meters its peak.
+    struct Summing;
+
+    /// `Summing`'s look and gain.
+    const SUM_LOOK: u32 = 0;
+    const SUM_GAIN: u32 = 1;
+
+    #[derive(Default)]
+    struct Sum {
+        sum: f32,
+        velocity: f32,
+        peak: f32,
+    }
+
+    impl Processor for Sum {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let gain = block.plain(SUM_GAIN as usize) as f32;
+            let input = block.delayed_input(0).to_vec();
+            let key = block.key().map(|key| key[0].to_vec());
+            let events = block.events();
+            if input.iter().any(|&sample| sample > 100.0) {
+                block.fail();
+            }
+            self.peak = 0.0;
+            for frame in 0..block.frames() {
+                for event in events.iter().filter(|event| event.offset == frame) {
+                    self.take(event.message);
+                }
+                self.sum += input[frame];
+                let key = key.as_ref().map_or(0.0, |key| key[frame]);
+                let output = self.sum * gain + key + self.velocity;
+                self.peak = self.peak.max(output.abs());
+                block.channels()[0][frame] = output;
+            }
+            if block.frames() == 0 {
+                for event in events.iter() {
+                    self.take(event.message);
+                }
+            }
+        }
+
+        fn reset(&mut self) {
+            *self = Self::default();
+        }
+
+        fn meters(&self, values: &mut [f32]) {
+            values[0] = self.peak;
+        }
+
+        fn gain_reduction(&self) -> f32 {
+            self.peak
+        }
+    }
+
+    impl Sum {
+        fn take(&mut self, message: Message<'_>) {
+            if let Message::NoteOn(note) = message {
+                self.velocity = note.velocity;
+            }
+        }
+    }
+
+    impl Plugin for Summing {
+        const NAME: &'static str = "Summing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKING_PARAMETERS;
+        const LAYOUTS: &'static [Layout] = &[Layout::Mono];
+        const PROCESSOR_PER_CHANNEL: bool = true;
+        const SIDECHAIN: bool = true;
+        const MIDI_INPUT: bool = true;
+        const METERS: &'static [plugframe::Meter] = &[plugframe::Meter::new(
+            "Output",
+            plugframe::MeterKind::Output,
+        )];
+        type Processor = Sum;
+
+        fn new() -> Self {
+            Summing
+        }
+
+        fn processor(&self, setup: &Setup, parameters: &Parameters) -> Result<Sum, PluginError> {
+            assert_eq!(
+                (setup.input, setup.layout),
+                (Some(Layout::Mono), Layout::Mono)
+            );
+            if parameters.plain(SUM_LOOK as usize) == 3.0 {
+                return Err("the test plugin makes no processor at that latency".into());
+            }
+            Ok(Sum::default())
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.plain(SUM_LOOK as usize) as u32
+        }
+    }
+
+    /// The frames of the blocks `Summed` plays.
+    const SUMMED: usize = 8;
+
+    /// An instance of `Summing` with a processor for each of two channels, at a rate its bypass switches at in a
+    /// sample.
+    struct Summed(*mut PfPlugin);
+
+    impl Summed {
+        fn new() -> Self {
+            // SAFETY: the format is a nul-terminated string; the instance is freed as this drops.
+            unsafe {
+                let plugin = new::<Summing>(c"test".as_ptr(), PF_KIND_MIDI_CONTROLLED_EFFECT);
+                assert!(plugframe_prepare_per_channel(
+                    plugin,
+                    100.0,
+                    2,
+                    PF_LAYOUT_NONE,
+                    SUMMED as u32
+                ));
+                Self(plugin)
+            }
+        }
+
+        /// Plays a block of the transport stopped, each channel's input throughout its value of `inputs` and the key's
+        /// `key`, in the outputs' buffers; whether every channel was processed, and the outputs.
+        fn play(&self, inputs: [f32; 2], key: Option<f32>) -> (bool, [[f32; SUMMED]; 2]) {
+            let mut channels = inputs.map(|input| [input; SUMMED]);
+            let [left, right] = &mut channels;
+            let pointers = [left.as_mut_ptr(), right.as_mut_ptr()];
+            let held = [key.unwrap_or_default(); SUMMED];
+            let transport = PfTransport {
+                playing: false,
+                ..transport()
+            };
+            // SAFETY: the instance lives; each buffer holds the block's frames, and each input is its output's buffer.
+            let processed = unsafe {
+                plugframe_process(
+                    self.0,
+                    pointers.map(<*mut f32>::cast_const).as_ptr(),
+                    2,
+                    pointers.as_ptr(),
+                    2,
+                    SUMMED as u32,
+                    [held.as_ptr()].as_ptr(),
+                    u32::from(key.is_some()),
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    transport,
+                )
+            };
+            (processed, channels)
+        }
+
+        fn set(&self, parameter: u32, value: f64, frame: u32) {
+            // SAFETY: the instance lives.
+            unsafe { plugframe_set_parameter_at(self.0, parameter, value, frame) };
+        }
+
+        fn note(&self, offset: u32, velocity: u8) {
+            let note = [0x90, 60, velocity];
+            // SAFETY: the instance lives, and `note` holds its bytes.
+            assert!(unsafe { plugframe_push_midi(self.0, offset, note.as_ptr(), note.len()) });
+        }
+    }
+
+    impl Drop for Summed {
+        fn drop(&mut self) {
+            // SAFETY: the instance came from `new`, and nothing uses it after.
+            unsafe { plugframe_free(self.0) };
+        }
+    }
+
+    /// The sum of a constant `input` over the frames up to and with `frame`.
+    fn summed(input: f32, frame: usize) -> f32 {
+        input * (frame + 1) as f32
+    }
+
+    #[test]
+    fn each_channel_s_processor_has_its_own_memory_and_takes_a_change_at_its_frame() {
+        let instance = Summed::new();
+        let inputs = [1.0, 10.0];
+        let (_, first) = instance.play(inputs, None);
+        // One change within the block, and one past its end, which is the next block's from its start.
+        instance.set(SUM_GAIN, 0.5, 3);
+        instance.set(SUM_GAIN, 0.25, SUMMED as u32);
+        let (_, second) = instance.play(inputs, None);
+        let (_, third) = instance.play(inputs, None);
+        for (channel, input) in inputs.into_iter().enumerate() {
+            for frame in 0..SUMMED {
+                assert_eq!(first[channel][frame], summed(input, frame));
+                let gain = if frame < 3 { 1.0 } else { 0.5 };
+                assert_eq!(
+                    second[channel][frame],
+                    summed(input, SUMMED + frame) * gain,
+                    "channel {channel}, frame {frame}"
+                );
+                assert_eq!(
+                    third[channel][frame],
+                    summed(input, 2 * SUMMED + frame) * 0.25
+                );
+            }
+        }
+        // SAFETY: the instance lives.
+        unsafe { plugframe_reset(instance.0) };
+        let (_, after) = instance.play(inputs, None);
+        assert_eq!(after.map(|channel| channel[0]), [0.25, 2.5]);
+    }
+
+    #[test]
+    fn a_new_latency_makes_each_channel_s_processor_again_or_none() {
+        let instance = Summed::new();
+        instance.play([1.0, 10.0], None);
+        instance.set(SUM_LOOK, 2.0, 0);
+        // SAFETY: the instance lives.
+        assert!(unsafe { plugframe_restart_for_latency(instance.0) });
+        let (_, late) = instance.play([1.0, 10.0], None);
+        for (channel, input) in [1.0, 10.0].into_iter().enumerate() {
+            assert_eq!(late[channel][..2], [0.0; 2], "channel {channel}");
+            assert_eq!(late[channel][2], input, "channel {channel}");
+        }
+        instance.set(SUM_LOOK, 3.0, 0);
+        // SAFETY: the instance lives.
+        unsafe {
+            assert!(!plugframe_restart_for_latency(instance.0));
+            assert_eq!(plugframe_latency(instance.0), 2);
+        }
+        let (_, on) = instance.play([1.0, 10.0], None);
+        assert_eq!(
+            on.map(|channel| channel[0]),
+            [7.0, 70.0],
+            "the ones there go on"
+        );
+    }
+
+    #[test]
+    fn the_bypass_the_notes_and_the_key_reach_each_channel_s_processor() {
+        let instance = Summed::new();
+        instance.note(3, 127);
+        let (_, output) = instance.play([1.0, 10.0], Some(0.5));
+        for (channel, input) in [1.0, 10.0].into_iter().enumerate() {
+            for (frame, &sample) in output[channel].iter().enumerate() {
+                let velocity = if frame < 3 { 0.0 } else { 1.0 };
+                assert_eq!(sample, summed(input, frame) + 0.5 + velocity);
+            }
+        }
+        // A note in a block of no frames, as a host that renders nothing leaves it.
+        instance.note(0, 0x40);
+        // SAFETY: the instance lives; a block of no frames reads no buffer.
+        unsafe {
+            plugframe_process(
+                instance.0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                transport(),
+            );
+        }
+        let (_, output) = instance.play([0.0; 2], None);
+        let sums = [1.0, 10.0].map(|input| summed(input, SUMMED - 1));
+        assert_eq!(output, sums.map(|sum| [sum + 64.0 / 127.0; SUMMED]));
+        // SAFETY: the instance lives.
+        unsafe { plugframe_set_bypass(instance.0, true) };
+        let (_, output) = instance.play([1.0, 10.0], None);
+        assert_eq!(output, [[1.0; SUMMED], [10.0; SUMMED]]);
+    }
+
+    #[test]
+    fn a_channel_that_fails_fails_the_block_and_the_meters_are_the_most_of_the_channels() {
+        let instance = Summed::new();
+        let mut levels = [0.0f32; 1];
+        assert!(instance.play([0.01, 0.05], None).0);
+        // SAFETY: the instance lives, and `levels` holds a value.
+        let reduction = unsafe {
+            plugframe_meter_levels(instance.0, levels.as_mut_ptr(), 1);
+            plugframe_gain_reduction_level(instance.0)
+        };
+        assert!((levels[0] - 0.4).abs() < 1e-6, "{}", levels[0]);
+        let most = wrapper::meter_level(plugframe::MeterKind::CompressorReduction, 0.4);
+        assert!((reduction - most).abs() < 1e-6, "{reduction}");
+        let (processed, output) = instance.play([1.0, 101.0], None);
+        assert!(!processed);
+        assert!(output[0][0] > 1.0, "the other channel is processed");
+        assert!(!instance.play([101.0, 1.0], None).0);
+        assert!(instance.play([1.0, 1.0], None).0);
+    }
+
+    #[test]
+    fn processing_is_set_up_per_channel_only_for_a_plugin_that_allows_it() {
+        let prepare = |plugin, channels, key| {
+            // SAFETY: each caller below passes a live instance.
+            unsafe { plugframe_prepare_per_channel(plugin, 48_000.0, channels, key, SUMMED as u32) }
+        };
+        assert!(crate::processor_per_channel::<Summing>());
+        assert!(!crate::processor_per_channel::<Looking>());
+        // SAFETY: the format is a nul-terminated string; the instance is freed here and used only before.
+        unsafe {
+            let plugin = new::<Looking>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!prepare(plugin, 2, PF_LAYOUT_NONE));
+            plugframe_free(plugin);
+        }
+        let instance = Summed::new();
+        let most = MAX_CHANNELS as u32;
+        for (channels, key, takes) in [
+            (1, PF_LAYOUT_NONE, false),
+            (most, PF_LAYOUT_NONE, true),
+            (most + 1, PF_LAYOUT_NONE, false),
+            (2, 1_000, false),
+            (2, layout::number(Layout::Stereo), true),
+        ] {
+            assert_eq!(
+                prepare(instance.0, channels, key),
+                takes,
+                "{channels} channels"
+            );
+        }
+        // Set up in its own layout again, it has the one processor.
+        let mut samples = [1.0f32; SUMMED];
+        // SAFETY: the instance lives; the buffer holds the block's frames.
+        unsafe {
+            assert!(plugframe_prepare(
+                instance.0,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                SUMMED as u32
+            ));
+            assert_eq!(plugframe_layout(instance.0), mono());
+            plugframe_process(
+                instance.0,
+                [samples.as_ptr()].as_ptr(),
+                1,
+                [samples.as_mut_ptr()].as_ptr(),
+                1,
+                SUMMED as u32,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                transport(),
+            );
+        }
+        assert_eq!(samples[SUMMED - 1], SUMMED as f32);
     }
 }

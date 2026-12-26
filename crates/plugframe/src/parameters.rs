@@ -189,7 +189,8 @@ impl Parameters {
 
     /// The values now, held apart, so that what reads them twice reads the same while a host or the editor changes
     /// them. Allocates.
-    pub(crate) fn snapshot(&self) -> Self {
+    #[doc(hidden)]
+    pub fn snapshot(&self) -> Self {
         Self {
             list: self.list,
             ids: self.ids.clone(),
@@ -215,7 +216,8 @@ impl Parameters {
     }
 
     /// Sets every value to `other`'s, a snapshot of the same parameters taking the values now. Allocates nothing.
-    pub(crate) fn copy_from(&self, other: &Parameters) {
+    #[doc(hidden)]
+    pub fn copy_from(&self, other: &Parameters) {
         debug_assert!(std::ptr::eq(self.list, other.list));
         for (value, other) in self.values.iter().zip(&other.values) {
             value.store(other.load(Ordering::Relaxed), Ordering::Relaxed);
