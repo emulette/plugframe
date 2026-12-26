@@ -129,6 +129,9 @@ Every host:
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
+- Monitor's scale (Windows; REAPER, Cubase and Pro Tools): with two monitors of different scales, dragging the host's
+  window with the editor open from one to the other, and back, makes the editor's size and text follow the scale, nothing
+  of it cut.
 - AU window: in Logic and REAPER the editor fills its window as it opens and each time it opens again.
 - Sizes: 100%, 150% and 200% ask for the editor's size at 100% times that, fitted to the screen in its proportions;
   the size chosen lights while the editor is at it.

@@ -14,7 +14,7 @@ use std::ptr::NonNull;
 
 use baseview::WindowContext;
 use baseview::dpi::LogicalSize;
-use egui::{Pos2, Rect, Vec2, pos2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -373,6 +373,23 @@ pub(crate) fn origin_on_screen(window: &impl HasWindowHandle) -> Option<Pos2> {
         unsafe { ClientToScreen(hwnd, &mut corner) }
             .as_bool()
             .then(|| pos2(corner.x as f32, corner.y as f32))
+    })
+}
+
+/// Where the child window `hwnd` is in its parent's client area, in its pixels; `None` where Windows does not say.
+pub(super) fn rect_in_parent(hwnd: HWND) -> Option<Rect> {
+    in_dpi_of(hwnd, || {
+        let (mut outer, mut corner) = (RECT::default(), POINT::default());
+        // SAFETY: the window is this thread's, and its parent lives while it does; the rectangle and the point are
+        // written for the calls alone.
+        unsafe {
+            let parent = GetParent(hwnd).ok()?;
+            GetWindowRect(hwnd, &mut outer).ok()?;
+            if !ClientToScreen(parent, &mut corner).as_bool() {
+                return None;
+            }
+        }
+        Some(rect(outer).translate(-vec2(corner.x as f32, corner.y as f32)))
     })
 }
 

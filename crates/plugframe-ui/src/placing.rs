@@ -1,4 +1,5 @@
-//! Where a window the editor opens beside it, and a popup it opens, go on the screen.
+//! Where a window the editor opens beside it, and a popup it opens, go on the screen, and the place the editor's own
+//! window takes on a monitor of another scale.
 
 use egui::{Pos2, Rect, Vec2, pos2};
 
@@ -57,6 +58,22 @@ pub(crate) fn under_popup(work: Rect, row: Rect, size: Vec2, margin: f32) -> Rec
 /// A rectangle `size` large at `corner`, moved in as far as it must to stay within `room`, which is at least as large.
 fn within(room: Rect, corner: Pos2, size: Vec2) -> Rect {
     Rect::from_min_size(corner.min(room.max - size).max(room.min), size)
+}
+
+/// The DPIs a window is scaled between: wider than the scales Windows offers, 100% to 500% of 96.
+#[cfg(any(windows, test))]
+const DPIS: std::ops::RangeInclusive<u32> = 48..=960;
+
+/// The place of a window at `rect`, in pixels, as it goes from a DPI of `old` to one of `new`: its top left corner stays,
+/// and its size is as many logical pixels, to the nearest pixel; `None` where the DPI stays, or either is none a monitor
+/// has.
+#[cfg(any(windows, test))]
+pub(crate) fn scaled(rect: Rect, old: u32, new: u32) -> Option<Rect> {
+    if old == new || !DPIS.contains(&old) || !DPIS.contains(&new) {
+        return None;
+    }
+    let size = rect.size() * (new as f32 / old as f32);
+    Some(Rect::from_min_size(rect.min, size.round()))
 }
 
 #[cfg(test)]
@@ -213,5 +230,14 @@ mod tests {
             under_popup(WORK, rect(100.0, 800.0, 200.0, 20.0), MENU, MARGIN),
             rect(300.0, 596.0, 200.0, 300.0)
         );
+    }
+    #[test]
+    fn a_window_keeps_its_corner_and_its_logical_size_at_another_dpi() {
+        let at = rect(-30.0, 40.0, 401.0, 300.0);
+        assert_eq!(scaled(at, 96, 144), Some(rect(-30.0, 40.0, 602.0, 450.0)));
+        assert_eq!(scaled(at, 192, 96), Some(rect(-30.0, 40.0, 201.0, 150.0)));
+        for (old, new) in [(96, 96), (0, 96), (96, 0), (96, u32::MAX), (u32::MAX, 96)] {
+            assert_eq!(scaled(at, old, new), None, "{old} to {new}");
+        }
     }
 }

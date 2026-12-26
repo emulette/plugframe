@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use plugframe::{Editor, EditorContext, NoHost, OpenEditor, Parameters, ParentWindow};
 use plugframe_ui::EguiEditor;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
-    PeekMessageW, QS_ALLINPUT, TranslateMessage, WINDOW_EX_STYLE, WS_CLIPCHILDREN, WS_POPUP,
-    WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, GetWindowRect, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
+    WINDOW_EX_STYLE, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -59,6 +59,12 @@ impl Host {
             .expect("the editor opens")
     }
 
+    /// The editor's window in the host's.
+    pub fn editor_window(&self) -> HWND {
+        // SAFETY: only looks the host's window's child up.
+        unsafe { GetWindow(self.window, GW_CHILD) }.expect("the editor opened a window")
+    }
+
     /// Takes the thread's messages until `done`, the queue emptying each time.
     pub fn until(&self, done: impl Fn() -> bool) {
         let deadline = Instant::now() + DEADLINE;
@@ -73,6 +79,14 @@ impl Host {
             unsafe { MsgWaitForMultipleObjects(None, false, left.as_millis() as u32, QS_ALLINPUT) };
         }
     }
+}
+
+/// Where a window is on the screen, in pixels.
+pub fn place(window: HWND) -> RECT {
+    let mut rect = RECT::default();
+    // SAFETY: the rectangle is written for the call alone.
+    unsafe { GetWindowRect(window, &mut rect) }.expect("the window is there");
+    rect
 }
 
 impl Drop for Host {

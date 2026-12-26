@@ -6,22 +6,28 @@
 //!   the rectangle is clipped to the parent, and what baseview validates leaves the rest of the region. The procedure
 //!   validates the window then.
 //!
+//! - A window in another gets no `WM_DPICHANGED`, the one message baseview takes a new DPI from, as the host's window goes
+//!   to a monitor of another scale, but a `WM_DPICHANGED_AFTERPARENT`. The procedure gives baseview the first in place of
+//!   the second: the window keeps its logical size, which baseview asks the host for in the new pixels.
+//!
 //! The procedure runs within calls of Windows' and of baseview's, and what it calls may send the window messages of
 //! their own: nothing is borrowed while it calls the procedure before it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use raw_window_handle::HasWindowHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
+use windows::Win32::Graphics::Gdi::{GetUpdateRect, InvalidateRect, ValidateRect};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_NCDESTROY, WM_PAINT,
-    WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_DPICHANGED,
+    WM_DPICHANGED_AFTERPARENT, WM_NCDESTROY, WM_PAINT, WNDPROC,
 };
 
 use super::typing::{self, Composer};
-use super::view::hwnd;
+use super::view::{hwnd, rect_in_parent};
+use crate::placing;
 
 /// An editor's window, subclassed.
 struct Subclassed {
@@ -30,6 +36,8 @@ struct Subclassed {
     previous: WNDPROC,
     /// What it does with its input method; none if the system refused it one.
     composer: RefCell<Option<Rc<Composer>>>,
+    /// The DPI it draws at.
+    dpi: Cell<u32>,
 }
 
 thread_local! {
@@ -61,6 +69,8 @@ pub(crate) fn subclass(window: &impl HasWindowHandle) {
         hwnd,
         previous,
         composer: RefCell::new(None),
+        // SAFETY: the window is the editor's, alive while `window` is.
+        dpi: Cell::new(unsafe { GetDpiForWindow(hwnd) }),
     });
     WINDOWS.with_borrow_mut(|windows| windows.push(ours));
 }
@@ -119,6 +129,7 @@ unsafe extern "system" fn subclassed(
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
             return LRESULT(0);
         }
+        WM_DPICHANGED_AFTERPARENT => ours.follow_dpi(),
         WM_NCDESTROY => ours.forget(),
         _ => {}
     }
@@ -135,6 +146,40 @@ fn nothing_to_paint(hwnd: HWND) -> bool {
 }
 
 impl Subclassed {
+    /// Has baseview take the DPI the window has, if it is another than it had.
+    fn follow_dpi(&self) {
+        // SAFETY: the window is alive for the message it is sent.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        let Some(scaled) =
+            rect_in_parent(self.hwnd).and_then(|rect| placing::scaled(rect, self.dpi.get(), dpi))
+        else {
+            return;
+        };
+        // Before the message: the host may move the window again within it.
+        self.dpi.set(dpi);
+        let suggested = RECT {
+            left: scaled.min.x as i32,
+            top: scaled.min.y as i32,
+            right: scaled.max.x as i32,
+            bottom: scaled.max.y as i32,
+        };
+        let dpi = dpi as usize;
+        // SAFETY: the window's own procedure, with the DPI across and down and the rectangle the message has, which
+        // outlives the call.
+        unsafe {
+            CallWindowProcW(
+                self.previous,
+                self.hwnd,
+                WM_DPICHANGED,
+                WPARAM(dpi | dpi << 16),
+                LPARAM(&raw const suggested as isize),
+            );
+            // baseview does not tell the editor of the size it goes back to where the host refuses the new one: the next
+            // frame finds it.
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
     /// Puts back the procedure the window had, as it is destroyed, and removes the thread's input method hook with the
     /// last window that needs it.
     fn forget(&self) {
