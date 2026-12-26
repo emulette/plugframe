@@ -1,9 +1,16 @@
 //! The fixed-size strings VST3 structures hold: UTF-8 `char8` arrays and UTF-16 `TChar` arrays, both nul-terminated.
-//! A text cut to fit is cut between characters, so that a host never reads half of one.
+//! A text cut to fit is cut between characters, so that a host never reads half of one. And the texts of a host's
+//! attribute list.
 
 use std::ffi::c_char;
 
-use vst3::Steinberg::Vst::TChar;
+use vst3::ComRef;
+use vst3::Steinberg::Vst::{IAttributeList, IAttributeListTrait, TChar};
+use vst3::Steinberg::{kResultOk, kResultTrue};
+
+/// The longest text read of an attribute list, in UTF-16 units, its nul among them: the room the SDK asks for a file's
+/// path, the longest of them.
+const TEXT_UNITS: usize = 1_024;
 
 /// Copies `text` into `target` as UTF-8, its whole characters that fit with its terminating nul.
 pub(super) fn copy_utf8(text: &str, target: &mut [c_char]) {
@@ -53,6 +60,14 @@ pub(super) fn read_utf16(units: &[TChar]) -> String {
         .position(|&unit| unit == 0)
         .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..length])
+}
+
+/// The text `list` holds at `key`, the SDK's nul-terminated constant, if it holds any.
+pub(super) fn text(list: &ComRef<'_, IAttributeList>, key: *const c_char) -> Option<String> {
+    let mut units = [0 as TChar; TEXT_UNITS];
+    // SAFETY: the key is nul-terminated, and the buffer holds as many bytes as are given.
+    let result = unsafe { list.getString(key, units.as_mut_ptr(), size_of_val(&units) as u32) };
+    (result == kResultOk || result == kResultTrue).then(|| read_utf16(&units))
 }
 
 #[cfg(test)]

@@ -10,29 +10,13 @@ use vst3::Steinberg::Vst::ChannelContext::{
     IInfoListenerTrait, kChannelColorKey, kChannelIndexKey, kChannelIndexNamespaceKey,
     kChannelNameKey, kChannelPluginLocationKey, kChannelUIDKey,
 };
-use vst3::Steinberg::Vst::{IAttributeList, IAttributeListTrait, TChar};
+use vst3::Steinberg::Vst::{IAttributeList, IAttributeListTrait};
 use vst3::Steinberg::{int64, kInternalError, kInvalidArgument, kResultOk, kResultTrue, tresult};
 
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
-
-/// The longest text read, in UTF-16 units, its nul among them.
-const TEXT_UNITS: usize = 1_024;
-
-/// The text `list` holds at `key`, the SDK's nul-terminated constant, if it holds any.
-fn text(list: &ComRef<'_, IAttributeList>, key: *const std::ffi::c_char) -> Option<String> {
-    let mut units = [0 as TChar; TEXT_UNITS];
-    // SAFETY: the key is nul-terminated, and the buffer holds as many bytes as are given.
-    let result = unsafe { list.getString(key, units.as_mut_ptr(), size_of_val(&units) as u32) };
-    (result == kResultOk || result == kResultTrue).then(|| {
-        let length = units
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(TEXT_UNITS);
-        String::from_utf16_lossy(&units[..length])
-    })
-}
+use crate::strings::text;
 
 /// The integer `list` holds at `key`, the SDK's nul-terminated constant, if it holds one.
 fn integer(list: &ComRef<'_, IAttributeList>, key: *const std::ffi::c_char) -> Option<int64> {
@@ -89,6 +73,7 @@ mod tests {
 
     use plugframe::{Parameter, Parameters, Plugin, PluginError, Range, Setup};
     use vst3::Steinberg::Vst::IAttributeList_::AttrID;
+    use vst3::Steinberg::Vst::TChar;
     use vst3::Steinberg::{kResultFalse, uint32};
     use vst3::{Class, ComWrapper};
 
