@@ -6,8 +6,9 @@
 // stems Pro Tools gives a track of the input's layout. Each version processes in the data model (the
 // SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
 // is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
-// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, and nor does a
-// plugin whose manifest says so. For a plugin with a
+// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, except an effect that
+// takes them, sends none and has `multi-mono = true` in its manifest, and nor does a plugin whose manifest has
+// `multi-mono = false`. For a plugin with a
 // processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host
 // processor, which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite
 // plugin in its place, an effect of its own, which hands the clips selected to it through the host processor and
@@ -174,7 +175,13 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
 	if (!asked.HasEditor())
 		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);
-	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO || input != output)
+	// Avid advises against multi-mono for a plugin with a MIDI input: each channel's instance has an input of its own,
+	// which the user connects one by one or together, and the channels part where only some are. An effect that takes
+	// notes and MIDI runs so only where its manifest asks for it in so many words.
+	const bool offersWithMIDI =
+		cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT && cPF_MultiMono == PF_AAX_MultiMono::key_true;
+	if ((takesMIDI && !offersWithMIDI) || sendsMIDI || !auxOutputs.empty() ||
+	    cPF_MultiMono == PF_AAX_MultiMono::key_false || input != output)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,

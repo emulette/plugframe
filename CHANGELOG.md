@@ -50,6 +50,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Parameter::with_group` fails the build for a path with an empty step, as `EQ//Low` or `/Low`: name each step, or leave out the slash.
 - plugframe's own work on a block follows the channels and buses the plugin has, where it was that of the most a plugin may have: for a stereo effect in blocks of 16 frames it takes less than half the time.
 - VST3: a host that gives 9.1.6 as the ITU arrangement, left and right of centre in the wides' place, now gets it, each channel at its place, where the plugin refused it; 9.0.4, 9.0.6 and 9.1.4 come in either arrangement too.
+- AAX: an effect that takes notes and MIDI runs in multi-mono where its manifest says `multi-mono = true`, where the key did nothing for it: take the key out to stay out of multi-mono.
 
 ### Fixed
 

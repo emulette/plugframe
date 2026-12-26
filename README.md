@@ -69,12 +69,14 @@ What the formats and hosts leave out:
   with the plugin's own; [plugframe-vst3's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) has their ids.
 - AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes from
   a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and later.
-  A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has no
-  AudioSuite plugin. Pro Tools does not compensate a MIDI effect's latency: what follows it on the track plays late by
-  that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
-  alone, and an effect's for each pair of another layout in than out it names, as mono in and stereo out: an insert
-  only, without AudioSuite or multi-mono. A pair whose output has fewer channels than its input, as stereo in and mono
-  out, has no host bypass there: Pro Tools offers none, and a session or the editor leaves it off.
+  A plugin that takes or sends notes and MIDI runs in no multi-mono, except an effect that takes them, sends none and
+  says `multi-mono = true` in its manifest: each channel's instance then has a MIDI input of its own, which the user
+  connects. An instrument or a MIDI effect has no AudioSuite plugin. Pro Tools does not compensate a MIDI effect's
+  latency: what follows it on the track plays late by that much, though the plugin reports it. The manifest describes a
+  version for each layout the same in and out, or out alone, and an effect's for each pair of another layout in than out
+  it names, as mono in and stereo out: an insert only, without AudioSuite or multi-mono. A pair whose output has fewer
+  channels than its input, as stereo in and mono out, has no host bypass there: Pro Tools offers none, and a session or
+  the editor leaves it off.
 - Audio Unit: an instrument that takes a key input takes it on its only input element. An effect refuses a stream of
   other channels than its layouts', which a host such as Audacity sets without asking for those it takes, unless a
   mono one lets each channel have a processor of its own (`Plugin::PROCESSOR_PER_CHANNEL`).

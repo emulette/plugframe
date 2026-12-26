@@ -18,14 +18,21 @@ endif()
 # has none, as a cargo-plugframe that does not pass it builds.
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
 
-# PF_KIND, the kind of plugin the manifest says the bundle is, and PF_AAX_MULTI_MONO, 0 for a plugin Pro Tools is not to
-# offer in multi-mono and 1 for one it is, which cargo-plugframe passes for every plugin.
-pf_require_from_cargo_plugframe(PF_KIND PF_AAX_MULTI_MONO)
+# PF_KIND, the kind of plugin the manifest says the bundle is, and PF_AAX_MULTI_MONO_KEY, what its `multi-mono` says,
+# true, false, or none without the key, which cargo-plugframe passes for every plugin.
+pf_require_from_cargo_plugframe(PF_KIND PF_AAX_MULTI_MONO_KEY)
 set(PF_KINDS effect midi-controlled-effect instrument midi-effect)
 list(FIND PF_KINDS "${PF_KIND}" PF_KIND_NUMBER)
 if(PF_KIND_NUMBER LESS 0)
 	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
 endif()
+
+set(PF_MULTI_MONO_KEYS none true false)
+if(NOT PF_AAX_MULTI_MONO_KEY IN_LIST PF_MULTI_MONO_KEYS)
+	message(FATAL_ERROR "PF_AAX_MULTI_MONO_KEY is none, true or false, not ${PF_AAX_MULTI_MONO_KEY}")
+endif()
+# cargo-plugframe passes PF_AAX_MULTI_MONO for an older glue alone: read here, or CMake warns of it.
+set(PF_OLDER_GLUE_MULTI_MONO "${PF_AAX_MULTI_MONO}")
 
 # PF_AAX_GROUP_PAGES, 1 for a page table that lays the parameters out by their groups, 0 or unset for one that does not.
 if(NOT PF_AAX_GROUP_PAGES)

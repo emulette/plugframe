@@ -34,9 +34,15 @@ struct PF_AAX_PairIDs
 };
 /// The ids of each pair the manifest names, then a pair of no layouts that ends them.
 const PF_AAX_PairIDs cPF_PairIDs[] = { @PF_AAX_PAIRS_C@{ PF_LAYOUT_NONE, PF_LAYOUT_NONE, 0 } };
-/// PF_AAX_MULTI_MONO is 0 when Pro Tools is not to offer the plugin in multi-mono, on a track of more channels than
-/// one, an instance a channel.
-#define PF_AAX_MULTI_MONO @PF_AAX_MULTI_MONO@
+/// What the manifest says of multi-mono, on a track of more channels than one, an instance a channel.
+enum class PF_AAX_MultiMono
+{
+	/// Nothing: Pro Tools offers it as the plugin's kind has it.
+	key_none,
+	key_true,
+	key_false
+};
+const PF_AAX_MultiMono cPF_MultiMono = PF_AAX_MultiMono::key_@PF_AAX_MULTI_MONO_KEY@;
 /// PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has a processing AudioSuite plugin.
 #define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
 /// PF_AAX_GROUP_PAGES is 1 when the page table lays the parameters out by their groups on pages of several controls.

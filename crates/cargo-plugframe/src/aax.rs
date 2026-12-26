@@ -298,8 +298,21 @@ pub(crate) fn build(
             ))
             .arg(define("PF_AAX_CATEGORY", category))
             .arg(define(
+                "PF_AAX_MULTI_MONO_KEY",
+                match aax.multi_mono {
+                    None => "none",
+                    Some(true) => "true",
+                    Some(false) => "false",
+                },
+            ))
+            // The glue of plugframe 0.3 asks for this in place of the key.
+            .arg(define(
                 "PF_AAX_MULTI_MONO",
-                if aax.multi_mono { "1" } else { "0" },
+                if aax.multi_mono == Some(false) {
+                    "0"
+                } else {
+                    "1"
+                },
             ))
             .arg(define(
                 "PF_AAX_GROUP_PAGES",
@@ -419,7 +432,7 @@ mod tests {
             effect_id: "dev.plugframe.test".to_owned(),
             analysis_effect_id: "dev.plugframe.test.analysis".to_owned(),
             short_names: Vec::new(),
-            multi_mono: true,
+            multi_mono: None,
             group_pages: false,
             disable_handles: false,
         }

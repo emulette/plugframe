@@ -116,8 +116,12 @@ In `[package.metadata.plugframe.aax]`:
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `analysis-required = true`, for an analysis AudioSuite plugin Pro Tools analyses with before each render, its window
   then offering Render alone, without Analyze or a preview; without it the user runs the analysis with Analyze
-- `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more
-  than one; a plugin that takes or sends notes and MIDI never runs in multi-mono
+- `multi-mono`, whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one:
+  `false` for a plugin it is not to offer so, and `true` for a `midi-controlled-effect` it is, which it does not offer so
+  without the key, as Avid advises: each channel's instance has a MIDI input of its own, which the user connects one by
+  one or together. A plugin that sends notes and MIDI, an instrument that takes them, a MIDI effect, a plugin with
+  auxiliary outputs and a pair of two layouts run in no multi-mono, whatever the key says; any other is offered so
+  without it
 - `group-pages = true`, for a control surface's pages by the parameters' groups as well as one control a page: pages of
   5, 6, 8 and 16 controls, the sizes Avid asks for, each group from a page of its own and the parameters of none as
   one more, a group longer than a page going on over the next, and the master bypass on the last page

@@ -108,9 +108,9 @@ pub(crate) struct Aax {
     pub(crate) analysis_effect_id: String,
     /// Shorter names, for where the name does not fit, longest first.
     pub(crate) short_names: Vec<String>,
-    /// Whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one; it does
-    /// unless the manifest's `multi-mono` is `false`.
-    pub(crate) multi_mono: bool,
+    /// Whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one, as the
+    /// manifest's `multi-mono` says; without the key, `None`, it offers an effect that takes no notes and MIDI alone.
+    pub(crate) multi_mono: Option<bool>,
     /// Whether the page table lays the parameters out by their groups on pages of the sizes control surfaces show, as
     /// the manifest's `group-pages = true` asks; one control a page alone unless it does.
     pub(crate) group_pages: bool,
@@ -146,16 +146,19 @@ pub(crate) struct Au {
     pub(crate) description: String,
 }
 
-/// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `default` where it has none; an error
+/// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `None` where it has none; an error
 /// for a value other than `true` and `false`.
-fn flag(value: &Value, key: &'static str, default: bool) -> Result<bool, ManifestError> {
+fn flag(value: &Value, key: &'static str) -> Result<Option<bool>, ManifestError> {
     if value.is_null() {
-        return Ok(default);
+        return Ok(None);
     }
-    value.as_bool().ok_or_else(|| ManifestError::AaxFlag {
-        key,
-        value: value.clone(),
-    })
+    value
+        .as_bool()
+        .map(Some)
+        .ok_or_else(|| ManifestError::AaxFlag {
+            key,
+            value: value.clone(),
+        })
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -259,7 +262,8 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                         .filter(|key| !aax[*key].is_null())
                         .collect(),
                     analysis: field("analysis"),
-                    analysis_required: flag(&aax["analysis-required"], "analysis-required", false)?,
+                    analysis_required: flag(&aax["analysis-required"], "analysis-required")?
+                        .unwrap_or_default(),
                     analysis_renders: !aax["analysis-renders"].is_null(),
                     vendor,
                     category,
@@ -267,9 +271,10 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                         .unwrap_or_else(|| format!("{effect_id}.analysis")),
                     effect_id,
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
-                    multi_mono: flag(&aax["multi-mono"], "multi-mono", true)?,
-                    group_pages: flag(&aax["group-pages"], "group-pages", false)?,
-                    disable_handles: flag(&aax["disable-handles"], "disable-handles", false)?,
+                    multi_mono: flag(&aax["multi-mono"], "multi-mono")?,
+                    group_pages: flag(&aax["group-pages"], "group-pages")?.unwrap_or_default(),
+                    disable_handles: flag(&aax["disable-handles"], "disable-handles")?
+                        .unwrap_or_default(),
                 })
             }
             _ => None,
@@ -580,7 +585,7 @@ pub(crate) mod tests {
             effect_id: "com.example.plugin".to_owned(),
             analysis_effect_id: "com.example.plugin.analysis".to_owned(),
             short_names: Vec::new(),
-            multi_mono: true,
+            multi_mono: None,
             group_pages: false,
             disable_handles: false,
         }
@@ -608,19 +613,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_flag_is_its_default_unless_the_manifest_says_true_or_false_and_takes_no_other_value() {
-        for default in [true, false] {
-            assert_eq!(flag(&Value::Null, "multi-mono", default), Ok(default));
-            assert_eq!(flag(&Value::from(true), "multi-mono", default), Ok(true));
-            assert_eq!(flag(&Value::from(false), "multi-mono", default), Ok(false));
-            assert_eq!(
-                flag(&Value::from("no"), "multi-mono", default),
-                Err(ManifestError::AaxFlag {
-                    key: "multi-mono",
-                    value: Value::from("no"),
-                })
-            );
-        }
+    fn a_flag_is_what_the_manifest_says_or_none_and_takes_no_value_but_true_and_false() {
+        assert_eq!(flag(&Value::Null, "multi-mono"), Ok(None));
+        assert_eq!(flag(&Value::from(true), "multi-mono"), Ok(Some(true)));
+        assert_eq!(flag(&Value::from(false), "multi-mono"), Ok(Some(false)));
+        assert_eq!(
+            flag(&Value::from("no"), "multi-mono"),
+            Err(ManifestError::AaxFlag {
+                key: "multi-mono",
+                value: Value::from("no"),
+            })
+        );
     }
 
     #[test]
