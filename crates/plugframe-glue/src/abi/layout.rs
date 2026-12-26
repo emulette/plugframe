@@ -105,9 +105,6 @@ const RIGHT_WIDE: u32 = 36;
 const LEFT_CENTER: u32 = 7;
 const RIGHT_CENTER: u32 = 8;
 const CENTER_SURROUND: u32 = 9;
-/// Of a binaural signal's channels, which a stereo element takes as its left and right.
-const BINAURAL_LEFT: u32 = 208;
-const BINAURAL_RIGHT: u32 = 209;
 /// The first of the labels of the ambisonic components in ACN order, SN3D normalized: each next one's is one more.
 const HOA_SN3D: u32 = 2 << 16;
 
@@ -688,15 +685,7 @@ const LAYOUTS: [Named; 34] = [
 /// The layout whose channels have `labels`, in any order, and for each of its channels in plugframe's order, the index
 /// of its label in `labels`; `None` for labels no layout has.
 fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
-    let channel_of = |ours: u32| {
-        labels.iter().position(|&label| {
-            ours == match label {
-                BINAURAL_LEFT => LEFT,
-                BINAURAL_RIGHT => RIGHT,
-                label => label,
-            }
-        })
-    };
+    let channel_of = |ours: u32| labels.iter().position(|&label| label == ours);
     let named = LAYOUTS.iter().find(|named| {
         let ours = named.au_labels;
         ours.len() == labels.len() && ours.iter().all(|&label| channel_of(label).is_some())

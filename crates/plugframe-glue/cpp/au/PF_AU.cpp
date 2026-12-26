@@ -9,12 +9,13 @@
 //   the SDK's plain base. Neither gets MIDI or says it takes it; everything else is as the plugin's kind has it.
 // - An effect has one input and one output element, an instrument one output element and no input, and a MIDI effect
 //   one output element that carries no audio: its render is silence. Each main element offers the channel layout tags
-//   of the layouts its side of the plugin's pairs takes, and processing is set up in the first pair the elements match:
-//   an element matches the layout its tag's channel labels are, or, where the host set no tag, each layout of as many
-//   channels. The channels come to the plugin in plugframe's order, which a tag's need not be in. A pair of one layout
-//   in and out is processed in place, its elements' channels in one order, unless the host sets the unit not to; a
-//   pair of two, or an instrument's, has the plugin read the input apart from the output, and the unit refuses to
-//   process in place.
+//   of the layouts its side of the plugin's pairs takes, and where one of them has none, takes any channel layout but
+//   another ambisonic one, as AU has it of a unit that takes one by its channels' descriptions. Processing is set up in
+//   the first pair the elements match: an element matches the layout its channel layout's labels are, or, where the
+//   host set none or one of no layout the element takes, each layout of as many channels. The channels come to the
+//   plugin in plugframe's order, which a tag's need not be in. A pair of one layout in and out is processed in place,
+//   its elements' channels in one order, unless the host sets the unit not to; a pair of two, or an instrument's, has
+//   the plugin read the input apart from the output, and the unit refuses to process in place.
 // - A plugin that allows it (Plugin::PROCESSOR_PER_CHANNEL) processes an effect's stream of as many channels in and out
 //   that match none of its pairs with a processor for each, in place as a pair of one layout. The unit reports its
 //   pairs alone, so that a host that asks makes an instance for each channel, as Logic Pro does: it is for one that
@@ -335,21 +336,33 @@ PF_ElementLayout Labelled(const AudioChannelLayout& layout)
 	return found;
 }
 
+/// Whether layout's channels are ambisonic components in ACN order: Core Audio labels each with its normalization above
+/// the component's number.
+bool IsAmbisonic(const AudioChannelLayout& layout)
+{
+	const std::vector<uint32_t> labels = Labels(layout);
+	return !labels.empty() && std::all_of(labels.begin(), labels.end(), [](uint32_t label) {
+		const uint32_t normalization = label >> 16 << 16;
+		return normalization == kAudioChannelLabel_HOA_SN3D || normalization == kAudioChannelLabel_HOA_N3D;
+	});
+}
+
 /// The bins a host reads a frequency response into.
 using PF_FrequencyResponse = std::array<PfResponseBin, kNumberOfResponseFrequencies>;
 static_assert(sizeof(PfResponseBin) == sizeof(AudioUnitFrequencyResponseBin) &&
                   offsetof(PfResponseBin, magnitude) == offsetof(AudioUnitFrequencyResponseBin, mMagnitude),
               "PfResponseBin is AU's bin");
 
-/// How the host set an element: the layout its channels' labels are, where it set a channel layout, and its channels.
+/// How the host set an element: the layout its channels' labels are, where it set a channel layout of one the element
+/// takes, and its channels.
 struct PF_Element
 {
 	bool labelled{ false };
 	PF_ElementLayout named;
 	UInt32 channels{ 0 };
 
-	/// The element as layout, and its channels' order, where it matches it: its labels', or, where the host set no
-	/// channel layout, one of as many channels, in plugframe's order. A layout of none where it does not.
+	/// The element as layout, and its channels' order, where it matches it: its labels', or, where they are of none it
+	/// takes, one of as many channels, in plugframe's order. A layout of none where it does not.
 	[[nodiscard]] PF_ElementLayout As(uint32_t layout) const
 	{
 		if (labelled)
@@ -654,18 +667,14 @@ public:
 		return layouts.empty() ? Base::GetChannelLayoutTags(inScope, inElement) : Tags(layouts);
 	}
 
-	/// The SDK takes any layout of as many channels for an element that takes one by its descriptions: of those whose tag
-	/// the element does not offer, it takes the ones whose labels are a layout's of its own. auval has such an element of
-	/// two channels take a binaural layout, whose labels are stereo's too.
+	/// The SDK has an element that takes a layout by its channels' descriptions take any of as many channels, whatever tag
+	/// names it, as auval asks. An ambisonic one the element does not list is refused all the same: a component is no
+	/// speaker's signal, so that no layout of as many channels stands in for its own.
 	OSStatus SetAudioChannelLayout(AudioUnitScope scope, AudioUnitElement element,
 	                               const AudioChannelLayout* inLayout) override
 	{
 		const std::vector<uint32_t> layouts = Layouts(scope, element);
-		const std::vector<AudioChannelLayoutTag> tags = Tags(layouts);
-		const AudioChannelLayoutTag tag = inLayout->mChannelLayoutTag;
-		const bool offered = tag != kAudioChannelLayoutTag_UseChannelDescriptions &&
-		                     std::find(tags.begin(), tags.end(), tag) != tags.end();
-		if (!layouts.empty() && !offered &&
+		if (!layouts.empty() && IsAmbisonic(*inLayout) &&
 		    std::find(layouts.begin(), layouts.end(), Labelled(*inLayout).layout) == layouts.end())
 			return kAudioUnitErr_InvalidPropertyValue;
 		return Base::SetAudioChannelLayout(scope, element, inLayout);
@@ -1992,8 +2001,11 @@ private:
 		found.channels = io.GetStreamFormat().mChannelsPerFrame;
 		if (io.ChannelLayout().IsValid())
 		{
-			found.labelled = true;
+			// A channel layout of none of the element's layouts, which one that takes them by their descriptions has to
+			// take, and which auval has it process in, tells no more than its channels.
+			const std::vector<uint32_t> layouts = Layouts(scope, element);
 			found.named = Labelled(io.ChannelLayout().Layout());
+			found.labelled = std::find(layouts.begin(), layouts.end(), found.named.layout) != layouts.end();
 		}
 		return found;
 	}

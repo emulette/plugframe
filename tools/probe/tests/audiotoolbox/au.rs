@@ -1091,14 +1091,21 @@ fn initialized_layouts(unit: &Unit) -> (Option<Layout>, Option<Layout>) {
     (seen.layout, seen.key)
 }
 
+/// The words of an `AudioChannelLayout` of channels of `labels`: its tag, its bitmap, how many descriptions it has, and
+/// each one's label, flags and three coordinates.
+fn described(labels: [u32; 9]) -> Vec<u32> {
+    let mut layout = vec![USE_DESCRIPTIONS, 0, labels.len() as u32];
+    layout.extend(labels.iter().flat_map(|&label| [label, 0, 0, 0, 0]));
+    layout
+}
+
+/// The first of the probe's layouts with `channels`.
+fn first_of(channels: u32) -> Option<Layout> {
+    let mut layouts = Probe::LAYOUTS.iter().copied();
+    layouts.find(|layout| layout.channels() == channels as usize)
+}
+
 fn a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes(component: Component) {
-    // An `AudioChannelLayout`'s words: its tag, its bitmap, how many descriptions it has, and each one's label, flags
-    // and three coordinates.
-    let described = |labels: [u32; 9]| {
-        let mut layout = vec![USE_DESCRIPTIONS, 0, labels.len() as u32];
-        layout.extend(labels.iter().flat_map(|&label| [label, 0, 0, 0, 0]));
-        layout
-    };
     let cases = [
         // L R C Ls Rs (the sides) Rls Rrs Ltm Rtm
         (
@@ -1126,31 +1133,36 @@ fn a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes(component
         }
         assert_eq!(initialized_layouts(&unit).0, Some(layout));
     }
-    // Nine channels the probe has no layout for: second-order ambisonics by its tag, and nine of one label.
-    let unit = of_channels(component, 9, &MAIN);
-    for refused in [vec![190 << 16 | 9, 0, 0], described([1; 9])] {
-        assert_ne!(set(&unit, CHANNEL_LAYOUT, OUTPUT_SCOPE, 0, &refused), 0);
+}
+
+fn a_channel_layout_of_none_of_the_plugin_s_is_its_channels_alone(component: Component) {
+    // A binaural signal by its tag, and nine channels of one label.
+    let cases = [(2, vec![106 << 16 | 2, 0, 0]), (9, described([1; 9]))];
+    for (channels, words_of_layout) in cases {
+        let unit = of_channels(component, channels, &MAIN);
+        for (scope, element) in MAIN {
+            let status = set(&unit, CHANNEL_LAYOUT, scope, element, &words_of_layout);
+            assert_eq!(status, 0, "the AU takes any of as many channels");
+        }
+        assert_eq!(initialized_layouts(&unit).0, first_of(channels));
     }
 }
 
-fn a_binaural_signal_is_stereo(component: Component) {
-    const BINAURAL: u32 = 106 << 16 | 2;
-    let unit = of_channels(component, 2, &MAIN);
-    for (scope, element) in MAIN {
-        let status = set(&unit, CHANNEL_LAYOUT, scope, element, &[BINAURAL, 0, 0]);
-        assert_eq!(status, 0, "the AU takes the layout");
+fn ambisonics_the_plugin_does_not_list_are_refused_however_they_are_given(component: Component) {
+    // Second-order ambisonics by the components' labels, and by the tag of another normalization.
+    let components = std::array::from_fn(|component| 2 << 16 | component as u32);
+    let unit = of_channels(component, 9, &MAIN);
+    for refused in [described(components), vec![191 << 16 | 9, 0, 0]] {
+        for (scope, element) in MAIN {
+            assert_ne!(set(&unit, CHANNEL_LAYOUT, scope, element, &refused), 0);
+        }
     }
-    assert_eq!(initialized_layouts(&unit).0, Some(Layout::Stereo));
 }
 
 fn channels_alone_are_the_first_layout_of_as_many_the_plugin_lists(component: Component) {
-    let first = |channels| {
-        let mut layouts = Probe::LAYOUTS.iter().copied();
-        layouts.find(|layout| layout.channels() == channels)
-    };
     for channels in [7, 9, 13] {
         let unit = of_channels(component, channels, &[MAIN[0], MAIN[1], KEY_ELEMENT]);
-        let expected = first(channels as usize);
+        let expected = first_of(channels);
         assert_eq!(initialized_layouts(&unit), (expected, expected));
     }
 }
@@ -1422,7 +1434,14 @@ const TESTS: &[Test] = &[
         "a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes",
         a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes,
     ),
-    ("a_binaural_signal_is_stereo", a_binaural_signal_is_stereo),
+    (
+        "a_channel_layout_of_none_of_the_plugin_s_is_its_channels_alone",
+        a_channel_layout_of_none_of_the_plugin_s_is_its_channels_alone,
+    ),
+    (
+        "ambisonics_the_plugin_does_not_list_are_refused_however_they_are_given",
+        ambisonics_the_plugin_does_not_list_are_refused_however_they_are_given,
+    ),
     (
         "channels_alone_are_the_first_layout_of_as_many_the_plugin_lists",
         channels_alone_are_the_first_layout_of_as_many_the_plugin_lists,
