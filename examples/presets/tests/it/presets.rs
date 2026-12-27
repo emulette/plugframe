@@ -46,7 +46,8 @@ pub fn a_hosts_preset_holds_the_sound_and_leaves_the_view_out(format: Format) {
         .save_state(0, StatePurpose::Project)
         .expect("the plugin saves its state");
 
-    // plughost restores a state onto a new instance, which starts at the plugin's defaults.
+    // plughost restores a preset onto the project's state, whose view differs here from the one the preset was saved in.
+    set(&mut plugin, CURVE, 0.0);
     plugin
         .chain
         .restore_state(0, &preset, StatePurpose::Preset)
