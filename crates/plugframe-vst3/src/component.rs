@@ -8,7 +8,7 @@
 //! Its component state is plugframe's, the parameters and the plugin's own, a preset's or a project's as the host's
 //! stream says.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -36,10 +36,10 @@ use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerBusActivation,
     IComponentHandlerBusActivationTrait, IComponentHandlerTrait, IComponentTrait, IEditController,
-    IHostApplication, IHostApplicationTrait, IMidiMapping, INoteExpressionController,
-    INoteExpressionPhysicalUIMapping, IParameterFunctionName, IProcessContextRequirements,
-    IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
-    SpeakerArrangement, String128, ViewType,
+    IEditControllerHostEditing, IHostApplication, IHostApplicationTrait, IMidiMapping,
+    INoteExpressionController, INoteExpressionPhysicalUIMapping, IParameterFunctionName,
+    IProcessContextRequirements, IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType,
+    MediaTypes_, RoutingInfo, SpeakerArrangement, String128, ViewType,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -183,6 +183,8 @@ impl EventBuses {
 
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
+    /// For the UI thread, during an explicit program edit by the host: whether its first value is still to come.
+    pub(crate) first_program_edit: Cell<Option<bool>>,
     /// The units below the root.
     pub(crate) units: Box<[Unit]>,
     /// The key input's bus, for a plugin with one.
@@ -231,6 +233,7 @@ type All = (
     IParameterFunctionName,
     IInfoListener,
     IRemapParamID,
+    IEditControllerHostEditing,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
@@ -238,7 +241,8 @@ type All = (
     IInfo,
 );
 
-/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, the
+/// The interfaces of `P`'s class as hosts find them: host editing for a plugin with factory presets,
+/// those for notes and MIDI only for a plugin that takes them, the
 /// gain reduction's only for one that shows it, and the articulations' only for one that plays them, so that another is
 /// the class it would be without them.
 pub(crate) struct Interfaces<P>(PhantomData<fn() -> P>);
@@ -253,6 +257,9 @@ unsafe impl<P: Vst3Plugin> InterfaceList for Interfaces<P> {
             INoteExpressionController::IID,
             INoteExpressionPhysicalUIMapping::IID,
         ];
+        if P::PRESETS.is_empty() && *iid == IEditControllerHostEditing::IID {
+            return None;
+        }
         if !P::MIDI_INPUT && midi.contains(iid) {
             return None;
         }
@@ -297,6 +304,7 @@ impl<P: Vst3Plugin> Component<P> {
             .collect();
         let instance = Instance::<P>::new();
         Self {
+            first_program_edit: Cell::new(None),
             units: units::below_root(&instance.parameters),
             shared: Arc::new(Shared {
                 instance,
@@ -387,20 +395,19 @@ impl<P: Vst3Plugin> Shared<P> {
         (program != NO_PROGRAM).then_some(program)
     }
 
-    /// On the host's UI thread: sets the parameters to the factory preset at `index`, if there is one and it is not the
-    /// one chosen last, and tells the host to read their values and the latency again. A host that sends the program
-    /// change parameter's value back, as it syncs its values, leaves the parameters as the user or a restored state left
-    /// them.
-    pub(crate) fn choose_program(&self, index: usize) {
-        if self.program() == Some(index) {
-            return;
+    /// On the host's UI thread: applies a program and tells the host to read the values and latency again.
+    /// The first value of an explicit host edit can choose even the program last chosen. Otherwise the same value
+    /// is a host syncing its parameters, which leaves the user's edits and the restored state alone.
+    pub(crate) fn choose_program(&self, index: usize, first_edit: bool) -> bool {
+        if !first_edit && self.program() == Some(index) {
+            return true;
         }
         if !self.instance.apply_preset(index) {
             // The host moved the program change parameter itself: it reads back the program still chosen, the first if
             // none was, which it may send back without the parameters taking that preset.
             self.keep_program();
             self.restart(kParamValuesChanged);
-            return;
+            return false;
         }
         self.program.store(index, Ordering::Relaxed);
         let latency = if self.update_latency() {
@@ -409,6 +416,7 @@ impl<P: Vst3Plugin> Shared<P> {
             0
         };
         self.restart(kParamValuesChanged | latency);
+        true
     }
 
     /// On the host's UI thread, after the editor set the parameters to the factory preset `preset`: the program change
@@ -1098,7 +1106,8 @@ mod tests {
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{
-        IEditControllerTrait, IProgress, IProgress_, IProgressTrait, ParamID, ParamValue,
+        IEditControllerHostEditingTrait, IEditControllerTrait, IProgress, IProgress_,
+        IProgressTrait, ParamID, ParamValue,
     };
     use vst3::Steinberg::int32;
 
@@ -1891,6 +1900,21 @@ mod tests {
             0.0,
             "the parameters as they were"
         );
+        let component = ComWrapper::new(component);
+        let editing = component
+            .to_com_ptr::<IEditControllerHostEditing>()
+            .expect("a host can choose a program explicitly");
+        // SAFETY: both interfaces of the controller live across each call.
+        unsafe {
+            assert_eq!(editing.beginEditFromHost(programs::PROGRAM_ID), kResultOk);
+            assert_eq!(
+                component.setParamNormalized(programs::PROGRAM_ID, 1.0),
+                kResultFalse
+            );
+            assert_eq!(editing.endEditFromHost(programs::PROGRAM_ID), kResultOk);
+            assert_eq!(component.getParamNormalized(programs::PROGRAM_ID), 0.0);
+        }
+        assert_eq!(component.shared.instance.parameters.plain(0usize), 0.0);
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub(super) type All = (
     IParameterFunctionName,
     IInfoListener,
     IRemapParamID,
+    IEditControllerHostEditing,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
@@ -37,7 +38,7 @@ pub(super) type All = (
 );
 
 /// The interfaces a component may lack, as bits of `OFFERED`.
-pub(super) const OPTIONAL: [Guid; 12] = [
+pub(super) const OPTIONAL: [Guid; 13] = [
     IAudioProcessor::IID,
     IProcessContextRequirements::IID,
     IEditController::IID,
@@ -45,6 +46,7 @@ pub(super) const OPTIONAL: [Guid; 12] = [
     IParameterFunctionName::IID,
     IInfoListener::IID,
     IRemapParamID::IID,
+    IEditControllerHostEditing::IID,
     IMidiMapping::IID,
     INoteExpressionController::IID,
     INoteExpressionPhysicalUIMapping::IID,
@@ -64,6 +66,7 @@ pub(super) struct Instance {
     pub(super) function_name: Option<ComPtr<IParameterFunctionName>>,
     pub(super) info_listener: Option<ComPtr<IInfoListener>>,
     pub(super) remap: Option<ComPtr<IRemapParamID>>,
+    pub(super) host_editing: Option<ComPtr<IEditControllerHostEditing>>,
     pub(super) midi_mapping: Option<ComPtr<IMidiMapping>>,
     pub(super) note_expression: Option<ComPtr<INoteExpressionController>>,
     pub(super) note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
@@ -83,6 +86,7 @@ impl Instance {
             function_name: component.cast(),
             info_listener: component.cast(),
             remap: component.cast(),
+            host_editing: component.cast(),
             midi_mapping: component.cast(),
             note_expression: component.cast(),
             note_expression_mapping: component.cast(),
@@ -102,6 +106,7 @@ impl Instance {
             self.function_name.is_some(),
             self.info_listener.is_some(),
             self.remap.is_some(),
+            self.host_editing.is_some(),
             self.midi_mapping.is_some(),
             self.note_expression.is_some(),
             self.note_expression_mapping.is_some(),
@@ -623,6 +628,28 @@ impl IRemapParamIDTrait for Proxy {
         };
         // SAFETY: the instance's own interface, with the host's arguments.
         unsafe { target.getCompatibleParamID(pluginToReplaceUID, oldParamID, newParamID) }
+    }
+}
+
+impl IEditControllerHostEditingTrait for Proxy {
+    unsafe fn beginEditFromHost(&self, paramID: ParamID) -> tresult {
+        let instance = self.hold();
+        let target = instance.host_editing.as_ref();
+        let Some(target) = target else {
+            return kNotImplemented;
+        };
+        // SAFETY: the instance's own interface, with the host's arguments.
+        unsafe { target.beginEditFromHost(paramID) }
+    }
+
+    unsafe fn endEditFromHost(&self, paramID: ParamID) -> tresult {
+        let instance = self.hold();
+        let target = instance.host_editing.as_ref();
+        let Some(target) = target else {
+            return kNotImplemented;
+        };
+        // SAFETY: the instance's own interface, with the host's arguments.
+        unsafe { target.endEditFromHost(paramID) }
     }
 }
 

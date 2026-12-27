@@ -13,8 +13,8 @@ use plugframe::wrapper::KeptEditor;
 use plugframe::{panics, wrapper};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::{
-    IComponentHandler, IEditControllerTrait, ParamID, ParamValue, ParameterInfo, String128, TChar,
-    ViewType,
+    IComponentHandler, IEditControllerHostEditingTrait, IEditControllerTrait, ParamID, ParamValue,
+    ParameterInfo, String128, TChar, ViewType,
 };
 use vst3::Steinberg::{
     FIDString, IBStream, IPlugView, kInternalError, kInvalidArgument, kResultFalse, kResultOk,
@@ -66,6 +66,32 @@ pub(crate) unsafe fn host_text(string: *const TChar) -> Option<String> {
     Some(String::from_utf16_lossy(unsafe {
         slice::from_raw_parts(string, length)
     }))
+}
+
+impl<P: Vst3Plugin> IEditControllerHostEditingTrait for Component<P> {
+    /// Marks an explicit choice of a program.
+    ///
+    /// # Safety
+    ///
+    /// The host calls on the UI thread while the controller is connected.
+    unsafe fn beginEditFromHost(&self, id: ParamID) -> tresult {
+        if is_program::<P>(id) {
+            self.first_program_edit.set(Some(true));
+        }
+        kResultOk
+    }
+
+    /// Ends the host's edit of the parameter.
+    ///
+    /// # Safety
+    ///
+    /// The host calls on the UI thread while the controller is connected.
+    unsafe fn endEditFromHost(&self, id: ParamID) -> tresult {
+        if is_program::<P>(id) {
+            self.first_program_edit.set(None);
+        }
+        kResultOk
+    }
 }
 
 impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
@@ -276,9 +302,19 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         panics::caught(kInternalError, || {
             if is_program::<P>(id) {
-                self.shared
-                    .choose_program(programs::preset_index(P::PRESETS, value));
-                return kResultOk;
+                let edit = self.first_program_edit.get();
+                // A restart can have the host send the program back within this very call.
+                if edit == Some(true) {
+                    self.first_program_edit.set(Some(false));
+                }
+                let index = programs::preset_index(P::PRESETS, value);
+                let accepted = self.shared.choose_program(index, edit == Some(true));
+                // Outside a gesture the controller acknowledges the sync and lets the host read back the program.
+                return if accepted || edit.is_none() {
+                    kResultOk
+                } else {
+                    kResultFalse
+                };
             }
             if Self::is_controller(id) {
                 self.set_controller_value(id, value);

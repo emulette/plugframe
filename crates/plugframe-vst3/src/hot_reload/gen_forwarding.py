@@ -30,6 +30,7 @@ COMPONENT = [
     ("IParameterFunctionName", "function_name"),
     ("IInfoListener", "info_listener"),
     ("IRemapParamID", "remap"),
+    ("IEditControllerHostEditing", "host_editing"),
     ("IMidiMapping", "midi_mapping"),
     ("INoteExpressionController", "note_expression"),
     ("INoteExpressionPhysicalUIMapping", "note_expression_mapping"),

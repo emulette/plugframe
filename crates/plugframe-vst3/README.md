@@ -26,7 +26,9 @@ Hosts get:
 - the articulations a plugin with `Plugin::ARTICULATIONS` has (`NoteOnOrchestralArticulation::IInfo`)
 - the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
 - the addresses of the plugin's page and its maker's e-mail (`Plugin::URL`, `Plugin::EMAIL`)
-- the factory presets as a program list, with the creator, description and tags of each
+- the factory presets as a program list, with the creator, description and tags of each. A host can bracket a
+  program selection with `IEditControllerHostEditing` to choose even the current program and learn of a refusal.
+  Sending the current program back outside an edit leaves restored parameters and user edits in place
 - the state, latency, tail, transport and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (PreSonus' `IGainReductionInfo`)
 - the older classes the plugin takes the place of (`IPluginCompatibility`), and where the parameters of each go

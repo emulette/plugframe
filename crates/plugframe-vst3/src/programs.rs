@@ -3,7 +3,8 @@
 //! the parameters on the host's UI thread, as the editor's choice does, and tells the host to read their values again.
 //! The parameter is at the preset chosen last, by the host or the editor, the first before one is. Once a preset is
 //! chosen or a state restored, a host that sets it to the preset it is at, as one syncing its values does, leaves the
-//! parameters as they are. A plugin without factory presets has neither.
+//! parameters as they are. The user may still choose that program explicitly through `IEditControllerHostEditing`.
+//! A plugin without factory presets has neither a program list nor a program change parameter.
 //!
 //! What a preset says of itself, its creator, description and tags, reaches hosts as the attributes the SDK names for
 //! presets (`PresetAttributes`, and those of the media attributes its preset files hold).
@@ -132,7 +133,10 @@ mod tests {
     use std::ptr;
 
     use plugframe::{Plugin, PluginError, Setup, StateKind};
-    use vst3::Steinberg::Vst::IComponentTrait;
+    use vst3::ComWrapper;
+    use vst3::Steinberg::Vst::{
+        IComponentTrait, IEditControllerHostEditing, IEditControllerHostEditingTrait,
+    };
     use vst3::Steinberg::Vst::{IEditControllerTrait, IUnitInfoTrait, String128};
     use vst3::Steinberg::{kResultFalse, kResultOk};
 
@@ -298,6 +302,24 @@ mod tests {
             assert_eq!(restored.setParamNormalized(PROGRAM_ID, synced), kResultOk);
         }
         assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
+        let restored = ComWrapper::new(restored);
+        let editing = restored
+            .to_com_ptr::<IEditControllerHostEditing>()
+            .expect("a host can choose a program explicitly");
+        // SAFETY: both interfaces of the controller live across each call.
+        unsafe {
+            // The user selects the first program after the host synced the project.
+            assert_eq!(editing.beginEditFromHost(PROGRAM_ID), kResultOk);
+            assert_eq!(restored.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
+            assert_eq!(restored.shared.instance.parameters.plain(0usize), -12.0);
+            // A host may sync the program in response to the restart, before the edit ends.
+            restored.shared.instance.parameters.set_plain(0usize, 3.0);
+            assert_eq!(restored.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
+            assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
+            assert_eq!(editing.endEditFromHost(PROGRAM_ID), kResultOk);
+            assert_eq!(restored.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
+            assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
+        }
     }
 
     const PRESETS: [Preset; 3] = [
