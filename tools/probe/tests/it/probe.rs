@@ -28,7 +28,7 @@ const LENGTH: usize = 1_300;
 const CROSSFADE: usize = (SAMPLE_RATE * 0.01) as usize + 2;
 
 /// Each layout the probe takes as plughost asks for it and as plugframe gives it the probe, mono and stereo first.
-const LAYOUTS: [(Layout, plugframe::Layout); 18] = [
+const LAYOUTS: [(Layout, plugframe::Layout); 33] = [
     (Layout::Mono, plugframe::Layout::Mono),
     (Layout::Stereo, plugframe::Layout::Stereo),
     (Layout::Lcr, plugframe::Layout::Lcr),
@@ -47,16 +47,34 @@ const LAYOUTS: [(Layout, plugframe::Layout); 18] = [
     (Layout::Ambisonics3, plugframe::Layout::Ambisonics3),
     (Layout::Ambisonics4, plugframe::Layout::Ambisonics4),
     (Layout::Surround916, plugframe::Layout::Surround916),
+    (Layout::Lcrs, plugframe::Layout::Lcrs),
+    (Layout::Surround60, plugframe::Layout::Surround60),
+    (Layout::Surround61, plugframe::Layout::Surround61),
+    (Layout::Surround70Sdds, plugframe::Layout::Surround70Sdds),
+    (Layout::Surround71Sdds, plugframe::Layout::Surround71Sdds),
+    (Layout::Surround502, plugframe::Layout::Surround502),
+    (Layout::Surround504, plugframe::Layout::Surround504),
+    (Layout::Surround704, plugframe::Layout::Surround704),
+    (Layout::Surround706, plugframe::Layout::Surround706),
+    (Layout::Surround904, plugframe::Layout::Surround904),
+    (Layout::Surround914, plugframe::Layout::Surround914),
+    (Layout::Surround906, plugframe::Layout::Surround906),
+    (Layout::Ambisonics5, plugframe::Layout::Ambisonics5),
+    (Layout::Ambisonics6, plugframe::Layout::Ambisonics6),
+    (Layout::Ambisonics7, plugframe::Layout::Ambisonics7),
 ];
 
-/// The layouts `format`'s adapter offers a host: CLAP's all but 9.1.6, whose wide speakers a CLAP surround port lacks,
-/// and AU's all as plughost asks for them but 7.0.2, which plughost refuses for an AU.
+/// The layouts `format`'s adapter offers a host: all, but for CLAP those of 9.x, whose wide speakers a CLAP surround
+/// port lacks.
 fn layouts(format: Format) -> impl Iterator<Item = &'static (Layout, plugframe::Layout)> {
     LAYOUTS.iter().filter(move |&&(layout, _)| match format {
         Format::Vst3 => true,
-        Format::Clap => layout != Layout::Surround916,
+        Format::Clap => !matches!(
+            layout,
+            Layout::Surround904 | Layout::Surround906 | Layout::Surround914 | Layout::Surround916
+        ),
         #[cfg(target_os = "macos")]
-        Format::Au => layout != Layout::Surround702,
+        Format::Au => true,
     })
 }
 
@@ -805,16 +823,18 @@ pub fn a_call_the_processor_asks_for_comes_on_the_main_thread(format: Format) {
 }
 
 /// A VST3 host takes a latency it is told of by activating the plugin again, and an AU host by reading it, both of
-/// which plughost's reset does on the instance that measured it. plughost prepares a CLAP plugin again only as a new
-/// instance, which has measured nothing, where a CLAP host activates the one that asked again.
+/// which plughost's reset does on the instance that measured it. A CLAP host activates the plugin that asked again, as
+/// plughost does to prepare its slot again.
 pub fn a_measured_latency_the_host_takes_delays_the_output(format: Format) {
-    if matches!(format, Format::Clap) {
-        skip(
-            "plughost prepares a CLAP plugin again only as a new instance, which has measured nothing, where a CLAP host activates the one that asked again",
-        );
-    }
     let (mut plugin, input) = measured(format);
-    plugin.chain.reset().expect("plughost resets the plugin");
+    if matches!(format, Format::Clap) {
+        plugin
+            .chain
+            .reprepare_slot(0)
+            .expect("plughost loads the plugin");
+    } else {
+        plugin.chain.reset().expect("plughost resets the plugin");
+    }
     assert_eq!(plugin.chain.latency(), MEASURED_SAMPLES);
     assert_close(
         &plugin.play(&input),

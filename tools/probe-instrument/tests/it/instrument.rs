@@ -149,7 +149,7 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
         plugframe_test_host::skip(
-            "plughost plays an AU by MIDI 1.0, whose notes have no ids and of whose expressions only pressure comes",
+            "plughost plays an AU by MIDI, whose notes have no ids and of whose expressions only pressure comes",
         );
     }
     let mut plugin = instrument(format);
@@ -201,11 +201,6 @@ pub fn a_note_s_own_gain_takes_the_place_of_the_parameter_s(format: Format) {
 }
 
 pub fn an_articulation_plays_as_the_nearest_the_plugin_has(format: Format) {
-    if matches!(format, Format::Vst3) {
-        plugframe_test_host::skip(
-            "plughost gives a VST3 plugin no note expression of the articulations' ids",
-        );
-    }
     let mut plugin = instrument(format);
     let short = SHORT_FRAMES as usize;
     // Each note's key, frame and end, and the attribute it is tagged with: the core's second variation, its sixth,
@@ -218,18 +213,31 @@ pub fn an_articulation_plays_as_the_nearest_the_plugin_has(format: Format) {
         (64, 700 + 2 * short, 800 + 2 * short, 0x00, 0x0000),
     ];
     let mut played = Events::new();
-    for (key, start, end, attribute, data) in notes {
-        let on = [
-            0x4090_0000 | u32::from(key) << 8 | attribute,
-            0xFFFF_0000 | data,
-            0,
-            0,
-        ];
-        for event in [
-            Event::new(start, EventData::Ump(on)),
-            Event::note_off(end, 0, key, 0),
-        ] {
-            played.push(event).expect("a few events fit");
+    let mut play = |event| played.push(event).expect("a few events fit");
+    for (id, (key, start, end, attribute, data)) in (1..).zip(notes) {
+        if matches!(format, Format::Vst3) {
+            // VST3 gives a note's articulation as an event of its own, by the note's id.
+            let note = |velocity| Note::new(0, key, velocity).with_id(id);
+            play(Event::new(start, EventData::NoteOn(note(1.0))));
+            if attribute != 0 {
+                let articulation = EventData::Articulation {
+                    note_id: id,
+                    end: false,
+                    attribute,
+                    data,
+                };
+                play(Event::new(start, articulation));
+            }
+            play(Event::new(end, EventData::NoteOff(note(0.0))));
+        } else {
+            let on = [
+                0x4090_0000 | u32::from(key) << 8 | u32::from(attribute),
+                0xFFFF_0000 | u32::from(data),
+                0,
+                0,
+            ];
+            play(Event::new(start, EventData::Ump(on)));
+            play(Event::note_off(end, 0, key, 0));
         }
     }
     let output = plugin
@@ -268,12 +276,6 @@ pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
 }
 
 pub fn bypassed_the_instrument_falls_silent(format: Format) {
-    #[cfg(target_os = "macos")]
-    if matches!(format, Format::Au) {
-        plugframe_test_host::skip(
-            "plughost refuses to bypass an AU instrument without asking the unit, where a host sets the bypass property the instrument offers, as it sets an effect's",
-        );
-    }
     let mut plugin = instrument(format);
     let held = events(&[Event::note_on(0, 0, 60, 127)]);
     let output = plugin.play_with(Play::new(BLOCK).events(&held)).channels;
@@ -352,29 +354,15 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
         .expect("the plugin saves its state");
     let mut other = instrument(format);
     let refused = other.chain.restore_state(0, &marked, StatePurpose::Project);
-    // plughost restores a state into a fresh instance, which takes the plugin's place unless the restore fails: an AU's
-    // refusal, which reaches plughost as no error, leaves that instance's defaults rather than the plugin's values.
-    #[cfg(target_os = "macos")]
-    let au = matches!(format, Format::Au);
-    #[cfg(not(target_os = "macos"))]
-    let au = false;
-    if !au {
-        // Neither the gain nor Mark the state holds was set.
-        assert_value(&mut other, GAIN, 0.0);
-        assert_value(&mut other, MARK, 0.0);
-    }
+    assert!(refused.is_err());
+    // Neither the gain nor Mark the state holds was set.
+    assert_value(&mut other, GAIN, 0.0);
+    assert_value(&mut other, MARK, 0.0);
     other
         .chain
         .restore_state(0, &unmarked, StatePurpose::Project)
         .expect("the plugin restores its state");
     assert_value(&mut other, GAIN, -6.0);
-    #[cfg(target_os = "macos")]
-    if au {
-        plugframe_test_host::skip(
-            "plughost restores an AU's state through AUAudioUnit's fullStateForDocument, which tells it no error, into a fresh instance that then takes the unit's place, where a host that sets the class info is told the unit refused it and keeps the unit as it was",
-        );
-    }
-    assert!(refused.is_err());
 }
 
 /// Polls `plugin`'s parameter events, as plughost recorded what the plugin told it, until `done` says those taken so
