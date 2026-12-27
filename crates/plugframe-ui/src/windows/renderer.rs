@@ -783,3 +783,49 @@ impl Renderer {
         made(buffer)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use egui::{Color32, ColorImage};
+    use windows::Win32::Foundation::E_OUTOFMEMORY;
+    use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
+
+    use super::*;
+
+    #[test]
+    fn a_texture_is_retried_unless_a_working_device_refused_its_description() {
+        let id = TextureId::Managed(0);
+        let image = ColorImage::filled([1, 1], Color32::WHITE);
+        let delta = ImageDelta::full(image, TextureOptions::default());
+        for (code, removed, retry) in [
+            (E_OUTOFMEMORY, false, true),
+            (DXGI_ERROR_DEVICE_REMOVED, false, true),
+            (DXGI_ERROR_DEVICE_REMOVED, true, true),
+            (E_INVALIDARG, false, false),
+            (E_INVALIDARG, true, true),
+        ] {
+            let mut copies = Copies::default();
+            copies.note(id, &delta);
+            let mut textures = HashMap::new();
+            let result = copies.restore(
+                &mut textures,
+                |_| Err(Error::from(code)),
+                |error| lasting(error, removed),
+                true,
+            );
+            assert_eq!(
+                result.err().map(|error| error.code()),
+                retry.then_some(code),
+                "{code:?}, removed={removed}"
+            );
+            copies
+                .restore(&mut textures, |_| Ok::<_, Error>(()), |_| false, true)
+                .expect("the next frame can make the texture");
+            assert_eq!(
+                textures.contains_key(&id),
+                retry,
+                "{code:?}, removed={removed}"
+            );
+        }
+    }
+}
