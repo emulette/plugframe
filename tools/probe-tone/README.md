@@ -11,12 +11,3 @@ cargo plugframe bundle -p plugframe-probe-tone     # plugframe Probe Tone.vst3 a
 cargo plugframe au -p plugframe-probe-tone         # macOS: plugframe Probe Tone.component, an augn
 cargo plugframe aax -p plugframe-probe-tone        # with AAX_SDK_DIR: plugframe Probe Tone.aaxplugin
 ```
-
-## Checks in a DAW
-
-What the validators and the tests cannot show:
-
-- Logic Pro (AU): the plug-in is listed among the generators, and plays its tone as it is inserted.
-- REAPER (VST3 and CLAP): inserted on an empty track, it plays its tone, and Level sets it.
-- Pro Tools (AAX): the plug-in is listed among the instruments, and plays its tone on an instrument track, mono and
-  stereo.

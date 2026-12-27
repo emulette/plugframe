@@ -2,4 +2,4 @@
 
 Fixes #
 
-<!-- How you verified it: the platforms, and the hosts you checked in. Say what you could not verify, and disclose AI assistance. -->
+<!-- Say what you checked, what you could not verify and how you used AI, if applicable. -->

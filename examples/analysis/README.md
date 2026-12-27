@@ -133,7 +133,5 @@ As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example
 plugframe Clips.
 
 `cargo test -p plugframe-example-analysis` drives the `Analysis` trait as Pro Tools does, with synthetic clips of known
-peak, RMS level and length. plughost cannot host AAX, so no test here runs the analysis in Pro Tools. Check the AAX
-plugin with Avid's AAX Validator and in Pro Tools Developer; cargo-plugframe runs neither. Copy the `.aaxplugin` into
-Pro Tools' plug-ins folder, select clips whose level and length you know, choose the plugin in the AudioSuite menu, press
-Analyze, and compare the table with them.
+peak, RMS level and length. plughost cannot load AAX. To try Clips in Pro Tools, select the clips, choose the plugin
+in the AudioSuite menu and press Analyze.

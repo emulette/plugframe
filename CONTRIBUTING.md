@@ -60,24 +60,7 @@ that do not run on every push:
     --target aarch64-apple-darwin
   ```
 
-- **Hosts.** For a change in what hosts see, check the probe in the hosts it concerns, as `tools/probe/README.md`
-  describes, and say which in the pull request. A change to instruments, MIDI, or input and output layouts also takes
-  the probe variants' checks (the READMEs of `tools/probe-instrument`, `tools/probe-midi`, `tools/probe-mono`,
-  `tools/probe-tone` and `tools/probe-wide`), and a change to an adapter's audio path the probe's and the examples'
-  again. Install release builds in hosts: a debug build's egui takes tens of milliseconds for a frame that changes the
-  zoom, too slow to judge dragging and sizing by. The REAPER script rebuilds the probe's VST3 and CLAP in debug, so
-  give it `--no-build` after building release bundles.
-- **System dialogs**, when you change `plugframe-ui`'s `dialogs`: no example or probe opens one, so add a temporary
-  example to `plugframe-ui` that calls `dialogs::save_path(Some(<folder>), <suggested name>, "csv", ..)` and prints the
-  path it returns (on macOS, start `NSApplication` first), run it on both systems, and remove it:
-  - suggested `x` in a folder that holds `x.csv`: a replace warning, and replacing returns `x.csv`;
-  - suggested `Vocal 1.2`: returns `Vocal 1.2.csv`;
-  - suggested `x.txt`, an extension the system knows: returns `x.csv` on macOS and `x.txt.csv` on Windows, with a
-    replace warning when that file exists;
-  - on Windows, extension `tar.gz` and suggested `c.tar.gz`: returns `c.tar.gz`;
-  - on Windows, `dialogs::trash` on a file on a network path (`\\wsl.localhost\...` or a share): it asks to delete for
-    good, and cancelling leaves the file and returns `TrashError::Cancelled`, agreeing deletes it and returns `Ok`; a
-    file on the C drive goes to the Recycle Bin by a relative path too.
+Use the [probe](tools/probe/README.md) to investigate an issue specific to a DAW.
 
 ## Making a change
 
@@ -106,17 +89,9 @@ the assistance with a `Co-Authored-By:` trailer and in the pull request, and pos
 The maintainer releases in this order, each step after the one before has finished. A check that passed is not run
 again unless the code changes after it.
 
-1. On the last code commit, the verify scripts on every system and the other checks above that the release's changes
-   touch. A patch release breaks no public API; a change to the glue's C ABI raised the number in
-   `plugframe_glue_abi_N`. A fix after this is checked by what it touches. When the tests grew more than the code since
-   the last tag, read the tests the release adds again by the Tests rules in `AGENTS.md`:
-
-   ```sh
-   PREV=$(git describe --tags --abbrev=0)
-   git diff --shortstat "$PREV" -- ':(glob)**/tests/**' ':(glob)**/*tests.rs'
-   git diff --shortstat "$PREV" -- ':(glob)crates/*/src/**' ':(exclude,glob)**/*tests.rs'
-   ```
-
+1. On the last code commit, run any relevant [local checks](#checking-a-change) that CI does not cover.
+   A patch release preserves the public API. If the glue's C ABI changed, check that `plugframe_glue_abi_N`
+   has a new number.
 2. On `main`, `scripts/bump-version.sh X.Y.Z`, which moves the workspace version and every place that names it and dates
    the `Unreleased` changelog section as `## [X.Y.Z] - YYYY-MM-DD`. A minor release says in that section how to move to
    it. A release that moves to another plughost moves the version the bundle tests and the templates name
