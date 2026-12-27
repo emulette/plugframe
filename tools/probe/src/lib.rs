@@ -110,7 +110,8 @@ pub const LAYOUTS: [Layout; 33] = [
     Layout::Ambisonics7,
 ];
 
-/// The speakers Solo keeps, in the order of its choices after Off.
+/// The speakers Solo keeps, in the order of its choices after Off. A project stores the choice by number,
+/// so new speakers go at the end.
 pub const SPEAKERS: [Speaker; 84] = [
     Speaker::Mono,
     Speaker::Left,
@@ -129,9 +130,6 @@ pub const SPEAKERS: [Speaker; 84] = [
     Speaker::TopRearRight,
     Speaker::WideLeft,
     Speaker::WideRight,
-    Speaker::LeftCenter,
-    Speaker::RightCenter,
-    Speaker::SurroundCenter,
     Speaker::Acn0,
     Speaker::Acn1,
     Speaker::Acn2,
@@ -196,6 +194,9 @@ pub const SPEAKERS: [Speaker; 84] = [
     Speaker::Acn61,
     Speaker::Acn62,
     Speaker::Acn63,
+    Speaker::LeftCenter,
+    Speaker::RightCenter,
+    Speaker::SurroundCenter,
 ];
 
 /// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation, and an ambisonic component by its name.
@@ -1322,6 +1323,27 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn saved_solo_choices_18_through_42_keep_their_ambisonic_channels() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Ambisonics4);
+        host.activate(48_000.0, 1, ProcessMode::Realtime).unwrap();
+        for acn in 0..25 {
+            host.parameters().set_value(SOLO, 18 + acn);
+            let mut channels = [[1.0]; 25];
+            host.process(
+                &mut channels.each_mut().map(|c| c.as_mut_slice()),
+                Transport::default(),
+            );
+            for (index, channel) in channels.iter().enumerate() {
+                assert_eq!(
+                    channel[0],
+                    if index == acn { 1.0 } else { 0.0 },
+                    "ACN {acn}, channel {index}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_meters_read_the_gain_either_way_and_the_correlation_of_the_output() {
