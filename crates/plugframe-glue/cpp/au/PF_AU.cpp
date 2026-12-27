@@ -1417,7 +1417,7 @@ public:
 			switch (inID)
 			{
 				case kAudioUnitProperty_AllParameterMIDIMappings:
-					return SetMappings(PF_MAPPINGS_REPLACE, inData, inDataSize);
+					return SetMappings(PF_MAPPINGS_SET_ALL, inData, inDataSize);
 				case kAudioUnitProperty_AddParameterMIDIMapping: return SetMappings(PF_MAPPINGS_ADD, inData, inDataSize);
 				case kAudioUnitProperty_RemoveParameterMIDIMapping:
 					return SetMappings(PF_MAPPINGS_REMOVE, inData, inDataSize);
@@ -1584,11 +1584,13 @@ protected:
 	OSStatus SetMappings(uint32_t how, const void* data, UInt32 size)
 	{
 		// None is what a host reads of a unit without a mapping, and sets back to have none again.
-		if ((size == 0 && how != PF_MAPPINGS_REPLACE) || size % sizeof(PfMidiMapping) != 0)
+		if ((size == 0 && how != PF_MAPPINGS_SET_ALL) || size % sizeof(PfMidiMapping) != 0)
 			return kAudioUnitErr_InvalidPropertyValue;
-		const bool changed = plugframe_au_change_midi_mappings(mPlugin, how, static_cast<const PfMidiMapping*>(data),
-		                                                       size / sizeof(PfMidiMapping));
-		if (changed && how != PF_MAPPINGS_REPLACE)
+		const bool result = plugframe_au_change_midi_mappings(mPlugin, how, static_cast<const PfMidiMapping*>(data),
+		                                                      size / sizeof(PfMidiMapping));
+		if (how == PF_MAPPINGS_SET_ALL)
+			return result ? noErr : kAudioUnitErr_InvalidPropertyValue;
+		if (result)
 			this->PropertyChanged(kAudioUnitProperty_AllParameterMIDIMappings, kAudioUnitScope_Global, 0);
 		return noErr;
 	}

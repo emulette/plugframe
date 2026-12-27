@@ -81,7 +81,7 @@ impl PfMidiMapping {
     fn is_valid(&self) -> bool {
         let ranged = !self.has(SUB_RANGE)
             || (self.sub_range_min.is_finite() && self.sub_range_max.is_finite());
-        (NOTE_OFF..0xF0).contains(&self.status) && ranged
+        (NOTE_OFF..0xF0).contains(&self.status) && self.data1 < 128 && ranged
     }
 
     /// How far, from 0 to 1, `heard` moves a parameter along the mapping's range; `None` for another message than the
@@ -115,10 +115,6 @@ impl PfMidiMapping {
     fn target(&self, parameter: &Parameter, heard: &Heard, current: f64) -> Option<f64> {
         let along = self.along(heard)?;
         let along = if self.has(TOGGLE) {
-            // A key pressed and let go turns the parameter once.
-            if heard.command == NOTE_OFF {
-                return None;
-            }
             let [off, on] = [0.0, 1.0].map(|end| self.normalized(parameter, end));
             let is_on = (current - on).abs() < (current - off).abs();
             f64::from(u8::from(!is_on))
@@ -196,8 +192,10 @@ impl Heard {
 /// How `MidiMaps::change` changes the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
-    /// The mappings given take the place of every one there.
+    /// Restores the mappings from a project, leaving out parameters the plugin no longer has.
     Replace,
+    /// The host sets the whole table. Refuse it if even one entry cannot be used.
+    SetAll,
     /// Each takes the place of its parameter's.
     Add,
     /// Each names a parameter, whose mapping goes, whatever its message.
@@ -298,9 +296,8 @@ impl MidiMaps {
         self.table().slots.iter().flatten().copied().for_each(each);
     }
 
-    /// Off the audio thread: changes the table by `mappings`, as `how` says, the last of a parameter's taken; whether
-    /// it changed. A mapping of a parameter hosts do not set, one of a status no channel message has and one of a range
-    /// that is not finite are left out.
+    /// Takes the last mapping of each parameter. `SetAll` tells whether the host's whole table was accepted, even
+    /// where unchanged. The other changes ignore unusable entries and tell whether the host needs a notification.
     pub(crate) fn change(
         &self,
         how: Change,
@@ -308,22 +305,24 @@ impl MidiMaps {
         parameters: &Parameters,
     ) -> bool {
         let mut table = self.table();
-        let before = table.slots.clone();
-        if how == Change::Replace {
-            table.slots.fill(None);
-        }
+        let mut slots = match how {
+            Change::Replace | Change::SetAll => vec![None; table.slots.len()].into_boxed_slice(),
+            Change::Add | Change::Remove => table.slots.clone(),
+        };
         for mapping in mappings {
-            let Some(index) = self.index_of(&mapping, parameters) else {
-                continue;
-            };
-            if how == Change::Remove {
-                table.slots[index] = None;
-            } else if mapping.is_valid() {
-                table.slots[index] = Some(mapping);
+            let index = self.index_of(&mapping, parameters);
+            if let Some(index) = index
+                && (how == Change::Remove || mapping.is_valid())
+            {
+                slots[index] = (how != Change::Remove).then_some(mapping);
+            } else if how == Change::SetAll {
+                return false;
             }
         }
+        let changed = table.slots != slots;
+        table.slots = slots;
         self.note_active(&table);
-        table.slots != before
+        how == Change::SetAll || changed
     }
 
     /// Off the audio thread: has the next message that can be mapped become `mapping`'s, in place of what was to be
@@ -335,6 +334,7 @@ impl MidiMaps {
             // The message is the one to come, whatever the request has in its place.
             let mapping = PfMidiMapping {
                 status: NOTE_ON,
+                data1: 0,
                 ..mapping
             };
             mapping.is_valid().then_some((index, mapping))
@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn a_toggle_turns_with_each_message_and_with_a_note_s_start_alone() {
+    fn a_toggle_turns_with_each_message_it_is_mapped_to() {
         let parameters = Parameters::new(PARAMETERS);
         let maps = maps(
             &[
@@ -715,7 +715,9 @@ mod tests {
         let end = Message::NoteOff(Note::new(2, 60, 0.0));
         assert_eq!(heard(&maps, &parameters, &end), []);
         maps.change(Change::Add, [mapping(ON, 0x82, 60, TOGGLE)], &parameters);
-        assert_eq!(heard(&maps, &parameters, &end), []);
+        assert_eq!(heard(&maps, &parameters, &start), []);
+        assert_eq!(heard(&maps, &parameters, &end), [(ON, 0.0)]);
+        assert_eq!(heard(&maps, &parameters, &end), [(ON, 1.0)]);
         // After it, from the parameter's own value, which the host may have set.
         maps.settle();
         parameters.set_normalized(LEVEL, 0.9);

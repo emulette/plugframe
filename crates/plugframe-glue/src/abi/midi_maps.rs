@@ -13,6 +13,8 @@ pub(super) const PF_MAPPINGS_REPLACE: u32 = 0;
 pub(super) const PF_MAPPINGS_ADD: u32 = 1;
 /// It takes away the mapping of each one's parameter.
 pub(super) const PF_MAPPINGS_REMOVE: u32 = 2;
+/// Replaces the table only where every entry is usable.
+pub(super) const PF_MAPPINGS_SET_ALL: u32 = 3;
 
 /// Writes the mappings to `mappings`, in the parameters' order, up to `capacity`; how many there are, which a message
 /// learned meanwhile may change from a call to the next. Off the audio thread.
@@ -41,8 +43,8 @@ pub(super) unsafe extern "C" fn plugframe_au_midi_mappings(
     })
 }
 
-/// Changes the mappings by the `count` at `mappings`, as `how` says (`PF_MAPPINGS_*`); whether that changed any. One of
-/// a parameter hosts do not set, of a status no channel message has, or of a range that is not finite is left out.
+/// Changes the mappings by the `count` at `mappings`, as `how` says (`PF_MAPPINGS_*`). For `PF_MAPPINGS_SET_ALL`,
+/// whether the whole table was accepted. For the others, whether any mapping changed, ignoring unusable entries.
 /// Off the audio thread.
 ///
 /// # Safety
@@ -58,6 +60,7 @@ pub(super) unsafe extern "C" fn plugframe_au_change_midi_mappings(
     panics::caught(false, || {
         let how = match how {
             PF_MAPPINGS_REPLACE => Change::Replace,
+            PF_MAPPINGS_SET_ALL => Change::SetAll,
             PF_MAPPINGS_ADD => Change::Add,
             PF_MAPPINGS_REMOVE => Change::Remove,
             _ => return false,

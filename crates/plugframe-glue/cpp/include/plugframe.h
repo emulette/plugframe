@@ -555,6 +555,8 @@ struct PfMidiMapping {
 const uint32_t PF_MAPPINGS_REPLACE = 0;
 const uint32_t PF_MAPPINGS_ADD = 1;
 const uint32_t PF_MAPPINGS_REMOVE = 2;
+/// Replaces the table only where every entry is usable.
+const uint32_t PF_MAPPINGS_SET_ALL = 3;
 /// The messages the host maps to parameters, one a parameter at most, for a plugin that takes notes and MIDI: each
 /// message given to the next block sets the parameters mapped to it from its frame, as the host's automation does, and
 /// reaches the plugin too. None of these is called on the audio thread.
@@ -562,8 +564,8 @@ const uint32_t PF_MAPPINGS_REMOVE = 2;
 /// Writes the mappings in the parameters' order, up to capacity, and returns how many there are, which a message
 /// learned meanwhile may change from a call to the next.
 uint32_t plugframe_au_midi_mappings(const PfPlugin* plugin, PfMidiMapping* mappings, uint32_t capacity);
-/// Changes the mappings by the count at mappings, as how says (PF_MAPPINGS_*); whether that changed any. One of a
-/// parameter hosts do not set, of a status no channel message has, or of a range that is not finite is left out.
+/// Changes the mappings by the count at mappings, as how says (PF_MAPPINGS_*). For PF_MAPPINGS_SET_ALL, whether
+/// the whole table was accepted. For the others, whether any mapping changed, ignoring unusable entries.
 bool plugframe_au_change_midi_mappings(const PfPlugin* plugin, uint32_t how, const PfMidiMapping* mappings,
                                        size_t count);
 /// Has the next message that can be mapped become mapping's, whose own is not read, in place of its parameter's

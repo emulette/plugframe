@@ -122,6 +122,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- AU rejects an invalid replacement MIDI mapping table without clearing existing mappings, and toggles mapped to Note Off switch on release.
 - VST3 hosts using `IEditControllerHostEditing` can reselect the current factory preset after restoring state and detect a rejected selection.
 - Read-only parameters with a step interval now notify hosts only when their displayed step changes.
 - Frequency input rejects a kilohertz value that overflows when converted to hertz.

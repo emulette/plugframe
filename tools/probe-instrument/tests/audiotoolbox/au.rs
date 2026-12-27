@@ -467,6 +467,23 @@ fn a_unit_learns_the_next_message_for_a_parameter_and_tells_the_host(component: 
     assert_eq!(unit.render(), 0, "the AU renders");
     assert_eq!(mappings(&unit, ALL_MAPPINGS), Ok(vec![learned]));
 
+    // A bad entry must not erase the learned mapping or leave a partial replacement.
+    let other = mapping(GAIN, 0xB0, 7);
+    for invalid in [
+        mapping(GAIN, 0xF8, 0),
+        mapping(GAIN, 0xB0, 128),
+        Mapping {
+            element: 1,
+            ..other
+        },
+    ] {
+        assert_eq!(
+            set_mappings(&unit, ALL_MAPPINGS, &[other, invalid]),
+            INVALID_PROPERTY_VALUE
+        );
+        assert_eq!(mappings(&unit, ALL_MAPPINGS), Ok(vec![learned]));
+    }
+    assert_eq!(set_mappings(&unit, ALL_MAPPINGS, &[learned]), 0);
     assert_eq!(set_mappings(&unit, ALL_MAPPINGS, &[]), 0);
     assert_eq!(mappings(&unit, ALL_MAPPINGS).unwrap_or_default(), []);
 }
