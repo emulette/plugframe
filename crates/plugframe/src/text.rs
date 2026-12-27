@@ -57,7 +57,10 @@ pub fn parse_hertz(text: &str) -> Option<f64> {
     let typed = typed(text);
     let amount = typed.strip_suffix("hz").unwrap_or(&typed);
     match amount.strip_suffix('k') {
-        Some(thousands) => number(thousands).map(|thousands| thousands * 1_000.0),
+        Some(thousands) => {
+            let hz = number(thousands)? * 1_000.0;
+            hz.is_finite().then_some(hz)
+        }
         None => number(amount),
     }
 }
@@ -297,9 +300,20 @@ mod tests {
                 (" 440hz ", 440.0),
                 ("1.2k", 1_200.0),
                 ("1.2 KHZ", 1_200.0),
+                ("1e307 Hz", 1e307),
                 ("\u{2212}3 Hz", -3.0),
             ],
-            &["", "Hz", "k", "inf", "nan Hz", "440 dB", "1.2 kk"],
+            &[
+                "",
+                "Hz",
+                "k",
+                "inf",
+                "nan Hz",
+                "440 dB",
+                "1.2 kk",
+                "1e307 kHz",
+                "-1e307k",
+            ],
         );
     }
 
