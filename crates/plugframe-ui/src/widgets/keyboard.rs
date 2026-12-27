@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Align2, Color32, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
-    Vec2, lerp, pos2, vec2,
+    Align2, Color32, Event, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
+    TextStyle, Ui, Vec2, lerp, pos2, vec2,
 };
 use plugframe::text;
 
@@ -125,36 +125,48 @@ impl Keyboard {
         let keys = Keys { first, last, rect };
 
         let id = response.id.with("plugframe.keyboard");
-        let before: Option<u8> = ui.data(|data| data.get_temp(id)).flatten();
-        let (pointer, down, tapped) = ui.input(|input| {
-            let pointer = &input.pointer;
-            let button = PointerButton::Primary;
-            (
-                pointer.interact_pos(),
-                pointer.button_down(button),
-                pointer.button_pressed(button) && pointer.button_released(button),
-            )
+        // A drag that leaves the keyboard can come back while the button is still down.
+        let before: (bool, Option<u8>) = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+        let (mut playing, mut now) = before;
+        // A release clears the response's drag flag even when another press follows in the same frame.
+        let dragging = response.enabled() && ui.ctx().is_being_dragged(response.id);
+        ui.input(|input| {
+            let mut play = |pos: Option<Pos2>| {
+                let pressed = pos.and_then(|pos| keys.at(pos));
+                let next = pressed.map(|(key, _)| key);
+                if now != next {
+                    played.extend(now.map(released));
+                    played.extend(pressed.map(|(key, velocity)| KeyPlayed {
+                        key,
+                        velocity: Some(velocity),
+                    }));
+                    now = next;
+                }
+            };
+            // A whole tap can fit between frames, as can another press on the very same key.
+            for event in &input.events {
+                match *event {
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        ..
+                    } => {
+                        playing = pressed
+                            && (response.hovered() || dragging)
+                            && response.interact_rect.contains(pos);
+                        play(playing.then_some(pos));
+                    }
+                    Event::PointerMoved(pos) if playing => play(Some(pos)),
+                    _ => {}
+                }
+            }
+            // A drag can end without a release, as when egui cancels it with Escape.
+            playing &= dragging && input.pointer.button_down(PointerButton::Primary);
+            play(input.pointer.interact_pos().filter(|_| playing));
         });
-        let at = pointer.and_then(|pos| keys.at(pos));
-        let pressed = at.filter(|_| down && response.is_pointer_button_down_on());
-        let now = pressed.map(|(key, _)| key);
-        if now != before {
-            played.extend(before.map(released));
-            played.extend(pressed.map(|(key, velocity)| KeyPlayed {
-                key,
-                velocity: Some(velocity),
-            }));
-            ui.data_mut(|data| data.insert_temp(id, now));
-        }
-        // egui takes a press released within its frame for no drag.
-        if tapped
-            && before.is_none()
-            && now.is_none()
-            && response.hovered()
-            && let Some((key, velocity)) = at
-        {
-            let velocity = Some(velocity);
-            played.extend([KeyPlayed { key, velocity }, released(key)]);
+        if before != (playing, now) {
+            ui.data_mut(|data| data.insert_temp(id, (playing, now)));
         }
         if !played.is_empty() {
             response.mark_changed();
@@ -274,7 +286,7 @@ impl Keys {
 mod tests {
     use std::cell::Cell;
 
-    use egui::{Context, Event, Modifiers, RawInput};
+    use egui::{Context, Modifiers, RawInput};
 
     use super::*;
 
@@ -395,9 +407,33 @@ mod tests {
 
     #[test]
     fn a_tap_within_a_frame_is_a_press_and_a_release() {
-        let c = pos2(25.0, 90.0);
+        let [c, d] = [pos2(25.0, 90.0), pos2(75.0, 90.0)];
         let tap = vec![button(c, true), button(c, false)];
-        let played = play(60..=64, &[vec![Event::PointerMoved(c)], tap]);
+        let twice = vec![
+            button(c, true),
+            button(c, false),
+            Event::PointerMoved(d),
+            button(d, true),
+            button(d, false),
+        ];
+        let played = play(
+            60..=64,
+            &[
+                vec![Event::PointerMoved(c)],
+                tap,
+                twice,
+                vec![button(d, true)],
+                vec![button(d, false), button(d, true)],
+                vec![button(d, false)],
+            ],
+        );
         assert_eq!(played[1], [(60, true), (60, false)]);
+        assert_eq!(
+            played[2],
+            [(60, true), (60, false), (62, true), (62, false)]
+        );
+        assert_eq!(played[3], [(62, true)]);
+        assert_eq!(played[4], [(62, false), (62, true)]);
+        assert_eq!(played[5], [(62, false)]);
     }
 }
