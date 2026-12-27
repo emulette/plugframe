@@ -114,10 +114,46 @@ impl Accessibility {
 
 #[cfg(test)]
 mod tests {
-    use accesskit::{Action, TreeId};
+    use accesskit::{Action, Role, TreeId};
     use egui::Id;
 
     use super::*;
+
+    #[test]
+    fn a_reader_can_press_a_button_in_the_tree_it_asked_for() {
+        let egui = Context::default();
+        let asked = Asked::default();
+        let frame = || {
+            let mut input = RawInput::default();
+            asked.give(&egui, &mut input);
+            let mut clicked = false;
+            let mut output = egui.run_ui(input, |ui| clicked = ui.button("Play").clicked());
+            output.textures_delta.clear();
+            (output.platform_output.accesskit_update, clicked)
+        };
+        assert!(frame().0.is_none());
+        asked.tree.store(true, Ordering::Relaxed);
+        let (update, clicked) = frame();
+        assert!(!clicked);
+        let tree = update.expect("a reader asked for the tree");
+        let &(target_node, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button)
+            .expect("the reader sees the button");
+        asked
+            .actions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(ActionRequest {
+                action: Action::Click,
+                target_tree: tree.tree_id,
+                target_node,
+                data: None,
+            });
+        assert!(frame().1);
+        assert!(!frame().1);
+    }
 
     #[test]
     fn a_reader_s_actions_reach_egui_in_the_next_frame_s_input_once() {
