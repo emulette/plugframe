@@ -90,6 +90,16 @@ impl Playing {
         }
     }
 
+    /// All Sound Off and All Notes Off leave no keys held on their channel. Whether any were held.
+    fn end_channel(&mut self, channel: u8) -> bool {
+        let Some(keys) = self.0.get_mut(usize::from(channel)) else {
+            return false;
+        };
+        let held = keys.iter().any(|&count| count > 0);
+        keys.fill(0);
+        held
+    }
+
     /// Notes that what `note` names ends, one note with an id and every note of its key without; whether one played.
     fn end(&mut self, note: Note) -> bool {
         let Some(count) = self.of(note) else {
@@ -349,6 +359,13 @@ fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuff
                     };
                     output.push(Event::new(0, Message::NoteOff(off)));
                 }
+            }
+            Message::ControlChange {
+                channel,
+                controller: 120 | 123,
+                ..
+            } if playing.end_channel(channel) => {
+                output.push(Event { offset: 0, ..event });
             }
             _ => {}
         }
@@ -710,6 +727,20 @@ impl<T: Processor> Bypassable<T> {
         self.given += 1;
     }
 
+    /// A state taken back ends both held and pending modulation. Check before taking new amounts too:
+    /// one at frame zero is already in effect when the first span starts.
+    fn clear_old_modulation(&mut self) {
+        if let Some(values) = &self.values {
+            let taken_back = values.taken_back();
+            if taken_back != self.taken_back {
+                self.taken_back = taken_back;
+                self.modulation.fill(0.0);
+                self.changes
+                    .retain(|change| matches!(change.to, To::Value(_)));
+            }
+        }
+    }
+
     /// Modulates the parameter at `index` by `amount`, in plain units, from `frame` of the next block on, as a CLAP
     /// host's modulation does: the blocks read the parameter's value plus `amount`, within its range, until the next
     /// modulation or a state taken back; the value itself stays as it is. For a parameter past those the
@@ -721,6 +752,7 @@ impl<T: Processor> Bypassable<T> {
         if index >= self.modulation.len() || !amount.is_finite() {
             return;
         }
+        self.clear_old_modulation();
         if frame == 0 {
             self.modulation[index] = amount;
             return;
@@ -865,12 +897,7 @@ impl<T: Processor> Bypassable<T> {
             None => (&mut [][..], &mut [][..]),
         };
         if span.start == 0 {
-            // A state taken back ends the modulation: the values it sets are the host's whole.
-            let taken_back = parameters.taken_back();
-            if taken_back != self.taken_back {
-                self.taken_back = taken_back;
-                self.modulation.fill(0.0);
-            }
+            self.clear_old_modulation();
             self.begin(frames, transport);
         }
         let count = channels.len().min(self.outputs).min(MAX_CHANNELS);
@@ -1300,6 +1327,13 @@ impl<T: Processor> Bypassable<T> {
                 Message::NoteOff(note) => {
                     notes.end(note);
                 }
+                Message::ControlChange {
+                    channel,
+                    controller: 120 | 123,
+                    ..
+                } => {
+                    notes.end_channel(channel);
+                }
                 _ => {}
             }
         }
@@ -1347,6 +1381,7 @@ impl<T: Processor> Bypassable<T> {
     /// after that block's own. The transports `transport_at` holds are dropped, as a later block has its own. Allocates
     /// nothing.
     pub fn apply_changes(&mut self, parameters: &Parameters) {
+        self.clear_old_modulation();
         self.transports.clear();
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
@@ -1371,6 +1406,24 @@ impl<T: Processor> Bypassable<T> {
         if let Some(tempo) = transport.tempo {
             let quarters = frames as f64 / self.sample_rate * tempo / 60.0;
             transport.beats = transport.beats.map(|beats| beats + quarters);
+            if let (Some(beats), Some(start), Some(signature)) = (
+                transport.beats,
+                transport.bar_start,
+                transport.time_signature,
+            ) && signature.numerator > 0
+                && signature.denominator > 0
+            {
+                // A beat of the host's timeline is always a quarter note.
+                let length =
+                    4.0 * f64::from(signature.numerator) / f64::from(signature.denominator);
+                let bars = ((beats - start) / length).floor();
+                if bars.is_finite() && bars >= 1.0 {
+                    transport.bar_start = Some(start + bars * length);
+                    transport.bar_number = transport
+                        .bar_number
+                        .map(|number| number.saturating_add_unsigned(bars as u32));
+                }
+            }
         }
         let seconds = frames as f64 / self.sample_rate;
         transport.seconds = transport.seconds.map(|at| at + seconds);
@@ -1610,6 +1663,11 @@ mod tests {
         // An amount that is not finite is none.
         processor.modulate_at(0, 0, f64::NAN);
         assert_eq!(play(&mut processor, 8), [(8, 50.0, 50.0)]);
+        // The first frame can carry a fresh amount after the host has taken a state back.
+        processor.modulate_at(0, 3, 25.0);
+        parameters.note_taken_back();
+        processor.modulate_at(0, 0, -20.0);
+        assert_eq!(play(&mut processor, 8), [(8, 30.0, 50.0)]);
     }
 
     #[test]
@@ -2291,6 +2349,19 @@ mod tests {
                 later.with_seconds(Some(7.0005)),
             ]
         );
+        // A 6/8 bar is three quarters long. The second part lands on its successor.
+        let crossing = transport
+            .with_beats(Some(10.999))
+            .with_time_signature(Some(crate::TimeSignature::new(6, 8)));
+        processor.process(
+            &mut [&mut [0.0; 48]],
+            &parameters,
+            crossing,
+            ProcessMode::Realtime,
+        );
+        let next = processor.processor.0.last().unwrap();
+        assert_eq!(next.bar_start(), Some(11.0));
+        assert_eq!(next.bar_number(), Some(3));
     }
 
     #[test]
@@ -2741,6 +2812,27 @@ mod tests {
                 (3, Message::NoteOn(Note::new(0, 62, 1.0))),
             ]
         );
+        for controller in [120, 123] {
+            let mut processor = echo(0, 8, false);
+            let end = Message::ControlChange {
+                channel: 0,
+                controller,
+                value: 0.0,
+            };
+            let other = Event::new(1, Message::NoteOn(Note::new(1, 60, 1.0)));
+            play_events(
+                &mut processor,
+                &parameters,
+                4,
+                &[note_on(0, 60), other, Event::new(2, end)],
+            );
+            processor.reset();
+            assert_eq!(
+                play_events(&mut processor, &parameters, 4, &[]),
+                [(0, Message::NoteOff(Note::new(1, 60, 0.0)))],
+                "controller {controller} ended channel 0 already"
+            );
+        }
     }
 
     /// Sends each note of the host's through the second of its two outputs, and its note ons through the first too.
@@ -3192,6 +3284,23 @@ mod tests {
         assert!(
             play_events_with(&mut processor, &parameters, 8, &[], at(16)).is_empty(),
             "and is no longer playing"
+        );
+        let end = Message::ControlChange {
+            channel: 0,
+            controller: 120,
+            value: 0.0,
+        };
+        play_events_with(
+            &mut processor,
+            &parameters,
+            8,
+            &[note_on(0, 60), Event::new(7, end)],
+            at(24),
+        );
+        play_events_with(&mut processor, &parameters, 8, &[], at(0));
+        assert_eq!(
+            processor.output_events().iter().collect::<Vec<_>>(),
+            [Event::new(0, end)]
         );
     }
 

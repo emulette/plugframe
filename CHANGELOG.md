@@ -122,6 +122,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Bar position and number advance when a split block crosses a bar with a known time signature.
+- Modulation at the first frame after restoring state reaches the processor without carrying over earlier modulation.
+- All Sound Off and All Notes Off clear held notes and VST3 note IDs on the addressed output channel.
 - On Linux, a refused file drag keeps the active drag protected until it ends.
 - The keyboard reports every tap in a frame, including a second press of the same key.
 - AU rejects an invalid replacement MIDI mapping table without clearing existing mappings, and toggles mapped to Note Off switch on release.

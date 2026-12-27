@@ -557,6 +557,15 @@ impl Outgoing {
                 }
                 !ends
             }),
+            Message::ControlChange {
+                channel,
+                controller: 120 | 123,
+                ..
+            } => {
+                // All Sound Off and All Notes Off release the keys on just this bus and channel.
+                self.notes
+                    .retain(|sent| sent.output != event.output || sent.channel != channel);
+            }
             Message::Expression(change) => {
                 if change.kind != Expression::Pressure
                     && !expressions::lists(self.lanes, change.kind)
@@ -2075,7 +2084,12 @@ mod tests {
         let mut buses = |message, output| -> Vec<(i32, i32)> {
             let mut sent = Vec::new();
             outgoing.each(Event::new(0, message).with_output(output), |event| {
-                sent.push((event.busIndex, note_id(&event)));
+                let id = if u32::from(event.r#type) == enums::as_u32(kLegacyMIDICCOutEvent) {
+                    NO_ID
+                } else {
+                    note_id(&event)
+                };
+                sent.push((event.busIndex, id));
             });
             sent
         };
@@ -2090,6 +2104,21 @@ mod tests {
         assert_eq!(buses(off, 1), second);
         assert_eq!(buses(off, 1), [(1, NO_ID)], "the first output's plays on");
         assert_eq!(buses(off, 0), first);
+        for controller in [120, 123] {
+            let first = buses(on, 0);
+            let _ = buses(on, 1);
+            let other = buses(Message::NoteOn(Note::new(1, 60, 1.0)), 1);
+            let end = Message::ControlChange {
+                channel: 0,
+                controller,
+                value: 0.0,
+            };
+            assert_eq!(buses(end, 1).len(), 1);
+            assert!(buses(change(Expression::Pan, None), 1).is_empty());
+            assert_eq!(buses(off, 1), [(1, NO_ID)]);
+            assert_eq!(buses(off, 0), first);
+            assert_eq!(buses(Message::NoteOff(Note::new(1, 60, 0.0)), 1), other);
+        }
     }
 
     #[test]

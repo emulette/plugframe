@@ -3,6 +3,7 @@
 //!
 //! Hosts see the plugin's parameters followed by the host bypass, which plugframe adds and handles itself.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::hashes::{self, Hashes};
@@ -405,7 +406,7 @@ pub struct Parameters {
     /// The bypass stays off, whatever sets it (`refuse_bypass`).
     refuses_bypass: AtomicBool,
     /// How many states the instance took back, so that the audio thread ends the parameters' modulation after one.
-    taken_back: AtomicU32,
+    taken_back: Arc<AtomicU32>,
     /// The groups the parameters are in, each once, in the order of the first parameter in each.
     groups: Box<[&'static str]>,
 }
@@ -426,7 +427,7 @@ impl Parameters {
                 .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
                 .collect(),
             refuses_bypass: AtomicBool::new(false),
-            taken_back: AtomicU32::new(0),
+            taken_back: Arc::default(),
             groups: list
                 .iter()
                 .fold(Vec::new(), |mut groups: Vec<&'static str>, parameter| {
@@ -452,7 +453,8 @@ impl Parameters {
                 .map(|value| AtomicU64::new(value.load(Ordering::Relaxed)))
                 .collect(),
             refuses_bypass: AtomicBool::new(self.refuses_bypass.load(Ordering::Relaxed)),
-            taken_back: AtomicU32::new(self.taken_back()),
+            // A processor holds a snapshot, but needs to know of a restore even before it takes its next values.
+            taken_back: Arc::clone(&self.taken_back),
             groups: self.groups.clone(),
         }
     }

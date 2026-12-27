@@ -240,8 +240,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   editor, onto a track or into a folder.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups, one within another as `EQ/Low`. In VST3,
-  CLAP and AU an automation change inside a block takes effect where it happens. A low-latency switch that VST3 hosts
-  find, as Cubase does to record, and pages of remote controls that CLAP hosts map their controllers' knobs to. A
+  CLAP and AU, automation splits a block at the frames where the values change. Automation and transport changes
+  share up to 32 splits per block. Later changes take effect at the last split. For a long fade, an AU host can send
+  a ramp in place of a point at every sample. A low-latency switch that VST3 hosts find, as Cubase does to record,
+  and pages of remote controls that CLAP hosts map their controllers' knobs to. A
   read-only parameter shows VST3, CLAP and AU hosts what the processor measures, as its gain reduction, and a hidden
   one is the editor's alone. Values may fall on an interval, as every 0.5 dB, and a control may run from the most to
   the least. An AU follows a host's ramp in small steps, and its host has the common units as its own, reads what a macro

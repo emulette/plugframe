@@ -22,6 +22,7 @@
 //! id it is of every note of the key and channel, and the host gets one for each, as it does of the note offs plugframe
 //! itself ends notes with; either way of the notes it sent through the same output. Where no such note plays, a note
 //! off and poly pressure go out without an id, as of the key, and another expression not at all.
+//! Sending All Sound Off or All Notes Off ends the ids on that channel of that output.
 //!
 //! A controller reaches the plugin only as it changes: one the host sends again at the value it has, as a pedal pressed
 //! again, is no parameter change, and the plugin gets it once. Each starts at 0, the pitch bend at its centre, so a
