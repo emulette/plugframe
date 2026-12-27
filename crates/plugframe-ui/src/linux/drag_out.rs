@@ -62,7 +62,12 @@ struct OneDrag;
 
 impl OneDrag {
     fn begin() -> Option<Self> {
-        (!DRAGGING.swap(true, Ordering::AcqRel)).then_some(Self)
+        // A guard constructed on refusal would release the active drag when dropped.
+        if DRAGGING.swap(true, Ordering::AcqRel) {
+            None
+        } else {
+            Some(Self)
+        }
     }
 }
 
@@ -361,6 +366,15 @@ fn there<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_drag_leaves_the_first_one_in_charge() {
+        let first = OneDrag::begin().unwrap();
+        assert!(OneDrag::begin().is_none());
+        assert!(OneDrag::begin().is_none());
+        drop(first);
+        assert!(OneDrag::begin().is_some());
+    }
 
     #[test]
     fn a_uri_list_has_a_line_for_each_file() {
