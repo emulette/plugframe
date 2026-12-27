@@ -177,7 +177,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 	else if (sendsMIDI)
 		err = component->AddPrivateData(AAX_FIELD_INDEX(PF_SRenderInfo, mSideChainP), sizeof(float),
 		                                AAX_ePrivateDataOptions_DefaultOptions);
-	for (uint32_t index = 0; index < midiOutputs; index++)
+	// Pro Tools hands the next plugin on the track the output added last alone, so the first, the main one, comes last.
+	for (uint32_t index = midiOutputs; index-- > 0;)
 	{
 		// Pro Tools lists every plugin's outputs together: each is named after the plugin.
 		std::string node = cPF_Name;

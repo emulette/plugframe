@@ -52,6 +52,8 @@ plays what it sends. No AudioSuite and no multi-mono.
 
 - Outputs: a track's MIDI input menu lists `plugframe Probe MIDI Main` and `plugframe Probe MIDI Dry` while the probe is
   inserted, and each plays the track that picks it, as above.
+- Chain: with the probe and an instrument on one instrument track, the instrument plays `Main` alone: at Transpose +12
+  the notes sound an octave up, with Dry on as with Dry off.
 
 Logic Pro (AU): the probe is in the MIDI FX slot; its output plays the track's instrument.
 

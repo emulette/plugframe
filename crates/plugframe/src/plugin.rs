@@ -402,6 +402,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// one, which plugframe names; one name alone names the only output. At most 16. A plugin that lists some without
     /// `MIDI_OUTPUT`, one without a name, two of one name, or more than 16, does not build.
     ///
+    /// The first is the main one: Pro Tools gives the plugin after this one on the track that one alone, and another
+    /// track the one it picks.
+    ///
     /// A host tells the outputs apart by their places in the list: a later version of the plugin adds one at its end.
     const MIDI_OUTPUTS: &'static [&'static str] = &[];
     /// How many voices the plugin plays at most, for a host that shows it, as CLAP's voice info; 0, the default, tells
