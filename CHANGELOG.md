@@ -7,6 +7,20 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Upgrading from 0.3:
+
+- Move every `plugframe` crate and `cargo-plugframe` to 0.4 together: `cargo plugframe aax` builds the C++ of the `plugframe-glue` the plugin depends on, which stops the build under a `cargo-plugframe` older than 0.4. The templates' CI and start guides install `cargo-plugframe` `~0.4` and plughost-cli 0.7.0, and a project made from either template depends on `"0.4"`.
+- Match the `TrashError` of `plugframe_ui::dialogs::trash`, with a wildcard arm, where code took a `String`: `TrashError::Cancelled` is the user's no, which needs no message, and `to_string()` gives the text of any other.
+- Add a wildcard arm to a `match` on `MousePhase`.
+- Where `save` or `restore` tests for `StateKind::Project`, test for `StateKind::Preset` instead, as `if kind == StateKind::Preset { … } else { … }`: a CLAP host's duplicate comes as `StateKind::Duplicate`, and holds what a project does.
+- Let `restore` take a project's bytes under `StateKind::Preset`, and leave aside what a preset does not hold: a .pst in Logic Pro and an .rpl in REAPER come so, where they came as `StateKind::Project`.
+- Give `Plugin::tail` as `Tail::None` for a plugin with nothing in, neither audio, a key, an auxiliary input nor notes and MIDI, that does fall silent by itself: its default there is now `Tail::Infinite`.
+- Look at the names given to `Parameter::with_group`: a `/` in one now makes a group within a group in VST3 hosts, as `EQ/Low`, and an empty step, as in `EQ//Low` or `/Low`, stops the build.
+- Take `multi-mono = true` out of `[package.metadata.plugframe.aax]` for an effect that takes notes and MIDI and is to stay out of multi-mono: the key did nothing for it, and now offers it there.
+- Join a path outside the plugin's folder yourself, where code gave `support_folder::path` an absolute one or one with `..`: it now gives an error for them.
+- In a test that compares all a `testing::RecordingHost` recorded of an applied preset or settings, expect `HostEdit::StartGroup` before the edits and `HostEdit::FinishGroup` after them.
+- Add an `egui::Slider` and make its edits with `EditorContext` in an editor that wants the slider as it was: plugframe-ui's now takes a double-click as a reset to the default, and the wheel.
+
 ### Added
 
 - `Event::live` says whether the user plays a note or a MIDI message now, as on a keyboard, rather than the host from its timeline: VST3 and CLAP hosts tell a plugin, and are told of the events it sends.
