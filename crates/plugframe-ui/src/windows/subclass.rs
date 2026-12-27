@@ -1,10 +1,10 @@
 //! The messages of the editor's windows that baseview does not take as an editor needs them: the window procedure of
 //! each window plugframe-ui opens is replaced by one that handles those, and passes every other on to baseview's.
 //!
-//! - baseview answers a `WM_PAINT` whose update rectangle is empty without validating the window, which Windows then
-//!   asks to paint for ever, its timers, which come after painting, never firing. A window larger than its parent is
-//!   enough: the rectangle is clipped to the parent, and what baseview validates leaves the rest of the region. The
-//!   procedure validates the window then.
+//! - baseview validates the update rectangle of a `WM_PAINT` alone, and nothing where that is empty, which can leave the
+//!   window to paint: Windows then asks it to for ever, its timers, which come after painting, never firing. A window
+//!   larger than its parent is enough: the rectangle is clipped to the parent, and once it is validated Windows gives
+//!   an empty one or the same again, until the whole window is validated. The procedure does that then.
 //! - A window in another gets no `WM_DPICHANGED`, the one message baseview takes a new DPI from, as the host's window
 //!   goes to a monitor of another scale, but a `WM_DPICHANGED_AFTERPARENT`. The procedure gives baseview the first as
 //!   the second comes: the window keeps its logical size, which baseview asks the host for in the new pixels.
@@ -156,9 +156,17 @@ unsafe extern "system" fn subclassed(
         return LRESULT(0);
     }
     match message {
-        WM_PAINT if nothing_to_paint(hwnd) => {
-            // SAFETY: the window is the one the message is for; no rectangle validates the whole of it.
-            let _ = unsafe { ValidateRect(Some(hwnd), None) };
+        WM_PAINT => {
+            let asked = update_rect(hwnd);
+            if asked.is_some() {
+                // SAFETY: the window's own procedure, with the message it was sent.
+                unsafe { CallWindowProcW(ours.previous, hwnd, message, wparam, lparam) };
+            }
+            // Another rectangle is what the frame left to paint, as by a resize, which the next message paints.
+            if update_rect(hwnd) == asked {
+                // SAFETY: a window destroyed meanwhile only fails the call; no rectangle validates the whole of it.
+                let _ = unsafe { ValidateRect(Some(hwnd), None) };
+            }
             return LRESULT(0);
         }
         // The low word says where in the window the cursor is.
@@ -176,12 +184,12 @@ unsafe extern "system" fn subclassed(
     unsafe { CallWindowProcW(ours.previous, hwnd, message, wparam, lparam) }
 }
 
-/// Whether the window `hwnd` has no rectangle to paint, as baseview judges it.
-fn nothing_to_paint(hwnd: HWND) -> bool {
+/// The rectangle the window `hwnd` has to paint, clipped to its parent; `None` where it is empty, as baseview judges it.
+fn update_rect(hwnd: HWND) -> Option<RECT> {
     let mut rect = RECT::default();
-    // SAFETY: the window is alive for the message it is sent; the rectangle is written for the call alone.
+    // SAFETY: a window destroyed meanwhile only fails the call; the rectangle is written for the call alone.
     let updates = unsafe { GetUpdateRect(hwnd, Some(&mut rect), false) }.as_bool();
-    !updates || (rect.left == rect.right && rect.top == rect.bottom)
+    (updates && (rect.left != rect.right || rect.top != rect.bottom)).then_some(rect)
 }
 
 impl Subclassed {
