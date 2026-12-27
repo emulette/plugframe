@@ -1588,9 +1588,9 @@ protected:
 			return kAudioUnitErr_InvalidPropertyValue;
 		const bool result = plugframe_au_change_midi_mappings(mPlugin, how, static_cast<const PfMidiMapping*>(data),
 		                                                      size / sizeof(PfMidiMapping));
-		if (how == PF_MAPPINGS_SET_ALL)
-			return result ? noErr : kAudioUnitErr_InvalidPropertyValue;
-		if (result)
+		if (how == PF_MAPPINGS_SET_ALL && !result)
+			return kAudioUnitErr_InvalidPropertyValue;
+		if (how != PF_MAPPINGS_SET_ALL && result)
 			this->PropertyChanged(kAudioUnitProperty_AllParameterMIDIMappings, kAudioUnitScope_Global, 0);
 		return noErr;
 	}
