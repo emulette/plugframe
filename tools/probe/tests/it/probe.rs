@@ -794,8 +794,15 @@ fn measured(format: Format) -> (Hosted, Vec<f32>) {
     plugin.set(measure.numeric_id(), 1.0);
     let input = ramp();
     // One block, which measures: a CLAP host that hears of the latency before a next block refuses to process it until
-    // the plugin is prepared again, as `latency_told` asks.
-    plugin.play(&input[..BLOCK]);
+    // the plugin is prepared again, as `latency_told` asks, and fails this one if it hears of it before the block's end.
+    let block = vec![input[..BLOCK].to_vec(); 2];
+    match plugin.try_play_with(Play::new(BLOCK).input(&block)) {
+        Err(error)
+            if matches!(format, Format::Clap) && error.kind() == FailureKind::RestartRequired => {}
+        played => {
+            played.expect("the plugin processes the block");
+        }
+    }
     eventually("the host is told of the measured latency", || {
         plugin.latency_told().then_some(())
     });
