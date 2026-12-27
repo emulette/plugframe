@@ -274,6 +274,9 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection, const Asked& asked)
 	err = properties->AddProperty(AAX_eProperty_ManufacturerID, static_cast<int32_t>(cPF_ManufacturerID));
 	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
 	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(cPF_PlugInID_Analysis));
+	// The analysis effect has its own descriptor but the same editor and transport requests as the insert.
+	if (plugframe_requests_transport())
+		err = properties->AddProperty(AAX_eProperty_UsesTransportControl, true);
 	// As many channels as the widest layout: Pro Tools gives a clip as many as it has, up to these, and no stem.
 	uint32_t channels = 0;
 	for (const uint32_t layout : PF_AAX_Layouts())

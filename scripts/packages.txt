@@ -16,7 +16,7 @@ plugframe-probe-wide:plugframe Probe Wide:probe aax
 plugframe-probe-mono:plugframe Probe Mono:probe aax
 plugframe-probe-tone:plugframe Probe Tone:probe aax
 plugframe-example-gain:plugframe Gain:example
-plugframe-example-meter:plugframe Meter:example
+plugframe-example-meter:plugframe Meter:example aax
 plugframe-example-lookahead:plugframe Lookahead:example aax
 plugframe-example-analysis:plugframe Clips:example aax
 plugframe-example-ducker:plugframe Ducker:example aax

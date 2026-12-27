@@ -350,8 +350,8 @@ Pro Tools (AAX, Pro Tools Developer):
   the meter too.
 - Key signature: with a D major and an E minor key signature on the key signature ruler, the panel shows each one's root
   and notes as the playhead passes it, and "none" stopped.
-- Play and stop: the editor's Play button starts the transport from where it is and its Stop button stops it, and the
-  log says Pro Tools took each.
+- Play and stop: in the insert's editor and the analysis AudioSuite editor, Play starts the transport from where it is
+  and Stop stops it. Check the log to see whether Pro Tools took each request.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
 - First latency: insert the Look ahead example; the track's delay compensation shows its latency, 960 samples at 48 kHz,
   as the insert appears, and as a session saved with it opens. An AudioSuite Render of the example lines up with the
