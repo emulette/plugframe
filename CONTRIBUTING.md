@@ -39,6 +39,16 @@ that do not run on every push:
 - **Packaged crates**, when you change a manifest or what a package includes:
   `python3 release-tests/package-consumer/run.py` (`python` on Windows) builds the templates from the packaged crates
   alone and checks their bundles. The Release workflow runs it before publishing.
+- **AAX switches**, when changing parameter conversion. After building the Probe and Probe Wide AAX bundles on
+  macOS, compare the SDK controls with the processor between switch positions.
+
+  ```sh
+  for package in plugframe-probe plugframe-probe-wide; do
+      build="target/aax-build/$package"
+      cmake --build "$build" --target PF_AAX_TestToggles && "$build/PF_AAX_TestToggles" || exit 1
+  done
+  ```
+
 - **Sanitizers**, when you change `unsafe` code or what threads share: the crates' tests under AddressSanitizer and
   ThreadSanitizer, on macOS with nightly (`rustup toolchain install nightly --component rust-src`). `--target` keeps the
   sanitizer off build scripts and procedural macros.

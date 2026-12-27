@@ -173,3 +173,11 @@ target_link_libraries(PlugframeAAX PRIVATE
 	${PF_RUST_LIBRARY}
 	${PF_RUST_SYSTEM_LIBRARIES}
 )
+
+# An opt-in SDK test for the probes. Building a plugin does not build or run the test.
+add_executable(PF_AAX_TestToggles EXCLUDE_FROM_ALL
+	PF_AAX_TestToggles.cpp PF_AAX_Describe.cpp PF_AAX_GUI.cpp PF_AAX_HostProcessor.cpp)
+set_target_properties(PF_AAX_TestToggles PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(PF_AAX_TestToggles PRIVATE ${PF_GLUE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(PF_AAX_TestToggles PRIVATE AAX_SDK::AAX_Export AAX_SDK::AAXLibrary
+	AAX_SDK::AAX_CMonolithicParameters ${PF_RUST_LIBRARY} ${PF_RUST_SYSTEM_LIBRARIES})

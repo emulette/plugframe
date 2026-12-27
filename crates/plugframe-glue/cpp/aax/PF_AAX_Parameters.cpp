@@ -246,8 +246,10 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	AAX_IParameter* parameter = nullptr;
 	if (info.toggle)
 	{
+		// The SDK's binary taper switches on for any positive value. Use the processor's
+		// threshold for host values between the two steps, just as for continuous controls.
 		parameter = new AAX_CParameter<bool>(id, AAX_CString(name.data()), info.default_value >= 0.5,
-		                                     AAX_CBinaryTaperDelegate<bool>(),
+		                                     PF_TaperDelegate<bool>(plugin, index, false, true),
 		                                     PF_DisplayDelegate<bool>(plugin, index), info.automatable);
 		parameter->SetNumberOfSteps(2);
 		parameter->SetType(AAX_eParameterType_Discrete);
