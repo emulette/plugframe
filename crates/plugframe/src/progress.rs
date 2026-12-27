@@ -18,9 +18,9 @@ pub enum ProgressKind {
     Task,
 }
 
-/// A progress the host shows, which `HostNotifier::start_progress` starts. Dropped, it is finished: on any thread but
-/// the audio one, as it frees memory. A host may unload the plugin amid one, so a thread the plugin started for the
-/// task ends with the plugin.
+/// A progress the host shows, started with [`HostNotifier::start_progress`]. Dropping it finishes the progress.
+/// Do this off the audio thread, as it takes a lock and may free memory. A host may unload the plugin during the
+/// task, so a thread the plugin started for it ends with the plugin.
 #[derive(Debug)]
 #[must_use = "the progress is finished as this is dropped"]
 pub struct Progress {

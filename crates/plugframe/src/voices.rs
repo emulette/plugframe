@@ -45,6 +45,8 @@
 use crate::event::Note;
 
 const CHANNELS: u8 = 16;
+/// Bounds the storage and the scan for a free voice while allowing 32 notes per MIDI key on every channel.
+const MAX_VOICES: usize = CHANNELS as usize * 128 * 32;
 
 /// How far a voice's note is, in the order in which a note that finds no voice free takes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,7 +93,8 @@ pub struct Started {
 ///
 /// A voice is free until a note starts on it, and again once the plugin frees it (`free`), as the note's release ended.
 /// A note is named by its id, or, where it or what names it has none, by its key and its channel, which every note of
-/// the key on the channel is then. Only `new` allocates: the rest is for the audio thread.
+/// the key on the channel is then. Construct and clone the allocator off the audio thread, as both allocate.
+/// Its other methods can run on the audio thread.
 #[derive(Debug, Clone)]
 pub struct VoiceAllocator {
     voices: Box<[Option<Playing>]>,
@@ -104,9 +107,9 @@ pub struct VoiceAllocator {
 }
 
 impl VoiceAllocator {
-    /// `voices` free voices, at least one. Allocates.
+    /// Allocates `voices` free voices, clamped to the range 1 to 65,536.
     pub fn new(voices: usize) -> Self {
-        let voices = voices.max(1);
+        let voices = voices.clamp(1, MAX_VOICES);
         Self {
             voices: vec![None; voices].into_boxed_slice(),
             limit: voices,
@@ -334,6 +337,9 @@ mod tests {
         allocator.set_limit(100);
         assert_eq!(allocator.start(note(0, 73)).voice, 3);
         assert_eq!(VoiceAllocator::new(0).start(note(0, 60)).voice, 0);
+        let mut many = VoiceAllocator::new(usize::MAX);
+        assert_eq!(many.voices.len(), MAX_VOICES);
+        assert_eq!(many.start(note(0, 60)).voice, 0);
     }
 
     #[test]

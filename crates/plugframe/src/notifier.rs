@@ -84,13 +84,14 @@ impl Notice {
 /// voices, its auxiliary buses' names, its noise floor or its articulations changed, outside its parameters' values,
 /// which plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
 ///
-/// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
-/// allocates, as it notes the notice, which the format's adapter tells the host on the host's main thread soon after;
-/// for CLAP it asks the host for that call (`request_callback`, which CLAP lets any thread make), once a notice not
-/// already pending is given. Notices given again before then reach the host once. A notice given before the host can be
-/// told, as before a VST3 host connects, is told once it can be; one given after the instance is gone does nothing. A
-/// VST3 host on Linux that gives no run loop leaves plugframe no way to its main thread: it is told no notice, and what
-/// `call_on_main_thread` asks for does not come. A notifier made with `default` reaches no host, for tests.
+/// It is cheap to clone. Any thread, including the audio thread, may call [`Self::notify`] and
+/// [`Self::call_on_main_thread`] without blocking or allocating. Start and drop a [`Progress`] off the audio thread.
+///
+/// The adapter delivers notices on the host's main thread. CLAP asks for a callback (`request_callback`)
+/// when a notice is first pending. Repeated notices before delivery reach the host once. A notice given
+/// before a VST3 host connects waits for that connection. Notices after the instance is gone do nothing.
+/// A VST3 host on Linux that gives no run loop leaves plugframe no way to its main thread. Neither notices
+/// nor requests from `call_on_main_thread` reach it. A notifier made with `default` reaches no host, for tests.
 #[derive(Clone, Default)]
 pub struct HostNotifier {
     shared: Arc<Shared>,
@@ -146,15 +147,16 @@ impl HostNotifier {
         self.mark(notice.bit());
     }
 
-    /// Has the host's main thread call the plugin's `on_main_thread` soon after. From any thread, the audio thread too,
-    /// as every call here; calls given again before then come once.
+    /// Asks the host's main thread to call the plugin's `on_main_thread` soon after. Repeated requests before then
+    /// give one call.
     pub fn call_on_main_thread(&self) {
         self.mark(MAIN_THREAD);
     }
 
     /// Has the host show the progress of a task that takes long, `description` beside it, from its start until what
     /// this gives is dropped, or the instance is gone. VST3 hosts may show it (`IProgress`); in the other formats
-    /// nothing does, and the plugin's editor is the place. From any thread but the audio one: it allocates.
+    /// nothing does, and the plugin's editor is the place. Starting a progress allocates and takes a lock, so do it
+    /// off the audio thread. [`Progress::set`] can run on any thread.
     pub fn start_progress(&self, kind: ProgressKind, description: &str) -> Progress {
         let progress = self
             .shared
