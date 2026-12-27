@@ -120,6 +120,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: Pro Tools, and a CLAP host with the draft extension `param-hovered`, as REAPER 7.80, are told which parameter's control the pointer is on, of the widgets and of a control told of with `Frame::control`.
 - plugframe-ui: a slider sets the parameter's default on a double-click, moves by a tenth with Shift held, or ⌘, on Windows and Linux Ctrl, the pointer hidden and held in its place, and turns with the wheel, where a double-click left it at the pointer and the key and the wheel did nothing; an editor that wants the old one adds an `egui::Slider` and makes the edits with `EditorContext`.
 - plugframe-ui: on macOS egui hears whether a mouse wheel, a trackpad's fingers or the momentum after them scroll, and where the gesture starts and ends, so that a `ScrollArea` stretches past its end under the fingers and springs back, where it stopped there.
+- The templates' CI and start guides install plughost-cli 0.7.0, whose `check` also loads a generator's AU.
 
 ### Fixed
 
