@@ -3,6 +3,7 @@
 //! `vst3.snapshots` names, for a host to show in its lists.
 
 use std::fs;
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -63,15 +64,69 @@ pub(crate) fn snapshots(table: &Value, directory: &Path) -> Result<Vec<Snapshot>
 /// An error for the first of the package's pictures whose file is missing or is no PNG.
 pub(crate) fn check_snapshots(package: &Package) -> Result<(), SnapshotError> {
     for Snapshot { file, .. } in &package.snapshots {
-        let bytes = fs::read(file).map_err(|error| SnapshotError::Unread {
-            file: file.clone(),
-            error,
-        })?;
-        if !bytes.starts_with(&PNG) {
-            return Err(SnapshotError::NotPng(file.clone()));
+        match fs::File::open(file).and_then(check_png) {
+            Ok(true) => {}
+            Err(error) if error.kind() != io::ErrorKind::UnexpectedEof => {
+                return Err(SnapshotError::Unread {
+                    file: file.clone(),
+                    error,
+                });
+            }
+            _ => return Err(SnapshotError::NotPng(file.clone())),
         }
     }
     Ok(())
+}
+
+/// Check the PNG container without decoding the picture or allocating according to a file or chunk size.
+/// The first chunk gives the dimensions, and image data must precede the end marker.
+fn check_png(mut file: fs::File) -> io::Result<bool> {
+    let mut signature = [0; PNG.len()];
+    file.read_exact(&mut signature)?;
+    if signature != PNG {
+        return Ok(false);
+    }
+    let mut first = true;
+    let mut pixels = false;
+    loop {
+        let mut length = [0; 4];
+        let mut kind = [0; 4];
+        file.read_exact(&mut length)?;
+        file.read_exact(&mut kind)?;
+        let length = i32::from_be_bytes(length);
+        if length < 0 || first && kind != *b"IHDR" {
+            return Ok(false);
+        }
+        match &kind {
+            b"IHDR" => {
+                if !first || length != 13 {
+                    return Ok(false);
+                }
+                let mut dimensions = [0; 4];
+                for _ in 0..2 {
+                    file.read_exact(&mut dimensions)?;
+                    if i32::from_be_bytes(dimensions) <= 0 {
+                        return Ok(false);
+                    }
+                }
+                // Five remaining header bytes and the chunk's four-byte checksum.
+                file.seek_relative(5 + 4)?;
+                first = false;
+            }
+            b"IEND" => {
+                let mut checksum = [0; 4];
+                file.read_exact(&mut checksum)?;
+                return Ok(pixels
+                    && length == 0
+                    && checksum == [0xae, 0x42, 0x60, 0x82]
+                    && file.read(&mut [0])? == 0);
+            }
+            _ => {
+                pixels |= kind == *b"IDAT" && length > 0;
+                file.seek_relative(i64::from(length) + 4)?;
+            }
+        }
+    }
 }
 
 /// Writes the package's module info, the plugin's description `module` with the bundle's name, version and pictures,
@@ -104,7 +159,7 @@ pub(crate) fn write(
         for Snapshot { scale, file } in &package.snapshots {
             let name = snapshot_name(&class_id, *scale);
             let copy = folder.join(&name);
-            fs::copy(file, &copy).map_err(failed(&copy))?;
+            crate::bundle::copy_resource(file, &copy).map_err(failed(&copy))?;
             listed.push(json!({
                 "Scale Factor": scale,
                 "Path": format!("Contents/Resources/{SNAPSHOTS}/{name}"),
@@ -112,7 +167,9 @@ pub(crate) fn write(
         }
         plugin["Snapshots"] = listed.into();
     }
-    fs::write(&file, format!("{module:#}\n")).map_err(failed(&file))
+    fs::File::create_new(&file)
+        .and_then(|mut output| writeln!(output, "{module:#}"))
+        .map_err(failed(&file))
 }
 
 /// The name a host finds the picture of `scale` of the class `class_id` by.
@@ -199,8 +256,25 @@ pub(crate) mod tests {
             check_snapshots(&package),
             Err(SnapshotError::NotPng(_))
         ));
-        fs::write(&file, PNG).expect("the test's temporary folder can be written");
+        // A one-pixel grayscale PNG.
+        let picture = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\
+                        \0\0\0\nIDATx\x9cc\xf8\x0f\0\x01\x01\x01\0\xb18\xf6\x14\0\0\0\0IEND\xaeB`\x82";
+        fs::write(&file, picture).unwrap();
         assert!(check_snapshots(&package).is_ok());
+        for length in [PNG.len(), 33, picture.len() - 1] {
+            fs::write(&file, &picture[..length]).unwrap();
+            assert!(matches!(
+                check_snapshots(&package),
+                Err(SnapshotError::NotPng(_))
+            ));
+        }
+        let mut bad = *picture;
+        bad[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        fs::write(&file, bad).unwrap();
+        assert!(matches!(
+            check_snapshots(&package),
+            Err(SnapshotError::NotPng(_))
+        ));
     }
 
     #[test]

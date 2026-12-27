@@ -56,13 +56,17 @@ in a configuration file makes rustc refuse the two). The
   `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
   load the plugin to know it. A hot reload shell has none either, as its library changes.
 
+`bundle` writes each VST3 or CLAP bundle beside the old one and replaces it only after the files are ready and,
+on macOS, signed. A resource that would overwrite another resource or a generated file such as `moduleinfo.json`
+stops the build.
+
 ## Factory presets as files
 
 Hosts list a plugin's factory presets as the plugin gives them, but some, as Cubase's Media Bay, browse files alone.
 `presets` writes the factory presets of `Plugin::PRESETS` as such files for the plugin's installer to copy:
 `target/bundles/<name>.presets/<vendor>/<plugin>/<preset>.vstpreset` where the package makes a VST3, and
-`<preset>.aupreset` on macOS where the manifest has an `au` table. The folder is made anew each time. Copy each
-`<vendor>/<plugin>` in it to where every user's hosts look:
+`<preset>.aupreset` on macOS where the manifest has an `au` table. The previous export stays in place until all the
+new files have been written. Copy each `<vendor>/<plugin>` in it to where every user's hosts look:
 
 | System | Folder |
 |---|---|
@@ -72,7 +76,9 @@ Hosts list a plugin's factory presets as the plugin gives them, but some, as Cub
 
 The vendor and the plugin are the VST3 class's, `Plugin::VENDOR` and `Plugin::NAME`, and for an `.aupreset` the AU's,
 `au.vendor` and the bundles' `name`. In a file's or a folder's name, `\ * ? / : < > | "` and control characters are `_`,
-and dots and spaces at the end are left out.
+and dots and spaces at the end are left out. Windows device names take an initial `_`, so `AUX` becomes `_AUX`.
+Two names that the destination volume treats as the same file, including equivalent Unicode spellings on APFS,
+stop the export.
 
 A `.vstpreset` says what the preset says of itself, its creator, its description and its tags, the first instrument and
 the first style of several. An `.aupreset` has the name alone. For the presets' states, `presets` runs the plugin's code
@@ -132,7 +138,8 @@ In `[package.metadata.plugframe.vst3]`:
 
 - `snapshots`, a table of pictures of the plugin's editor for hosts that show one, as Cubase's Media Bay: a PNG file in
   the package's folder for each scale of a screen, as `1 = "images/editor.png"` and `"2.0" = "images/editor@2x.png"`, a
-  scale with a point quoted, as TOML reads `2.0` unquoted as a table 2 with a key 0. The VST3 bundle carries them
+  scale with a point quoted, as TOML reads `2.0` unquoted as a table 2 with a key 0. Before building, `bundle`
+  checks the PNG header, the presence of image data and the end marker without decoding the picture
 
 In `[package.metadata.plugframe.au]`:
 

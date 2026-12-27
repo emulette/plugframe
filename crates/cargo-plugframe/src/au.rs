@@ -118,7 +118,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
     bundle::copy_resources(package, &resources)?;
     if let (Some(icon), Some(name)) = (&au.icon, icon) {
         fs::create_dir_all(&resources)
-            .and_then(|()| fs::copy(icon, resources.join(name)))
+            .and_then(|()| bundle::copy_resource(icon, &resources.join(name)))
             .map_err(|error| AuError::IconNotCopied {
                 icon: icon.clone(),
                 error,

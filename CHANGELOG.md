@@ -122,6 +122,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Failed preset exports and VST3 or CLAP builds preserve the previous output, escape Windows device names and reject conflicting resources or incomplete PNG snapshots.
 - Bar position and number advance when a split block crosses a bar with a known time signature.
 - Modulation at the first frame after restoring state reaches the processor without carrying over earlier modulation.
 - All Sound Off and All Notes Off clear held notes and VST3 note IDs on the addressed output channel.

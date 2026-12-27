@@ -585,6 +585,22 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
     Ok(package)
 }
 
+/// Windows recognizes a device even with a file extension or a superscript port number.
+pub(crate) fn device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+        || ["COM", "LPT"].iter().any(|port| {
+            stem.get(..3)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(port))
+                && matches!(
+                    stem.get(3..),
+                    Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+                )
+        })
+}
+
 impl Package {
     /// The version the AU and the AAX plugin are built with: the package's numbers alone, without a pre-release or build
     /// metadata, which CMake's `project` does not take, as `1.2.3` of `1.2.3-beta.1`.
@@ -614,22 +630,9 @@ impl Package {
     /// starts with a dot hides the bundle on macOS, where hosts scanning for plugins pass it by.
     fn check_name(&self) -> Result<(), ManifestError> {
         let name = &self.bundle_name;
-        let stem = name.split('.').next().unwrap_or_default().trim_end();
-        let device = ["CON", "PRN", "AUX", "NUL"]
-            .iter()
-            .any(|device| stem.eq_ignore_ascii_case(device))
-            || ["COM", "LPT"].iter().any(|port| {
-                stem.len() == 4
-                    && stem
-                        .get(..3)
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(port))
-                    && stem
-                        .get(3..)
-                        .is_some_and(|digit| ('1'..='9').any(|one| digit.starts_with(one)))
-            });
         let unfit = name.is_empty()
             || name.starts_with('.')
-            || device
+            || device_name(name)
             || name.ends_with(['.', ' '])
             || name.contains(|character: char| {
                 character.is_control()
@@ -813,6 +816,7 @@ pub(crate) mod tests {
             "Con.Gain",
             "COM1",
             "lpt9",
+            "LPT²",
         ] {
             assert!(
                 matches!(

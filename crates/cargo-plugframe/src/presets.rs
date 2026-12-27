@@ -3,6 +3,7 @@
 //! hosts look. Each holds the state the plugin saves with the preset applied, which the library cargo built gives.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use serde_json::Value;
@@ -73,24 +74,26 @@ struct File {
 
 /// Writes `files` into `folder`, made anew.
 fn lay_out(folder: &Path, files: &[File]) -> Result<(), PresetsError> {
-    let failed = |path: &Path| {
-        let path = path.to_path_buf();
-        move |error| PresetsError::NotWritten { path, error }
+    let failed = |path: &Path, error| PresetsError::NotWritten {
+        path: path.to_path_buf(),
+        error,
     };
-    if folder.exists() {
-        fs::remove_dir_all(folder).map_err(failed(folder))?;
-    }
-    for File {
-        path: [vendor, plugin, name],
-        bytes,
-    } in files
-    {
-        let folder = folder.join(vendor).join(plugin);
-        fs::create_dir_all(&folder).map_err(failed(&folder))?;
-        let file = folder.join(name);
-        fs::write(&file, bytes).map_err(failed(&file))?;
-    }
-    Ok(())
+    bundle::replace(folder, failed, |staging| {
+        for File {
+            path: [vendor, plugin, name],
+            bytes,
+        } in files
+        {
+            let folder = staging.join(vendor).join(plugin);
+            fs::create_dir_all(&folder).map_err(|error| failed(&folder, error))?;
+            let file = folder.join(name);
+            // The destination volume knows which Unicode spellings denote the same file.
+            fs::File::create_new(&file)
+                .and_then(|mut output| output.write_all(bytes))
+                .map_err(|error| failed(&file, error))?;
+        }
+        Ok(())
+    })
 }
 
 /// The presets of `list`, the library's description of them.
@@ -169,6 +172,7 @@ fn file_name(name: &str) -> String {
         .collect();
     match name.trim_end_matches(['.', ' ']) {
         "" => "_".to_owned(),
+        name if crate::package::device_name(name) => format!("_{name}"),
         name => name.to_owned(),
     }
 }
@@ -486,6 +490,11 @@ mod tests {
             ("Loud. . ", "Loud"),
             ("..", "_"),
             ("피아노", "피아노"),
+            ("CON", "_CON"),
+            ("AuX.piano", "_AuX.piano"),
+            ("Lpt3", "_Lpt3"),
+            ("COM¹", "_COM¹"),
+            ("Console", "Console"),
         ] {
             assert_eq!(file_name(name), file);
         }
@@ -508,6 +517,57 @@ mod tests {
             listed(&[("Loud?", json!("")), ("loud*", json!(""))]),
             Err(PresetsError::SameFile { one, other, .. }) if one == "Loud?" && other == "loud*"
         ));
+    }
+
+    #[test]
+    fn a_failed_export_keeps_the_last_complete_set_of_files() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let presets = folder.path().join("Gain.presets");
+        let file = |name: &str| File {
+            path: ["Example", "Gain", name].map(str::to_owned),
+            bytes: name.as_bytes().to_vec(),
+        };
+        lay_out(&presets, &[file("old.vstpreset")]).unwrap();
+        let plugin = presets.join("Example/Gain");
+        let original = || {
+            assert_eq!(
+                fs::read(plugin.join("old.vstpreset")).unwrap(),
+                b"old.vstpreset"
+            );
+            assert_eq!(fs::read_dir(&plugin).unwrap().count(), 1);
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        };
+        // The last file cannot be created, after the first has already been written.
+        assert!(lay_out(&presets, &[file("new.vstpreset"), file(&"a".repeat(1024))]).is_err());
+        original();
+        assert!(lay_out(&presets, &[file("same.vstpreset"), file("same.vstpreset")]).is_err());
+        original();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn two_spellings_of_a_name_cannot_overwrite_one_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let presets = folder.path().join("Gain.presets");
+        let mut listed = described();
+        listed["Presets"][0]["Name"] = "가".into();
+        listed["Presets"][1]["Name"] = "\u{1100}\u{1161}".into();
+        let files = vst3_files(&listed).unwrap();
+        // APFS treats the two spellings as one name. On a volume that distinguishes
+        // them both files have to survive.
+        if let Err(error) = lay_out(&presets, &files) {
+            assert!(matches!(error, PresetsError::NotWritten { error, .. }
+                if error.kind() == std::io::ErrorKind::AlreadyExists));
+            assert!(!presets.exists());
+        } else {
+            for file in files {
+                let path = file
+                    .path
+                    .iter()
+                    .fold(presets.clone(), |path, name| path.join(name));
+                assert_eq!(fs::read(path).unwrap(), file.bytes);
+            }
+        }
     }
 
     #[test]

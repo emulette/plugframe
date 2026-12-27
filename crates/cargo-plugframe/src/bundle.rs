@@ -6,6 +6,7 @@
 //! - CLAP: on macOS a bundle laid out as the VST3's; on Windows and Linux the library itself, renamed `<name>.clap`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
@@ -41,12 +42,59 @@ pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, ManifestError> {
         .collect()
 }
 
+/// Builds a complete output beside its destination. A failed write cannot disturb the last build, and a rename
+/// within the same volume can put it back if the new output cannot take its place.
+pub(crate) fn replace<E>(
+    destination: &Path,
+    failed: impl Fn(&Path, io::Error) -> E,
+    write: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), E> {
+    // This command builds one output at a time. Create the directory exclusively so an interrupted run's
+    // backup can never be mistaken for ours.
+    let staging = destination.with_file_name(format!(".plugframe-{}", std::process::id()));
+    let parent = staging.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| failed(parent, error))?;
+    fs::create_dir(&staging).map_err(|error| failed(&staging, error))?;
+    let next = staging.join(destination.file_name().unwrap_or_default());
+    let previous = staging.join("previous");
+    let mut keep_backup = false;
+    let result = write(&next).and_then(|()| {
+        let moved = match fs::rename(destination, &previous) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(failed(destination, error)),
+        };
+        if let Err(error) = fs::rename(&next, destination) {
+            if moved && let Err(error) = fs::rename(&previous, destination) {
+                keep_backup = true;
+                return Err(failed(&previous, error));
+            }
+            return Err(failed(destination, error));
+        }
+        Ok(())
+    });
+    // If even the restore failed, keep the backup at the path reported to the user.
+    if keep_backup {
+        return result;
+    }
+    let removed = fs::remove_dir_all(&staging).map_err(|error| failed(&staging, error));
+    result.and(removed)
+}
+
+/// Fail if two resources, or a resource and a generated file, would have the same name on the destination volume.
+pub(crate) fn copy_resource(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::File::create_new(destination)?;
+    io::copy(&mut input, &mut output)?;
+    output.set_permissions(input.metadata()?.permissions())
+}
+
 /// Copies the files the manifest's `resources` names into `folder`, a bundle's resources.
 pub(crate) fn copy_resources(package: &Package, folder: &Path) -> Result<(), BuildError> {
     for resource in &package.resources {
         let copied = fs::create_dir_all(folder).and_then(|()| {
             let name = resource.file_name().unwrap_or(resource.as_os_str());
-            fs::copy(resource, folder.join(name)).map(drop)
+            copy_resource(resource, &folder.join(name))
         });
         copied.map_err(|error| BuildError::ResourceNotCopied {
             resource: resource.clone(),
@@ -102,24 +150,19 @@ pub(crate) fn write(
     module: Option<&Value>,
 ) -> Result<(), BuildError> {
     let bundle = path(package, format);
-    let written = |result: std::io::Result<()>| {
-        result.map_err(|error| BuildError::BundleNotWritten {
-            bundle: bundle.clone(),
-            error,
-        })
+    let failed = |path: &Path, error| BuildError::BundleNotWritten {
+        bundle: path.to_owned(),
+        error,
     };
-    if bundle.is_dir() {
-        written(fs::remove_dir_all(&bundle))?;
-    } else if bundle.exists() {
-        written(fs::remove_file(&bundle))?;
-    }
-    written(lay_out(package, format, &bundle, library))?;
-    #[cfg(target_os = "macos")]
-    name_library(&binary(package, &bundle), &package.bundle_name)?;
-    if let Some(resources) = resources(format, &bundle) {
-        fill_resources(package, format, &resources, module)?;
-    }
-    sign(&bundle)
+    replace(&bundle, failed, |next| {
+        lay_out(package, format, next, library).map_err(|error| failed(&bundle, error))?;
+        #[cfg(target_os = "macos")]
+        name_library(&binary(package, next), &package.bundle_name)?;
+        if let Some(resources) = resources(format, next) {
+            fill_resources(package, format, &resources, module)?;
+        }
+        sign(next)
+    })
 }
 
 /// Fills `folder`, the resources of the package's bundle of `format`: the manifest's, and the module info of `module`
@@ -351,6 +394,56 @@ fn info_plist(package: &Package, format: Format) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_bundle_build_keeps_the_previous_bundle() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut package = crate::package::tests::package(None, None);
+        package.target_directory = folder.path().to_owned();
+        let bundle = path(&package, Format::Vst3);
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(bundle.join("old"), "complete").unwrap();
+        assert!(matches!(
+            write(&package, Format::Vst3, &folder.path().join("missing"), None),
+            Err(BuildError::BundleNotWritten { .. })
+        ));
+        assert_eq!(fs::read(bundle.join("old")).unwrap(), b"complete");
+        // A missing staging output forces the second rename to fail after the first succeeded.
+        let error = replace(&bundle, |_, error| error, |_| Ok(())).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read(bundle.join("old")).unwrap(), b"complete");
+    }
+
+    #[test]
+    fn generated_files_and_resources_cannot_replace_one_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut package = crate::package::tests::package(None, None);
+        let first = folder.path().join("moduleinfo.json");
+        fs::write(&first, "original").unwrap();
+        package.resources = vec![first];
+        let resources = folder.path().join("Resources");
+        assert!(matches!(
+            fill_resources(
+                &package,
+                Format::Vst3,
+                &resources,
+                Some(&module_info::tests::module())
+            ),
+            Err(BuildError::ModuleInfoNotWritten { error, .. })
+                if error.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert_eq!(
+            fs::read(resources.join("moduleinfo.json")).unwrap(),
+            b"original"
+        );
+
+        let other = folder.path().join("Other");
+        package.resources.push(resources.join("moduleinfo.json"));
+        assert!(matches!(
+            copy_resources(&package, &other),
+            Err(BuildError::ResourceNotCopied { .. })
+        ));
+    }
 
     #[test]
     fn only_a_vst3_bundle_of_a_plugin_that_describes_itself_has_a_module_info() {
