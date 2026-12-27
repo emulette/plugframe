@@ -48,9 +48,12 @@ mod tests {
 
     #[test]
     fn a_value_is_given_once_it_changed_until_the_host_takes_it() {
-        const LIST: [Parameter; 2] = [
+        const LIST: [Parameter; 3] = [
             Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.0),
             Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 1.0 }, 0.0).read_only(),
+            Parameter::new("step", "Step", Range::Linear { min: 0.0, max: 1.0 }, 0.0)
+                .with_interval(0.5)
+                .read_only(),
         ];
         let parameters = Parameters::new(&LIST);
         let shown = Shown::new(&LIST);
@@ -68,5 +71,10 @@ mod tests {
         assert_eq!(given(false), [(1, 0.25)]);
         assert_eq!(given(true), [(1, 0.25)]);
         assert_eq!(given(true), []);
+
+        parameters.show(2, 0.31);
+        assert_eq!(given(true), [(2, 0.5)]);
+        parameters.show(2, 0.34);
+        assert_eq!(given(true), [], "the same interval");
     }
 }

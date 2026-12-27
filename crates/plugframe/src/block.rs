@@ -775,7 +775,8 @@ impl<'a, 'b> Block<'a, 'b> {
     }
 
     /// Shows the host and the editor `value` as the value of the read-only parameter `parameter`
-    /// (`Parameter::read_only`), clamped to its range, from now on: hosts get the last one shown in a block of theirs.
+    /// (`Parameter::read_only`), clamped to its range and rounded to its step or interval. Hosts get the last value
+    /// shown in a block of theirs.
     /// For a parameter that is not read-only, nothing, and a panic in a debug build. Allocates nothing.
     pub fn show<T: Value>(&self, parameter: Param<T>, value: T) {
         let index = parameter.index();

@@ -621,7 +621,12 @@ impl Parameters {
         if let (Some(parameter), Some(value)) = (self.info(index), self.values.get(index))
             && parameter.read_only
         {
-            value.store(parameter.normalized(plain).to_bits(), Ordering::Relaxed);
+            let mut normalized = parameter.normalized(plain);
+            if parameter.interval().is_some() {
+                // The host compares normalized values, so everything on one interval must have the same one.
+                normalized = parameter.normalized(parameter.plain(normalized));
+            }
+            value.store(normalized.to_bits(), Ordering::Relaxed);
         }
     }
 
