@@ -413,6 +413,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// Whether the plugin plays a key again on its channel while an earlier note of it sounds, telling the two apart by
     /// `Note::id`: CLAP hosts are told so (`CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES`) and may then send such notes.
     /// Not by default. A plugin that sets it without `VOICES` does not build.
+    ///
+    /// With this set, the CLAP input tracks up to [`MAX_BLOCK_EVENTS`](crate::MAX_BLOCK_EVENTS) notes across blocks,
+    /// including notes whose voices the plugin has since reused. To make room for another it first sends a note off
+    /// for an older note on a key with overlapping notes, on the new note's key if it can. That note off also takes
+    /// room in the block.
     const OVERLAPPING_NOTES: bool = false;
     /// Whether the plugin plays the articulations a host tags its notes with (`Note::articulation`): VST3 hosts ask it
     /// for those it has (`articulations`), and give them to such a plugin alone. Not by default. A plugin that sets it

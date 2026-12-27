@@ -27,7 +27,7 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::events::{Event as _, EventFlags, Match, Pckn, UnknownEvent};
 use clack_plugin::utils::ClapId;
 use plugframe::wrapper::{PacketReader, PacketWriter, from_midi, midi_outputs, to_midi};
-use plugframe::{Event, Events, Expression, Message, Note, NoteExpression};
+use plugframe::{Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression};
 
 use crate::ClapPlugin;
 use crate::plugin::MainThread;
@@ -317,6 +317,20 @@ struct HeldNote {
 }
 
 impl HeldNote {
+    /// The address of `note` for as long as it is held.
+    fn of(note: Note) -> Self {
+        Self {
+            channel: note.channel,
+            key: note.key,
+            id: note.id,
+        }
+    }
+
+    /// The key on its channel, shared by notes a plugin plays together on it.
+    fn place(&self) -> (u8, u8) {
+        (self.channel, self.key)
+    }
+
     /// Whether `pckn` names it.
     fn is(&self, pckn: Pckn) -> bool {
         pckn.channel.matches(u16::from(self.channel))
@@ -332,8 +346,8 @@ impl HeldNote {
 /// them with, and the system exclusive message MIDI 2.0's packets are part of. Of a plugin that does not play
 /// overlapping notes it holds one note of a key on a channel: a key started twice ends with its first note off.
 pub(crate) struct Held {
-    /// The notes, channel by channel, key by key and in the order they started, in room made for every key once, and
-    /// once more for a plugin's overlapping notes.
+    /// The notes, channel by channel, key by key and in the order they started. The whole set fits as note offs in
+    /// one empty block, even for a plugin that plays overlapping notes.
     notes: Vec<HeldNote>,
     /// Whether the plugin plays a key again while an earlier note of it sounds.
     overlapping: bool,
@@ -348,7 +362,7 @@ impl Held {
         let room = match (midi_input, overlapping) {
             (false, _) => 0,
             (true, false) => KEYS,
-            (true, true) => 2 * KEYS,
+            (true, true) => MAX_BLOCK_EVENTS,
         };
         Self {
             notes: Vec::with_capacity(room),
@@ -367,6 +381,37 @@ impl Held {
         self.notes.clear();
         if let Some(packets) = &mut self.packets {
             packets.clear();
+        }
+    }
+
+    /// Gives `push` the event and follows the notes it takes. At capacity a new note needs the room of an earlier
+    /// one. End it first: forgetting its id alone would leave it playing when the host ends it by id.
+    fn take(&mut self, event: Event<'_>, push: &mut impl FnMut(Event<'_>) -> bool) {
+        if let Message::NoteOn(note) = event.message
+            && self.overlapping
+            && self.notes.len() == MAX_BLOCK_EVENTS
+            && !self.notes.contains(&HeldNote::of(note))
+        {
+            // Some key holds at least two distinct addresses. End the oldest identified note on such a key,
+            // preferring the new note's own: a note off without an id would end the whole key.
+            const { assert!(MAX_BLOCK_EVENTS > KEYS) };
+            let Some(oldest) = self
+                .notes
+                .chunk_by(|a, b| a.place() == b.place())
+                .filter(|group| group.len() > 1)
+                .filter_map(|group| group.iter().find(|held| held.id.is_some()))
+                .min_by_key(|held| held.place() != (note.channel, note.key))
+            else {
+                return;
+            };
+            let off = Message::NoteOff(identified(oldest.id, oldest.channel, oldest.key, 0.0));
+            if !push(Event::new(event.offset, off)) {
+                return;
+            }
+            self.took(&off);
+        }
+        if push(event) {
+            self.took(&event.message);
         }
     }
 
@@ -399,29 +444,17 @@ impl Held {
         if note.channel >= 16 || note.key >= 128 {
             return;
         }
-        let place = |held: &HeldNote| (held.channel, held.key);
-        let started = HeldNote {
-            channel: note.channel,
-            key: note.key,
-            id: note.id,
-        };
+        let started = HeldNote::of(note);
         let first = self
             .notes
-            .partition_point(|held| place(held) < place(&started));
+            .partition_point(|held| held.place() < started.place());
         let past = self
             .notes
-            .partition_point(|held| place(held) <= place(&started));
-        let room = self.notes.len() < KEYS;
-        let of_key = self.notes.get_mut(first..past).unwrap_or_default();
-        match of_key {
-            // Its key's first always has room: the others stop short of a key each.
-            [] => self.notes.insert(first, started),
+            .partition_point(|held| held.place() <= started.place());
+        match self.notes.get_mut(first..past).unwrap_or_default() {
             [held, ..] if !self.overlapping => *held = started,
             held if held.contains(&started) => {}
-            _ if room => self.notes.insert(past, started),
-            // Without its id, the note held ends with every note of its key where the host ends more than one by one
-            // event.
-            [.., last] => last.id = None,
+            _ => self.notes.insert(past, started),
         }
     }
 
@@ -434,11 +467,7 @@ impl Held {
         let Some(mut packets) = self.packets.take() else {
             return;
         };
-        packets.read(midi.data(), |message| {
-            if push(when.event(message)) {
-                self.took(&message);
-            }
-        });
+        packets.read(midi.data(), |message| self.take(when.event(message), push));
         self.packets = Some(packets);
     }
 
@@ -455,6 +484,50 @@ impl Held {
             let off = identified(held.id, held.channel, held.key, velocity);
             !(held.is(pckn) && push(when.event(Message::NoteOff(off))))
         });
+    }
+
+    /// Ends the notes of the channels `pckn` names, then silences those channels. Keep room for All Sound Off:
+    /// notes a pedal sustains would sound on through a panic otherwise.
+    fn silence(
+        &mut self,
+        when: When,
+        pckn: Pckn,
+        room: usize,
+        push: &mut impl FnMut(Event<'_>) -> bool,
+    ) {
+        let channels = (0..16u8).filter(|&channel| pckn.channel.matches(u16::from(channel)));
+        let mut left = room.saturating_sub(channels.clone().count());
+        if self.notes.len() <= left
+            || self.notes.iter().filter(|held| held.is(pckn)).count() <= left
+        {
+            self.release(when, pckn, 0.0, push);
+        } else {
+            // Only a choke of whole channels may end a key's overlapping notes together.
+            let mut ended = None;
+            self.notes.retain(|held| {
+                if !held.is(pckn) {
+                    return true;
+                }
+                if ended == Some(held.place()) {
+                    return false;
+                }
+                let off = Message::NoteOff(Note::new(held.channel, held.key, 0.0));
+                if left == 0 || !push(when.event(off)) {
+                    return true;
+                }
+                left -= 1;
+                ended = Some(held.place());
+                false
+            });
+        }
+        for channel in channels {
+            let off = Message::ControlChange {
+                channel,
+                controller: ALL_SOUND_OFF,
+                value: 0.0,
+            };
+            self.take(when.event(off), push);
+        }
     }
 
     /// Gives `push` the change, that comes `when`, of the expression `kind` to `value` of each note held that `pckn`
@@ -478,43 +551,34 @@ impl Held {
     }
 }
 
-/// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order,
-/// a note off and an expression of no key or no channel as one for each note held that it names, and a choke of no key
-/// and no note id as those note offs followed by All Sound Off on each channel it names; `held` follows the notes `push`
-/// takes. Allocates nothing.
+/// Offers the host's events to the processor through `give`, in the host's order. A note off or expression of no key
+/// or no channel reaches each note it names. A choke of whole channels keeps room for All Sound Off (`Held::silence`).
+/// `held` follows the notes the processor takes. Allocates nothing.
 pub(crate) fn receive(
     input: &InputEvents,
     held: &mut Held,
-    mut push: impl FnMut(Event<'_>) -> bool,
+    mut give: impl FnMut(Event<'_>) -> bool,
 ) {
+    let mut room = MAX_BLOCK_EVENTS;
     for event in input {
+        let before = room;
+        let mut push = |event: Event<'_>| {
+            let taken = give(event);
+            room = room.saturating_sub(usize::from(taken));
+            taken
+        };
         if let Some(CoreEventSpace::Midi2(midi)) = event.as_core_event() {
             held.read(When::of(event), midi, &mut push);
             continue;
         }
         match received(event) {
-            Some(Received::Event(event)) => {
-                if push(event) {
-                    held.took(&event.message);
-                }
-            }
+            Some(Received::Event(event)) => held.take(event, &mut push),
             Some(Received::Release {
                 when,
                 pckn,
                 velocity,
             }) => held.release(when, pckn, velocity, &mut push),
-            Some(Received::Silence { when, pckn }) => {
-                held.release(when, pckn, 0.0, &mut push);
-                for channel in (0..16u8).filter(|&channel| pckn.channel.matches(u16::from(channel)))
-                {
-                    let off = Message::ControlChange {
-                        channel,
-                        controller: ALL_SOUND_OFF,
-                        value: 0.0,
-                    };
-                    push(when.event(off));
-                }
-            }
+            Some(Received::Silence { when, pckn }) => held.silence(when, pckn, before, &mut push),
             Some(Received::Express {
                 when,
                 pckn,
@@ -901,30 +965,125 @@ mod tests {
     }
 
     #[test]
+    fn a_full_block_of_overlapping_notes_keeps_each_id_across_blocks() {
+        let mut held = Held::new(true, true);
+        let mut input = EventBuffer::new();
+        let mut room = Room::new();
+        let count = MAX_BLOCK_EVENTS as i32;
+        for id in 0..count {
+            input.push(&NoteOnEvent::new(0, pckn(0, 60, id), 1.0));
+        }
+        receive(&input.as_input(), &mut held, |event| room.push(event));
+        assert_eq!(room.events().len(), count as usize);
+        input.clear();
+        room.clear();
+        for id in 0..count {
+            input.push(&NoteExpressionEvent::new(
+                0,
+                pckn(-1, -1, id),
+                NoteExpressionType::Tuning,
+                2.0,
+            ));
+        }
+        receive(&input.as_input(), &mut held, |event| room.push(event));
+        assert!(
+            room.events()
+                .iter()
+                .map(|event| match event.message {
+                    Message::Expression(change) => change.id,
+                    _ => panic!("expected tuning"),
+                })
+                .eq((0..count as u32).map(Some))
+        );
+        input.clear();
+        room.clear();
+        for id in (0..count).rev() {
+            input.push(&NoteOffEvent::new(0, pckn(-1, -1, id), 0.0));
+        }
+        receive(&input.as_input(), &mut held, |event| room.push(event));
+        assert!(
+            room.events()
+                .iter()
+                .map(|event| match event.message {
+                    Message::NoteOff(note) => note.id,
+                    _ => panic!("expected a note off"),
+                })
+                .eq((0..count as u32).rev().map(Some))
+        );
+        assert!(!held.any());
+    }
+
+    #[test]
+    fn a_choke_can_silence_every_channel_with_a_full_block_of_notes_held() {
+        let mut input = EventBuffer::new();
+        for id in 0..MAX_BLOCK_EVENTS as i32 {
+            input.push(&NoteOnEvent::new(0, pckn(0, 60, id), 1.0));
+        }
+        let mut held = Held::new(true, true);
+        receive(&input.as_input(), &mut held, |_| true);
+        input.clear();
+        // The pedal would sustain notes ended by note offs alone.
+        input.push(&MidiEvent::new(1, NOTE_PORT, [0xB0, 64, 127]));
+        input.push(&NoteChokeEvent::new(2, pckn(-1, -1, -1)));
+        let mut room = Room::new();
+        receive(&input.as_input(), &mut held, |event| room.push(event));
+        assert_eq!(room.dropped(), 0);
+        assert!(!held.any());
+        let mut events = room.events().iter().skip(1);
+        let off = Event::new(2, Message::NoteOff(Note::new(0, 60, 0.0)));
+        assert_eq!(events.next(), Some(off));
+        assert!(events.eq((0..16).map(|channel| sound_off(2, channel))));
+    }
+
+    #[test]
     fn notes_past_the_room_for_overlapping_ones_end_with_their_key() {
         let mut held = Held::new(true, true);
         let room = held.notes.capacity();
-        for id in 0..2 * KEYS as u32 {
-            held.took(&Message::NoteOn(Note::new(0, 60, 1.0).with_id(id)));
+        let mut input = EventBuffer::new();
+        input.push(&MidiEvent::new(0, NOTE_PORT, [0x90, 60, 127]));
+        for id in 0..MAX_BLOCK_EVENTS as i32 - 1 {
+            input.push(&NoteOnEvent::new(0, pckn(0, 60, id), 1.0));
         }
+        receive(&input.as_input(), &mut held, |_| true);
+        input.clear();
+        // If the processor refuses the note off, the new note cannot start either.
+        input.push(&NoteOnEvent::new(1, pckn(0, 60, 9_999), 1.0));
+        receive(&input.as_input(), &mut held, |event| {
+            assert!(matches!(event.message, Message::NoteOff(_)));
+            false
+        });
+        input.clear();
         for (channel, key) in (0..16).flat_map(|channel| (0..128).map(move |key| (channel, key))) {
-            held.took(&Message::NoteOn(
-                Note::new(channel, key, 1.0).with_id(9_999),
-            ));
+            let id = MAX_BLOCK_EVENTS as i32 + i32::from(channel) * 128 + i32::from(key);
+            input.push(&NoteOnEvent::new(1, pckn(channel, key, id), 1.0));
         }
+        // The first note off by id also ends the MIDI note. An off without an id would end the whole key.
+        let mut sent = Room::new();
+        receive(&input.as_input(), &mut held, |event| sent.push(event));
         assert_eq!(held.notes.capacity(), room, "no allocation");
-        assert!(
-            held.notes
-                .iter()
-                .any(|note| note.key == 60 && note.id.is_none())
-        );
-        held.took(&Message::NoteOff(Note::new(0, 60, 0.0)));
+        assert_eq!(sent.dropped(), 0);
+        let mut events = sent.events().iter();
+        for id in 0..KEYS as u32 {
+            // The first release made two places, every later one a single place.
+            if id != 1 {
+                let displaced = id.saturating_sub(1);
+                let off = Message::NoteOff(Note::new(0, 60, 0.0).with_id(displaced));
+                assert_eq!(events.next(), Some(Event::new(1, off)));
+            }
+            let new = Note::new((id / 128) as u8, (id % 128) as u8, 1.0)
+                .with_id(MAX_BLOCK_EVENTS as u32 + id);
+            assert_eq!(events.next(), Some(Event::new(1, Message::NoteOn(new))));
+        }
+        input.clear();
+        input.push(&NoteOffEvent::new(2, pckn(0, 60, -1), 0.0));
+        receive(&input.as_input(), &mut held, |_| true);
         assert!(
             !held
                 .notes
                 .iter()
                 .any(|note| (note.channel, note.key) == (0, 60))
         );
+        assert_eq!(held.notes.len(), KEYS - 1);
     }
 
     #[test]
