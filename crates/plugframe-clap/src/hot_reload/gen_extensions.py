@@ -140,6 +140,10 @@ def main():
                 hook_args = ", ".join(["proxy"] + names + (["result"] if ret != "()" else []))
                 hook = f"\n    super::{fn}({hook_args});"
             lines += [
+                "/// # Safety",
+                "///",
+                "/// `plugin` must be a live shell instance. The caller must follow the thread and argument",
+                f"/// requirements of CLAP's `{struct}.{name}` for the duration of the call.",
                 f"unsafe extern \"C\" fn {fn}({sig}){ret_sig} {{",
                 "    // SAFETY: the host passes the shell's plugin, alive for the call.",
                 "    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {",

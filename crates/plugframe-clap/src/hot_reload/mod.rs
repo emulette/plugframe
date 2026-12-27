@@ -105,6 +105,11 @@ macro_rules! __hot_reload_shell {
         #[allow(non_upper_case_globals)]
         static clap_entry: $crate::hot_reload::Entry = $crate::hot_reload::entry({
             /// The entry's `init`, with the shell's names.
+            ///
+            /// # Safety
+            ///
+            /// `path` is null or a nul-terminated path valid for the call. The shell names a library with a
+            /// CLAP entry that follows the CLAP ABI.
             unsafe extern "C" fn init(path: *const ::std::ffi::c_char) -> bool {
                 static SHELL: $crate::hot_reload::Shell = $crate::hot_reload::Shell {
                     library: $library,
@@ -330,6 +335,10 @@ pub unsafe fn init(path: *const c_char, shell: &'static Shell) -> bool {
     true
 }
 
+/// # Safety
+///
+/// Pair each call with a successful initialization. Before the last, finish using the shell, including
+/// its factories and every instance.
 unsafe extern "C" fn entry_deinit() {
     let last = {
         let mut loaded = lock(&LOADED);
@@ -361,6 +370,9 @@ static FACTORY: clap_plugin_factory = clap_plugin_factory {
     create_plugin: Some(factory_create),
 };
 
+/// # Safety
+///
+/// The entry is initialized and `id` is null or a nul-terminated string valid for the call.
 unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
     if id.is_null() {
         return ptr::null();
@@ -385,6 +397,9 @@ unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
     ptr::null()
 }
 
+/// # Safety
+///
+/// Keep the shell initialized while calling its factory.
 unsafe extern "C" fn factory_count(_factory: *const clap_plugin_factory) -> u32 {
     let Some(factory) = first_factory() else {
         return 0;
@@ -393,6 +408,9 @@ unsafe extern "C" fn factory_count(_factory: *const clap_plugin_factory) -> u32 
     unsafe { factory.get_plugin_count.map_or(0, |count| count(factory)) }
 }
 
+/// # Safety
+///
+/// Keep the shell initialized through the last use of the returned descriptor.
 unsafe extern "C" fn factory_descriptor(
     _factory: *const clap_plugin_factory,
     index: u32,
@@ -408,6 +426,10 @@ unsafe extern "C" fn factory_descriptor(
     }
 }
 
+/// # Safety
+///
+/// The shell is initialized. The CLAP host outlives the plugin, and `id` is a nul-terminated string
+/// valid for the call.
 unsafe extern "C" fn factory_create(
     _factory: *const clap_plugin_factory,
     host: *const clap_host,
@@ -917,6 +939,9 @@ macro_rules! proxy_or {
     };
 }
 
+/// # Safety
+///
+/// Initialize a newly created shell plugin once on the main thread, with its host still alive.
 unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
     let proxy = proxy_or!(plugin, false);
     let instance = proxy.hold();
@@ -960,6 +985,10 @@ unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
     true
 }
 
+/// # Safety
+///
+/// Destroy the shell plugin once on the main thread, inactive and with no call in flight. Neither
+/// the plugin nor its extensions may be used afterward.
 unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     let proxy = proxy_or!(plugin);
     lock(&PROXIES).retain(|&kept| kept != ProxyPointer(ptr::from_ref(proxy)));
@@ -985,6 +1014,10 @@ unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     }
 }
 
+/// # Safety
+///
+/// Activate an initialized, inactive shell plugin on the main thread with a valid CLAP sample rate
+/// and block size range.
 unsafe extern "C" fn plugin_activate(
     plugin: *const clap_plugin,
     rate: f64,
@@ -1008,6 +1041,9 @@ unsafe extern "C" fn plugin_activate(
     activated
 }
 
+/// # Safety
+///
+/// Deactivate an active shell plugin on the main thread after processing has stopped.
 unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
     let proxy = proxy_or!(plugin);
     proxy.told().activated = None;
@@ -1015,6 +1051,9 @@ unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
     proxy.end_retired(false);
 }
 
+/// # Safety
+///
+/// On the audio thread, `plugin` is an active shell plugin that has yet to start or has stopped.
 unsafe extern "C" fn plugin_start_processing(plugin: *const clap_plugin) -> bool {
     let proxy = proxy_or!(plugin, false);
     let started = proxy.hold().start();
@@ -1022,6 +1061,9 @@ unsafe extern "C" fn plugin_start_processing(plugin: *const clap_plugin) -> bool
     started
 }
 
+/// # Safety
+///
+/// On the audio thread, `plugin` is a live shell plugin that started processing successfully.
 unsafe extern "C" fn plugin_stop_processing(plugin: *const clap_plugin) {
     let proxy = proxy_or!(plugin);
     proxy.processing.store(false, Ordering::Release);
@@ -1033,6 +1075,9 @@ unsafe extern "C" fn plugin_stop_processing(plugin: *const clap_plugin) {
     proxy.to_stop.store(false, Ordering::Release);
 }
 
+/// # Safety
+///
+/// Reset an active shell plugin on the audio thread outside a process call.
 unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
     let proxy = proxy_or!(plugin);
     let instance = proxy.hold();
@@ -1104,6 +1149,10 @@ unsafe fn push(list: *const clap_output_events, event: *const clap_event_header)
     }
 }
 
+/// # Safety
+///
+/// `list` is this call's shell output list, with exclusive access to its context. The event is readable
+/// and aligned for the CLAP event type and size its header gives.
 unsafe extern "C" fn outputs_push(
     list: *const clap_output_events,
     event: *const clap_event_header,
@@ -1131,6 +1180,10 @@ unsafe extern "C" fn outputs_push(
     unsafe { push(outputs.host, event) }
 }
 
+/// # Safety
+///
+/// On the audio thread, `plugin` is a shell plugin processing audio. The block, buffers and event
+/// lists follow CLAP's access and lifetime rules for the call.
 unsafe extern "C" fn plugin_process(
     plugin: *const clap_plugin,
     process: *const clap_process,
@@ -1158,6 +1211,10 @@ unsafe extern "C" fn plugin_process(
     }
 }
 
+/// # Safety
+///
+/// `plugin` is a live shell plugin. Pass valid CLAP event lists on the audio thread if active or the
+/// main thread otherwise, outside a process call.
 unsafe extern "C" fn params_flush(
     plugin: *const clap_plugin,
     input: *const clap_input_events,
@@ -1180,6 +1237,9 @@ static TIMER: clap_plugin_timer_support = clap_plugin_timer_support {
     on_timer: Some(plugin_on_timer),
 };
 
+/// # Safety
+///
+/// `plugin` is a live shell plugin. `id` is null or a nul-terminated string valid for the call.
 unsafe extern "C" fn plugin_get_extension(
     plugin: *const clap_plugin,
     id: *const c_char,
@@ -1200,6 +1260,9 @@ unsafe extern "C" fn plugin_get_extension(
         .map_or(ptr::null(), extensions::table)
 }
 
+/// # Safety
+///
+/// Call on the main thread with a live, initialized shell plugin.
 unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin) {
     let proxy = proxy_or!(plugin);
     let instance = proxy.hold();
@@ -1208,6 +1271,9 @@ unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin) {
     unsafe { inner.on_main_thread.map(|call| call(inner)) };
 }
 
+/// # Safety
+///
+/// Call on the main thread with a live shell plugin and the id of a timer it registered.
 unsafe extern "C" fn plugin_on_timer(plugin: *const clap_plugin, id: clap_id) {
     let proxy = proxy_or!(plugin);
     if id == proxy.timer.load(Ordering::Relaxed) {
@@ -1669,6 +1735,10 @@ fn voice_info(instance: &Instance) -> Option<(u32, u32, u64)> {
     ))
 }
 
+/// # Safety
+///
+/// `stream` is the shell's output stream with exclusive access to its vector. For a nonzero write,
+/// `buffer` supplies `size` readable bytes outside the vector for the call.
 unsafe extern "C" fn write_bytes(
     stream: *const clap_ostream,
     buffer: *const c_void,
@@ -1696,6 +1766,10 @@ struct Reading<'a> {
     at: usize,
 }
 
+/// # Safety
+///
+/// `stream` is the shell's input stream with exclusive access to its cursor. `buffer` is non-null and
+/// writable for `size` bytes, disjoint from the stream's input.
 unsafe extern "C" fn read_bytes(
     stream: *const clap_istream,
     buffer: *mut c_void,

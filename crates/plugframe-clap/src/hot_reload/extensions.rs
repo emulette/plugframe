@@ -91,6 +91,10 @@ pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
     &[CLAP_EXT_OCTAVE_NUMBER],
 ];
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports.count` for the duration of the call.
 unsafe extern "C" fn audio_ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -108,6 +112,10 @@ unsafe extern "C" fn audio_ports_count(plugin: *const clap_plugin, is_input: boo
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports.get` for the duration of the call.
 unsafe extern "C" fn audio_ports_get(
     plugin: *const clap_plugin,
     index: u32,
@@ -130,6 +138,10 @@ unsafe extern "C" fn audio_ports_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_params.count` for the duration of the call.
 unsafe extern "C" fn params_count(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -147,6 +159,10 @@ unsafe extern "C" fn params_count(plugin: *const clap_plugin) -> u32 {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_params.get_info` for the duration of the call.
 unsafe extern "C" fn params_get_info(
     plugin: *const clap_plugin,
     param_index: u32,
@@ -169,6 +185,10 @@ unsafe extern "C" fn params_get_info(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_params.get_value` for the duration of the call.
 unsafe extern "C" fn params_get_value(
     plugin: *const clap_plugin,
     param_id: clap_id,
@@ -191,6 +211,10 @@ unsafe extern "C" fn params_get_value(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_params.value_to_text` for the duration of the call.
 unsafe extern "C" fn params_value_to_text(
     plugin: *const clap_plugin,
     param_id: clap_id,
@@ -223,6 +247,10 @@ unsafe extern "C" fn params_value_to_text(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_params.text_to_value` for the duration of the call.
 unsafe extern "C" fn params_text_to_value(
     plugin: *const clap_plugin,
     param_id: clap_id,
@@ -246,6 +274,10 @@ unsafe extern "C" fn params_text_to_value(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_state.save` for the duration of the call.
 unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_ostream) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -263,6 +295,10 @@ unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_state.load` for the duration of the call.
 unsafe extern "C" fn state_load(plugin: *const clap_plugin, stream: *const clap_istream) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -280,6 +316,10 @@ unsafe extern "C" fn state_load(plugin: *const clap_plugin, stream: *const clap_
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_state_context.save` for the duration of the call.
 unsafe extern "C" fn state_context_save(
     plugin: *const clap_plugin,
     stream: *const clap_ostream,
@@ -301,6 +341,10 @@ unsafe extern "C" fn state_context_save(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_state_context.load` for the duration of the call.
 unsafe extern "C" fn state_context_load(
     plugin: *const clap_plugin,
     stream: *const clap_istream,
@@ -322,6 +366,10 @@ unsafe extern "C" fn state_context_load(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_render.has_hard_realtime_requirement` for the duration of the call.
 unsafe extern "C" fn render_has_hard_realtime_requirement(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -341,6 +389,10 @@ unsafe extern "C" fn render_has_hard_realtime_requirement(plugin: *const clap_pl
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_render.set` for the duration of the call.
 unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -359,6 +411,10 @@ unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_re
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_latency.get` for the duration of the call.
 unsafe extern "C" fn latency_get(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -376,6 +432,10 @@ unsafe extern "C" fn latency_get(plugin: *const clap_plugin) -> u32 {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_tail.get` for the duration of the call.
 unsafe extern "C" fn tail_get(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -393,6 +453,10 @@ unsafe extern "C" fn tail_get(plugin: *const clap_plugin) -> u32 {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.is_api_supported` for the duration of the call.
 unsafe extern "C" fn gui_is_api_supported(
     plugin: *const clap_plugin,
     api: *const c_char,
@@ -416,6 +480,10 @@ unsafe extern "C" fn gui_is_api_supported(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.get_preferred_api` for the duration of the call.
 unsafe extern "C" fn gui_get_preferred_api(
     plugin: *const clap_plugin,
     api: *mut *const c_char,
@@ -439,6 +507,10 @@ unsafe extern "C" fn gui_get_preferred_api(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.create` for the duration of the call.
 unsafe extern "C" fn gui_create(
     plugin: *const clap_plugin,
     api: *const c_char,
@@ -461,6 +533,10 @@ unsafe extern "C" fn gui_create(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.destroy` for the duration of the call.
 unsafe extern "C" fn gui_destroy(plugin: *const clap_plugin) {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -479,6 +555,10 @@ unsafe extern "C" fn gui_destroy(plugin: *const clap_plugin) {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.set_scale` for the duration of the call.
 unsafe extern "C" fn gui_set_scale(plugin: *const clap_plugin, scale: f64) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -498,6 +578,10 @@ unsafe extern "C" fn gui_set_scale(plugin: *const clap_plugin, scale: f64) -> bo
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.get_size` for the duration of the call.
 unsafe extern "C" fn gui_get_size(
     plugin: *const clap_plugin,
     width: *mut u32,
@@ -520,6 +604,10 @@ unsafe extern "C" fn gui_get_size(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.can_resize` for the duration of the call.
 unsafe extern "C" fn gui_can_resize(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -538,6 +626,10 @@ unsafe extern "C" fn gui_can_resize(plugin: *const clap_plugin) -> bool {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.get_resize_hints` for the duration of the call.
 unsafe extern "C" fn gui_get_resize_hints(
     plugin: *const clap_plugin,
     hints: *mut clap_gui_resize_hints,
@@ -560,6 +652,10 @@ unsafe extern "C" fn gui_get_resize_hints(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.adjust_size` for the duration of the call.
 unsafe extern "C" fn gui_adjust_size(
     plugin: *const clap_plugin,
     width: *mut u32,
@@ -582,6 +678,10 @@ unsafe extern "C" fn gui_adjust_size(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.set_size` for the duration of the call.
 unsafe extern "C" fn gui_set_size(plugin: *const clap_plugin, width: u32, height: u32) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -601,6 +701,10 @@ unsafe extern "C" fn gui_set_size(plugin: *const clap_plugin, width: u32, height
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.set_parent` for the duration of the call.
 unsafe extern "C" fn gui_set_parent(
     plugin: *const clap_plugin,
     window: *const clap_window,
@@ -623,6 +727,10 @@ unsafe extern "C" fn gui_set_parent(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.set_transient` for the duration of the call.
 unsafe extern "C" fn gui_set_transient(
     plugin: *const clap_plugin,
     window: *const clap_window,
@@ -645,6 +753,10 @@ unsafe extern "C" fn gui_set_transient(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.suggest_title` for the duration of the call.
 unsafe extern "C" fn gui_suggest_title(plugin: *const clap_plugin, title: *const c_char) {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -664,6 +776,10 @@ unsafe extern "C" fn gui_suggest_title(plugin: *const clap_plugin, title: *const
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.show` for the duration of the call.
 unsafe extern "C" fn gui_show(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -682,6 +798,10 @@ unsafe extern "C" fn gui_show(plugin: *const clap_plugin) -> bool {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gui.hide` for the duration of the call.
 unsafe extern "C" fn gui_hide(plugin: *const clap_plugin) -> bool {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -700,6 +820,10 @@ unsafe extern "C" fn gui_hide(plugin: *const clap_plugin) -> bool {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_preset_load.from_location` for the duration of the call.
 unsafe extern "C" fn preset_load_from_location(
     plugin: *const clap_plugin,
     location_kind: clap_preset_discovery_location_kind,
@@ -723,6 +847,10 @@ unsafe extern "C" fn preset_load_from_location(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_surround.is_channel_mask_supported` for the duration of the call.
 unsafe extern "C" fn surround_is_channel_mask_supported(
     plugin: *const clap_plugin,
     channel_mask: u64,
@@ -745,6 +873,10 @@ unsafe extern "C" fn surround_is_channel_mask_supported(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_surround.get_channel_map` for the duration of the call.
 unsafe extern "C" fn surround_get_channel_map(
     plugin: *const clap_plugin,
     is_input: bool,
@@ -778,6 +910,10 @@ unsafe extern "C" fn surround_get_channel_map(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_ambisonic.is_config_supported` for the duration of the call.
 unsafe extern "C" fn ambisonic_is_config_supported(
     plugin: *const clap_plugin,
     config: *const clap_ambisonic_config,
@@ -800,6 +936,10 @@ unsafe extern "C" fn ambisonic_is_config_supported(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_ambisonic.get_config` for the duration of the call.
 unsafe extern "C" fn ambisonic_get_config(
     plugin: *const clap_plugin,
     is_input: bool,
@@ -823,6 +963,10 @@ unsafe extern "C" fn ambisonic_get_config(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_configurable_audio_ports.can_apply_configuration` for the duration of the call.
 unsafe extern "C" fn configurable_audio_ports_can_apply_configuration(
     plugin: *const clap_plugin,
     requests: *const clap_audio_port_configuration_request,
@@ -848,6 +992,10 @@ unsafe extern "C" fn configurable_audio_ports_can_apply_configuration(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_configurable_audio_ports.apply_configuration` for the duration of the call.
 unsafe extern "C" fn configurable_audio_ports_apply_configuration(
     plugin: *const clap_plugin,
     requests: *const clap_audio_port_configuration_request,
@@ -874,6 +1022,10 @@ unsafe extern "C" fn configurable_audio_ports_apply_configuration(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_config.count` for the duration of the call.
 unsafe extern "C" fn audio_ports_config_count(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -893,6 +1045,10 @@ unsafe extern "C" fn audio_ports_config_count(plugin: *const clap_plugin) -> u32
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_config.get` for the duration of the call.
 unsafe extern "C" fn audio_ports_config_get(
     plugin: *const clap_plugin,
     index: u32,
@@ -916,6 +1072,10 @@ unsafe extern "C" fn audio_ports_config_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_config.select` for the duration of the call.
 unsafe extern "C" fn audio_ports_config_select(
     plugin: *const clap_plugin,
     config_id: clap_id,
@@ -939,6 +1099,10 @@ unsafe extern "C" fn audio_ports_config_select(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_config_info.current_config` for the duration of the call.
 unsafe extern "C" fn audio_ports_config_info_current_config(plugin: *const clap_plugin) -> clap_id {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -959,6 +1123,10 @@ unsafe extern "C" fn audio_ports_config_info_current_config(plugin: *const clap_
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_config_info.get` for the duration of the call.
 unsafe extern "C" fn audio_ports_config_info_get(
     plugin: *const clap_plugin,
     config_id: clap_id,
@@ -984,6 +1152,10 @@ unsafe extern "C" fn audio_ports_config_info_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_activation.can_activate_while_processing` for the duration of the call.
 unsafe extern "C" fn audio_ports_activation_can_activate_while_processing(
     plugin: *const clap_plugin,
 ) -> bool {
@@ -1007,6 +1179,10 @@ unsafe extern "C" fn audio_ports_activation_can_activate_while_processing(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_audio_ports_activation.set_active` for the duration of the call.
 unsafe extern "C" fn audio_ports_activation_set_active(
     plugin: *const clap_plugin,
     is_input: bool,
@@ -1049,6 +1225,10 @@ unsafe extern "C" fn audio_ports_activation_set_active(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_note_ports.count` for the duration of the call.
 unsafe extern "C" fn note_ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -1066,6 +1246,10 @@ unsafe extern "C" fn note_ports_count(plugin: *const clap_plugin, is_input: bool
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_note_ports.get` for the duration of the call.
 unsafe extern "C" fn note_ports_get(
     plugin: *const clap_plugin,
     index: u32,
@@ -1088,6 +1272,10 @@ unsafe extern "C" fn note_ports_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_voice_info.get` for the duration of the call.
 unsafe extern "C" fn voice_info_get(
     plugin: *const clap_plugin,
     info: *mut clap_voice_info,
@@ -1108,6 +1296,10 @@ unsafe extern "C" fn voice_info_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_track_info.changed` for the duration of the call.
 unsafe extern "C" fn track_info_changed(plugin: *const clap_plugin) {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -1125,6 +1317,10 @@ unsafe extern "C" fn track_info_changed(plugin: *const clap_plugin) {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_remote_controls.count` for the duration of the call.
 unsafe extern "C" fn remote_controls_count(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -1142,6 +1338,10 @@ unsafe extern "C" fn remote_controls_count(plugin: *const clap_plugin) -> u32 {
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_remote_controls.get` for the duration of the call.
 unsafe extern "C" fn remote_controls_get(
     plugin: *const clap_plugin,
     page_index: u32,
@@ -1163,6 +1363,10 @@ unsafe extern "C" fn remote_controls_get(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_gain_adjustment_metering.get` for the duration of the call.
 unsafe extern "C" fn gain_adjustment_metering_get(plugin: *const clap_plugin) -> f64 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -1182,6 +1386,10 @@ unsafe extern "C" fn gain_adjustment_metering_get(plugin: *const clap_plugin) ->
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_mini_curve_display.get_curve_count` for the duration of the call.
 unsafe extern "C" fn mini_curve_display_get_curve_count(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host passes the shell's plugin, alive for the call.
     let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
@@ -1203,6 +1411,10 @@ unsafe extern "C" fn mini_curve_display_get_curve_count(plugin: *const clap_plug
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_mini_curve_display.render` for the duration of the call.
 unsafe extern "C" fn mini_curve_display_render(
     plugin: *const clap_plugin,
     curves: *mut clap_mini_curve_display_curve_data,
@@ -1226,6 +1438,10 @@ unsafe extern "C" fn mini_curve_display_render(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_mini_curve_display.set_observed` for the duration of the call.
 unsafe extern "C" fn mini_curve_display_set_observed(
     plugin: *const clap_plugin,
     is_observed: bool,
@@ -1250,6 +1466,10 @@ unsafe extern "C" fn mini_curve_display_set_observed(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_mini_curve_display.get_axis_name` for the duration of the call.
 unsafe extern "C" fn mini_curve_display_get_axis_name(
     plugin: *const clap_plugin,
     curve_index: u32,
@@ -1276,6 +1496,10 @@ unsafe extern "C" fn mini_curve_display_get_axis_name(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_project_location.set` for the duration of the call.
 unsafe extern "C" fn project_location_set(
     plugin: *const clap_plugin,
     path: *const clap_project_location_element,
@@ -1300,6 +1524,10 @@ unsafe extern "C" fn project_location_set(
     result
 }
 
+/// # Safety
+///
+/// `plugin` must be a live shell instance. The caller must follow the thread and argument
+/// requirements of CLAP's `clap_plugin_octave_number.set_note60_octave` for the duration of the call.
 unsafe extern "C" fn octave_number_set_note60_octave(
     plugin: *const clap_plugin,
     octave_number: i8,
