@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 Upgrading from 0.3:
 
 - Move every `plugframe` crate and `cargo-plugframe` to 0.4 together: `cargo plugframe aax` builds the C++ of the `plugframe-glue` the plugin depends on, which stops the build under a `cargo-plugframe` older than 0.4. The templates' CI and start guides install `cargo-plugframe` `~0.4` and plughost-cli 0.7.0, and a project made from either template depends on `"0.4"`.
@@ -786,7 +788,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.9...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/emulette/plugframe/releases/tag/v0.4.0
 [0.3.9]: https://github.com/emulette/plugframe/releases/tag/v0.3.9
 [0.3.8]: https://github.com/emulette/plugframe/releases/tag/v0.3.8
 [0.3.7]: https://github.com/emulette/plugframe/releases/tag/v0.3.7

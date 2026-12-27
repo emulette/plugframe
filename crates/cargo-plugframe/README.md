@@ -1,9 +1,9 @@
 # cargo-plugframe
 
-`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) plugin's bundles and runs the format validators on them.
+`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.0/README.md) plugin's bundles and runs the format validators on them.
 
 ```sh
-cargo install --locked cargo-plugframe --version 0.3.9
+cargo install --locked cargo-plugframe --version 0.4.0
 ```
 
 ```text
@@ -248,7 +248,7 @@ listed too, and its absence is no failure.
 The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
 Developer ID, Authenticode, PACE signing and notarization are up to you.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.9/template/README.md)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.4.0/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.0/template/README.md)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.3.9/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.3.9/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.0/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.0/LICENSE-MIT),
 at your option.

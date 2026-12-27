@@ -1,6 +1,6 @@
 message(STATUS "Built by cargo-plugframe ${PF_CARGO_PLUGFRAME_VERSION}")
 # How to install the cargo-plugframe that builds this glue.
-set(PF_INSTALL_CARGO_PLUGFRAME "cargo install cargo-plugframe --version ~0.3 --locked")
+set(PF_INSTALL_CARGO_PLUGFRAME "cargo install cargo-plugframe --version ~0.4 --locked")
 
 # Stops the build unless each variable named is set: values the cargo-plugframe matching this glue always passes and an
 # older one does not, for which no default stands in without building a wrong bundle. Each is kept for this configure
