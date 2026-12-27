@@ -4,6 +4,8 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::env;
+use std::ffi::{OsStr, OsString};
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, mpsc};
@@ -207,6 +209,39 @@ pub(super) fn keep_opengl() {
             unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NODELETE) };
         }
     });
+}
+
+/// The environment variable that names the windowing system EGL takes a display to be of.
+const EGL_PLATFORM: &str = "EGL_PLATFORM";
+
+/// Has EGL take the display baseview gives it as X11's until this drops, where the environment names another windowing
+/// system, as a terminal on a Wayland desktop may. baseview does not tell EGL which it gives, and Mesa would read the
+/// X11 display as a Wayland one, which crashes the host.
+pub(super) struct EglOnX11(Option<OsString>);
+
+impl EglOnX11 {
+    pub(super) fn new() -> Self {
+        let named = env::var_os(EGL_PLATFORM).filter(|platform| platform != "x11");
+        if named.is_some() {
+            Self::name("x11".as_ref());
+        }
+        Self(named)
+    }
+
+    fn name(platform: &OsStr) {
+        // SAFETY: the variable is set already, and glibc then only swaps the pointer to it in the environment, and frees
+        // neither the environment nor the old value: a thread of the host's that reads it meanwhile finds one or the
+        // other.
+        unsafe { env::set_var(EGL_PLATFORM, platform) };
+    }
+}
+
+impl Drop for EglOnX11 {
+    fn drop(&mut self) {
+        if let Some(platform) = &self.0 {
+            Self::name(platform);
+        }
+    }
 }
 
 /// The OpenGL the window is drawn with: egui's colours are gamma-encoded already, and it needs neither depth nor

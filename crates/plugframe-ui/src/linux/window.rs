@@ -395,6 +395,7 @@ impl Window {
 
         let link = Arc::new(Link::new(PULSE.with(Arc::clone), host.wake));
         let (opened, open) = mpsc::sync_channel(1);
+        let on_x11 = painter::EglOnX11::new();
         let window = baseview::Window::create(settings, {
             let link = Arc::clone(&link);
             move |context| painter::Painter::open(context, link, &opened)
@@ -405,6 +406,7 @@ impl Window {
         } = open
             .recv()
             .map_err(|error| Error::from(HandlerError::from(error)))?;
+        drop(on_x11);
         if let Some(id) = x11::id(&handle) {
             if let Some(title) = title {
                 display.name(id, &title);

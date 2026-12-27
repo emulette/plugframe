@@ -7,6 +7,8 @@
 mod host;
 
 use std::cell::{Cell, RefCell};
+use std::env;
+use std::process::Command;
 use std::rc::Rc;
 
 use plugframe::testing::HostEdit;
@@ -67,6 +69,35 @@ fn opengl_stays_loaded_as_the_editor_closes() {
     let loaded =
         unsafe { libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) };
     assert!(!loaded.is_null());
+}
+
+/// As in a host started from a terminal on a Wayland desktop. The test runs itself again with the variable set, which
+/// this process, whose other tests run meanwhile, is not to have.
+#[test]
+fn an_editor_opens_where_the_environment_names_another_egl_platform() {
+    const NAME: &str = "an_editor_opens_where_the_environment_names_another_egl_platform";
+    const VARIABLE: &str = "EGL_PLATFORM";
+    const PLATFORM: &str = "wayland";
+    if env::var_os(VARIABLE).is_none_or(|platform| platform != PLATFORM) {
+        // Keeps the display's pointer and keys from the other tests meanwhile.
+        let _host = Host::new(&LIST);
+        let status = Command::new(env::current_exe().expect("the test knows its program"))
+            .args(["--exact", NAME])
+            .env(VARIABLE, PLATFORM)
+            .status()
+            .expect("the test runs again");
+        assert!(status.success(), "{status}");
+        return;
+    }
+    let host = Host::new(&LIST);
+    let open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
+    assert_eq!(host.editor_size(), (200, 100));
+    // The host's own windows may be Wayland's.
+    assert_eq!(env::var_os(VARIABLE).as_deref(), Some(PLATFORM.as_ref()));
+    drop(open);
+    // SAFETY: ends the process. The libraries' exit handlers are left out, as libEGL's now and then finds the heap
+    // corrupted when a process ends right after its editor closed, which is not what this test is about.
+    unsafe { libc::_exit(0) };
 }
 
 #[test]

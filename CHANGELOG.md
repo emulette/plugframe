@@ -151,6 +151,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3, CLAP, AU and AAX: a host reads the parameters' names again as a state or a preset it sets changes one (`Plugin::parameter_name`), before any block is processed too, where it did only once the plugin told it.
 - `Plugin::tail`'s default is `Tail::Infinite` for a plugin without an audio input, a key input, an auxiliary input, notes and MIDI, as a tone generator, where it was `Tail::None`, by which a host may stop processing the plugin, which then fell silent.
 - AU: in a hot reload build, a host may dispose of the unit as it hears an edit of the plugin's, where the shell went on using what that freed.
+- plugframe-ui: on Linux, an editor opens in a host whose environment sets `EGL_PLATFORM` to another windowing system than X11, as `wayland`, where it crashed the host.
 - plugframe-ui: the host's gesture of a slider ends as Esc or another mouse button ends the drag, where it stayed open.
 
 ## [0.3.9] - 2026-12-24
