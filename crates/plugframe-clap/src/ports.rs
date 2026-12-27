@@ -14,6 +14,8 @@
 //! host may turn off as it may the key's: the processor then gets none of it.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
 use clack_extensions::ambisonic::{
@@ -147,30 +149,23 @@ impl Ports {
         }
     }
 
-    /// Writes the host what it is told of the input, or the output, at `index`, as `bus` has the ports, an auxiliary
-    /// one's name as `instance` gives it; nothing where there is no port.
-    fn write_info<P: ClapPlugin>(
+    /// The name `instance` gives the auxiliary input, or output, at `index` now; `None` where the port is another or
+    /// there is none.
+    fn aux_name<P: ClapPlugin>(
         self,
         instance: &Instance<P>,
-        bus: Bus,
         is_input: bool,
         index: u32,
-        writer: &mut AudioPortInfoWriter,
-    ) {
-        let name = match self.at(is_input, index) {
-            Some(Port::Aux(aux)) => {
-                let direction = if is_input {
-                    AuxDirection::Input
-                } else {
-                    AuxDirection::Output
-                };
-                instance.aux_name(direction, aux)
-            }
-            _ => None,
+    ) -> Option<Cow<'static, str>> {
+        let Port::Aux(aux) = self.at(is_input, index)? else {
+            return None;
         };
-        if let Some(info) = self.info(bus, is_input, index, name.as_deref().unwrap_or_default()) {
-            writer.set(&info);
-        }
+        let direction = if is_input {
+            AuxDirection::Input
+        } else {
+            AuxDirection::Output
+        };
+        instance.aux_name(direction, aux)
     }
 
     /// What the host is told of the input, or the output, at `index`, as `bus` has the ports, an auxiliary one named
@@ -218,15 +213,57 @@ impl Ports {
     }
 }
 
+/// The names of the auxiliary ports the host has, as it read them last or was told to read them again, by whether the
+/// port is an input and its index.
+#[derive(Debug, Default)]
+pub(crate) struct ToldAuxNames(RefCell<BTreeMap<(bool, u32), Cow<'static, str>>>);
+
+impl ToldAuxNames {
+    /// Notes that the host has `name` for the port; whether it had another, or none.
+    fn tell(&self, is_input: bool, index: u32, name: Cow<'static, str>) -> bool {
+        let before = self.0.borrow_mut().insert((is_input, index), name.clone());
+        before != Some(name)
+    }
+}
+
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// Whether the plugin names an auxiliary port otherwise than the host has it, which has the names from then on: the
+    /// caller tells it to read them again.
+    pub(crate) fn take_new_aux_names(&self) -> bool {
+        let ports = Ports::of::<P>();
+        let mut new = false;
+        for is_input in [true, false] {
+            for index in ports.first_aux(is_input)..ports.count(is_input) {
+                if let Some(name) = ports.aux_name(&self.shared.instance, is_input, index) {
+                    new |= self.told_aux_names.tell(is_input, index, name);
+                }
+            }
+        }
+        new
+    }
+
+    /// Writes the host what it is told of the input, or the output, at `index`, as `bus` has the ports; nothing where
+    /// there is no port.
+    fn write_port(&self, bus: Bus, is_input: bool, index: u32, writer: &mut AudioPortInfoWriter) {
+        let ports = Ports::of::<P>();
+        let name = ports.aux_name(&self.shared.instance, is_input, index);
+        if let Some(info) = ports.info(bus, is_input, index, name.as_deref().unwrap_or_default()) {
+            writer.set(&info);
+        }
+        if let Some(name) = name {
+            self.told_aux_names.tell(is_input, index, name);
+        }
+    }
+}
+
 impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
     fn count(&self, is_input: bool) -> u32 {
         Ports::of::<P>().count(is_input)
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        let instance = &self.shared.instance;
-        let bus = instance.prepared().bus;
-        Ports::of::<P>().write_info(instance, bus, is_input, index, writer);
+        let bus = self.shared.instance.prepared().bus;
+        self.write_port(bus, is_input, index, writer);
     }
 }
 
@@ -289,10 +326,9 @@ impl<P: ClapPlugin> PluginAudioPortsConfigInfoImpl for MainThread<'_, P> {
 
     /// What the audio ports extension would say of the port once the host selected `id`, the key's layout as it is.
     fn get(&self, id: ClapId, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        let instance = &self.shared.instance;
-        let key = instance.prepared().bus.key;
+        let key = self.shared.instance.prepared().bus.key;
         if let Some(buses) = configuration::<P>(id) {
-            Ports::of::<P>().write_info(instance, Bus::new(buses, key), is_input, index, writer);
+            self.write_port(Bus::new(buses, key), is_input, index, writer);
         }
     }
 }
@@ -1354,7 +1390,18 @@ mod tests {
             assert!(RESCANNED.take().is_empty(), "the host does not take it");
             SUPPORTS.set(true);
             rename(Some("Bass"));
+            assert_eq!(RESCANNED.take(), [CLAP_AUDIO_PORTS_RESCAN_NAMES]);
+            // A processor tells of the names it starts with, and REAPER restarts the plugin for a rescan: one for names
+            // the host has would have it restart without end, whether it read them again since or not.
+            rename(Some("Bass"));
+            assert!(RESCANNED.take().is_empty(), "the host was told of it");
             assert_eq!(name(), "Bass");
+            rename(Some("Bass"));
+            assert!(RESCANNED.take().is_empty(), "the host has read it");
+            // A name the host read before the plugin told of it, and which is another by then.
+            NAME.set(Some("Keys"));
+            assert_eq!(name(), "Keys");
+            rename(Some("Bass"));
             assert_eq!(RESCANNED.take(), [CLAP_AUDIO_PORTS_RESCAN_NAMES]);
         });
     }

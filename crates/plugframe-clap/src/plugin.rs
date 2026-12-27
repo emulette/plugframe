@@ -45,7 +45,7 @@ use crate::gui::Gui;
 use crate::mini_curve_display::{Drawn, HostMiniCurveDisplay, PluginMiniCurveDisplay};
 use crate::notices::Waking;
 use crate::octave_number::PluginOctaveNumber;
-use crate::ports;
+use crate::ports::{self, ToldAuxNames};
 use crate::processor::AudioProcessor;
 use crate::project_location::PluginProjectLocation;
 use crate::remote_controls;
@@ -204,6 +204,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             gui: Gui::default(),
             lives: Rc::new(()),
             told: RefCell::default(),
+            told_aux_names: ToldAuxNames::default(),
         };
         let info = host.info();
         main_thread.tell_host(|told| {
@@ -313,6 +314,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) lives: Rc<()>,
     /// What the host told of itself, which the plugin is told whole each time the host adds to it.
     pub(crate) told: RefCell<Host>,
+    /// The auxiliary ports' names the host has.
+    pub(crate) told_aux_names: ToldAuxNames,
 }
 
 impl<P: ClapPlugin> MainThread<'_, P> {
@@ -332,10 +335,10 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
-    /// not saved, rescans the parameters' info for new names, their values' text for new texts and the ports for new
-    /// names, and reads the voices again. A host that shows the plugin's curves is told as they change, with the
-    /// parameters or the state. Last, the plugin's `on_main_thread` where it asked for that. On Linux the open editor
-    /// asks for it too, and takes what came to its windows.
+    /// not saved, rescans the parameters' info for new names, their values' text for new texts and the ports for names
+    /// it does not have, and reads the voices again. A host that shows the plugin's curves is told as they change, with
+    /// the parameters or the state. Last, the plugin's `on_main_thread` where it asked for that. On Linux the open
+    /// editor asks for it too, and takes what came to its windows.
     fn on_main_thread(&self) {
         self.gui.take_events();
         let notices = self.shared.instance.take_notices();
@@ -372,6 +375,9 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
         if notices.contains(Notice::AuxNames)
             && let Some(ports) = self.host.get_extension::<HostAudioPorts>()
             && ports.is_rescan_flag_supported(&self.host, AudioPortRescanFlags::NAMES)
+            // REAPER restarts the plugin for a rescan, and a processor may tell of the names it starts with: told of
+            // names it has, the host would restart the plugin without end.
+            && self.take_new_aux_names()
         {
             ports.rescan(&self.host, AudioPortRescanFlags::NAMES);
         }

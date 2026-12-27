@@ -137,7 +137,8 @@ Every host:
 - Gain CV: a VST3 host shows it on without its being routed, after Send, which is off, and as a control voltage where it
   tells those apart; Pro Tools lists it as a mono stem beside Send. Routed to another track, its level follows Gain.
   With Drive Kind at Reduction, once the probe has processed a block, the host lists the output as Reduction CV (VST3,
-  CLAP and AU, where the host reads the names again; Pro Tools keeps Gain CV).
+  CLAP and AU, where the host reads the names again; Pro Tools keeps Gain CV). The sound goes on from there, and the
+  panel's count of blocks that started over does not keep rising.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it. On a track of each ambisonic order the
   host offers, the panel shows its components from 0 on, and Solo set to ACN 0 leaves only the omnidirectional

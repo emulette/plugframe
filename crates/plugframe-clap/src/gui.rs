@@ -623,6 +623,7 @@ mod tests {
             gui: Gui::default(),
             lives: Rc::default(),
             told: std::cell::RefCell::default(),
+            told_aux_names: Default::default(),
         };
         let configuration = GuiConfiguration {
             api_type: API,
