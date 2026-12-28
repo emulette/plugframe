@@ -143,9 +143,10 @@ To start a plugin of your own, copy `template/` out of the clone and follow its
 format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
 [its guide](https://github.com/emulette/plugframe/blob/v0.4.0/template-instrument/README.md).
 
-You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode on macOS,
-Visual Studio's C++ tools on Windows, or a C++ compiler, Make and unzip on Linux, and the validators Git. AAX also needs
-the AAX SDK from [Avid](https://developer.avid.com/aax/), which plugframe does not include.
+You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode's command
+line tools on macOS, Visual Studio's C++ tools on Windows, or a C++ compiler, Make, unzip and curl on Linux, and the
+validators Git and, on macOS, Xcode itself. AAX also needs the AAX SDK from [Avid](https://developer.avid.com/aax/),
+which plugframe does not include.
 
 ## A plugin
 
@@ -172,7 +173,8 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
 impl Processor for MyEffectProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.gain.set_target(linear(block.value(GAIN)));
+        self.gain
+            .set_target(units::db_to_gain(block.value(GAIN)) as f32);
         let frames = block.frames();
         let channels = block.channels();
         for frame in 0..frames {

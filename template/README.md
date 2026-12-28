@@ -16,8 +16,9 @@ Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI:
   Unit builds with them, and the validators are fetched with Git and built with CMake's Xcode generator, which needs the
   Xcode app and not only its command line tools.
 - On Windows (x64): Visual Studio Build Tools with the "Desktop development with C++" workload, CMake and Git.
-- On Linux (x86_64, Ubuntu 26.04 or newer): a C++ compiler, CMake, Make, unzip and Git, and for `plughost` pkg-config
-  and the ALSA headers. On Ubuntu: `sudo apt install build-essential cmake git unzip pkg-config libasound2-dev`.
+- On Linux (x86_64, Ubuntu 26.04 or newer): a C++ compiler, CMake, Make, unzip, curl and Git, and for `plughost`
+  pkg-config and the ALSA headers. On Ubuntu:
+  `sudo apt install build-essential cmake curl git unzip pkg-config libasound2-dev`.
 - For AAX only, on macOS and Windows: the AAX SDK, which you download from Avid's developer site; plugframe does not
   include it.
 

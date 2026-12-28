@@ -285,9 +285,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// none. Not by default.
     const GAIN_REDUCTION_METER: bool = false;
     /// The meters the plugin shows the host beside `GAIN_REDUCTION_METER`'s, in their order, each of a name and a
-    /// `MeterKind`, their values the processor's (`Processor::meters`): Pro Tools' meters in its mixer and on the
-    /// insert, for AAX; VST3, CLAP and AU hosts show none. At most 16, each named in at most 255 bytes. None
-    /// by default.
+    /// `MeterKind`, their values the processor's (`Processor::meters`). For AAX, Pro Tools shows a gain reduction's
+    /// alone, `MeterKind::CompressorReduction` and `MeterKind::GateReduction`, in its mixer and on the insert, and has
+    /// those of every kind for control surfaces; VST3, CLAP and AU hosts show none. At most 16, each named in at most
+    /// 255 bytes. None by default.
     const METERS: &'static [Meter] = &[];
     /// The curves the plugin gives the host to draw, at most one of each `CurveKind`, their values
     /// `Plugin::curve_values`'. In AAX, Pro Tools draws an equalizer's in its Mix window and has the others for control
@@ -467,8 +468,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// # Errors
     ///
     /// An `Err` when the plugin cannot process with `setup`: plugframe tells the host processing did not start. For a
-    /// new latency while processing runs, a VST3 plugin keeps the processor it has, and the latency the host was told;
-    /// an AU stops processing.
+    /// new latency while processing runs, a VST3 plugin and an AU keep the processor they have, and the latency the
+    /// host was told.
     fn processor(
         &self,
         setup: &Setup,

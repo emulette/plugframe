@@ -1,8 +1,7 @@
 //! The meters a plugin shows its host beside its own editor.
 
-/// A meter the plugin shows the host, as Pro Tools shows an AAX plugin's in its mixer and on its insert: its name, and
-/// what it measures, which tells the host how to show it. Its value over each block is the processor's
-/// (`Processor::meters`).
+/// A meter the plugin shows the host (`Plugin::METERS`): its name, and what it measures, which tells the host how and
+/// where to show it. Its value over each block is the processor's (`Processor::meters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Meter {
     name: &'static str,
