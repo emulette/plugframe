@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, where it started at the parameters' defaults, and one made after the user saved another default starts at that one without a restart of Pro Tools.
 - CLAP: a plugin no longer asks the host for a call while the host stops, deactivates or destroys it, which crashed REAPER as another project was opened, but once it runs again.
+- CLAP: a plugin that takes notes and gives a tail with `Tail::Samples` is no longer put to sleep in the silence between its echoes.
 - CLAP: where the host moves its position within a block, the bypassed output and `Block::delayed_input` start over from silence there, and the notes and events waiting to pass on end, where up to the latency of the audio before the jump was heard after it.
 - `Smoothed::one_pole` reaches its target and settles with common time constants, as 10 ms at 48 kHz, where it could stop just short of it for good.
 - While the transport is stopped, the later parts of a split block keep its position, seconds, beats and bar, where they moved on as if it played.

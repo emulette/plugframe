@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use clack_extensions::tail::{HostTail, PluginTailImpl, TailLength};
 use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
+use clack_plugin::events::io::InputEvents;
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::host::HostAudioProcessorHandle;
 use clack_plugin::plugin::{PluginAudioProcessor, PluginError};
@@ -43,6 +44,8 @@ pub struct AudioProcessor<'a, P: ClapPlugin> {
     ports: Ports,
     /// The host's notes the processor took that it holds.
     held: notes::Held,
+    /// For how many frames a plugin that takes notes was given and gave nothing to hear.
+    quiet: u64,
     /// What writes the MIDI of each of the plugin's MIDI outputs as MIDI 2.0's packets, for a host that takes them;
     /// none for another.
     packets: Box<[PacketWriter]>,
@@ -101,6 +104,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             tail: shared.instance.tail(),
             ports: Ports::of::<P>(),
             held: notes::Held::new(P::MIDI_INPUT, P::OVERLAPPING_NOTES),
+            quiet: 0,
             packets: main_thread.packets(),
         })
     }
@@ -123,6 +127,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     fn reset(&mut self) {
         self.active.reset();
         self.held.clear();
+        self.quiet = 0;
         self.shared.reduction.clear();
         for packets in &mut self.packets {
             packets.clear();
@@ -135,6 +140,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         let _stopping = self.shared.waking.stop();
         self.active.reset();
         self.held.clear();
+        self.quiet = 0;
         self.shared.reduction.clear();
         for packets in &mut self.packets {
             packets.clear();
@@ -147,8 +153,17 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         mut audio: ProcessAudio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        // Before the output is written, which may be in the input's place.
+        let fed = P::MIDI_INPUT && (hears(&audio) || takes_notes(events.input));
         let processed = self.process_audio(process, &mut audio, events);
         mark_constant(&mut audio);
+        if P::MIDI_INPUT {
+            self.quiet = if fed {
+                0
+            } else {
+                quiet_for(&mut audio, self.quiet)
+            };
+        }
         // After the call's changes, which a call without audio takes too.
         self.tell_tail();
         self.shared.ask_to_tell_curves();
@@ -162,6 +177,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             self.tail,
             self.shared.instance.latency(),
             self.held.any(),
+            self.quiet,
         ))
     }
 }
@@ -538,17 +554,77 @@ fn put(channels: Option<InputChannels<'_, f32>>, pointers: &mut Pointers) {
     }
 }
 
+/// The most a sample is off 0 that counts as nothing to hear: -120 dBFS, below what 20 bits hold, so that an echo has
+/// died out before it is taken as quiet, and high enough that a decay gets there.
+const QUIET: f32 = 1e-6;
+
+/// Whether `sample` is something to hear, as one that is not a number is taken to be.
+fn audible(sample: &f32) -> bool {
+    sample.is_nan() || sample.abs() > QUIET
+}
+
+/// Whether an input port of the call `audio` holds something to hear.
+fn hears(audio: &ProcessAudio) -> bool {
+    audio.input_ports().any(|port| {
+        port.channels()
+            .ok()
+            .and_then(|channels| channels.into_f32())
+            .is_some_and(|channels| channels.iter().flatten().any(audible))
+    })
+}
+
+/// Whether the host's events `input` hold one for the processor, as a note or MIDI.
+fn takes_notes(input: &InputEvents) -> bool {
+    input.into_iter().any(|event| {
+        matches!(event.as_core_event(), Some(CoreEventSpace::Midi2(_)))
+            || notes::received(event).is_some()
+    })
+}
+
+/// For how many frames the output has been quiet as the call `audio` ends, in every port, where it had been for `before`
+/// as it started.
+fn quiet_for(audio: &mut ProcessAudio, before: u64) -> u64 {
+    let frames = audio.frames_count() as usize;
+    let mut quiet = frames;
+    for mut port in audio.output_ports() {
+        let channels = port
+            .channels()
+            .ok()
+            .and_then(|channels| channels.into_f32());
+        for channel in channels.iter().flat_map(|channels| channels.iter()) {
+            if let Some(last) = channel.iter().rposition(audible) {
+                quiet = quiet.min(channel.len() - 1 - last);
+            }
+        }
+    }
+    if quiet == frames {
+        before.saturating_add(frames as u64)
+    } else {
+        quiet as u64
+    }
+}
+
 /// What the host is told of a processed call, for a plugin with an audio output or not, taking notes or not, of
-/// `tail` and `latency`, holding notes or not. A host stops processing a plugin it lets sleep, which starts the
-/// processor over and loses what it still holds. Where the tail is finite, the host keeps processing until the input
+/// `tail` and `latency`, holding notes or not, with nothing to hear in or out for `quiet` frames. A host stops
+/// processing a plugin it lets sleep, which starts the processor over and loses what it still holds. Where the tail is finite, the host keeps processing until the input
 /// has been quiet for the tail (`Tail`), rather than until the output is quiet, which an echo is between its repeats. A
 /// latency, which the tail leaves out, delays the output past that: such a plugin, and one whose tail is infinite, is
 /// not let sleep. Nor is one that holds a note, which may sound later, as a gate's opens, or one without an audio
 /// output, which is always quiet while it may still have notes to send. A plugin that takes notes sleeps only once its
 /// output is quiet: the tail leaves out a release after the last note ends, and notes the sustain pedal holds, which
-/// are not counted as held.
-fn status(output: bool, notes: bool, tail: Tail, latency: u32, holding: bool) -> ProcessStatus {
-    if !output || latency > 0 || holding || wrapper::tail_samples(tail).is_none() {
+/// are not counted as held. It has to have been quiet for the tail, as an echo of its is between its repeats too.
+fn status(
+    output: bool,
+    notes: bool,
+    tail: Tail,
+    latency: u32,
+    holding: bool,
+    quiet: u64,
+) -> ProcessStatus {
+    let Some(samples) = wrapper::tail_samples(tail) else {
+        return ProcessStatus::Continue;
+    };
+    if !output || latency > 0 || holding || (notes && quiet < u64::from(samples)) {
         ProcessStatus::Continue
     } else if notes {
         ProcessStatus::ContinueIfNotQuiet
@@ -611,24 +687,116 @@ mod tests {
     #[test]
     fn only_a_plugin_whose_output_ends_with_its_tail_may_sleep_after_it() {
         assert_eq!(
-            status(true, false, Tail::Samples(48_000), 0, false),
+            status(true, false, Tail::Samples(48_000), 0, false, 0),
             ProcessStatus::Tail,
             "an echo sleeps after its tail, not as its output falls quiet between repeats"
         );
         assert_eq!(
-            status(true, false, Tail::None, 64, false),
+            status(true, false, Tail::None, 64, false, 0),
             ProcessStatus::Continue,
             "a latency delays the output past the tail"
         );
         assert_eq!(
-            status(true, false, Tail::Infinite, 0, false),
+            status(true, false, Tail::Infinite, 0, false, 0),
             ProcessStatus::Continue
         );
         assert_eq!(
-            status(true, true, Tail::None, 0, false),
+            status(true, true, Tail::None, 0, false, 0),
             ProcessStatus::ContinueIfNotQuiet,
             "a release after the last note, or notes the pedal holds, sound past the tail"
         );
+    }
+
+    /// How long after a note or an impulse `Echo` repeats it, in frames.
+    const DELAY: usize = 150;
+
+    /// Repeats the start of a note, and its input, once after `DELAY` frames, and gives nothing else.
+    struct Echo(Vec<f32>);
+
+    impl plugframe::Processor for Echo {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            let struck = block
+                .events()
+                .iter()
+                .any(|event| matches!(event.message, Message::NoteOn(_)));
+            for frame in 0..block.frames() {
+                let input = block.channels()[0][frame];
+                self.0.push(if struck && frame == 0 { 1.0 } else { input });
+                let repeated = self.0.remove(0);
+                for channel in block.channels().iter_mut() {
+                    channel[frame] = repeated;
+                }
+            }
+        }
+
+        fn reset(&mut self) {
+            self.0.fill(0.0);
+        }
+    }
+
+    impl plugframe::Plugin for Echo {
+        const NAME: &'static str = "Echo";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        const MIDI_INPUT: bool = true;
+        type Processor = Echo;
+
+        fn new() -> Self {
+            Echo(Vec::new())
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<Echo, plugframe::PluginError> {
+            Ok(Echo(vec![0.0; DELAY]))
+        }
+
+        fn tail(&self, _setup: &Setup, _parameters: &plugframe::Parameters) -> Tail {
+            Tail::Samples(DELAY as u32)
+        }
+    }
+
+    impl ClapPlugin for Echo {
+        const ID: &'static str = "dev.plugframe.test.echo";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static std::ffi::CStr] = &[];
+    }
+
+    #[test]
+    fn a_plugin_that_takes_notes_sleeps_only_after_it_was_quiet_for_its_tail() {
+        with_processor::<Echo, _>(|processor, _| {
+            // A block of 64 frames that starts with `impulse`, and whether the plugin may sleep after it.
+            let mut sleeps = |impulse: f32, input: &EventBuffer| {
+                let mut ports = [vec![vec![0.0; 64]; 2]];
+                ports[0][0][0] = impulse;
+                let (status, _) = process_in_place(processor, 64, &mut ports, input);
+                match status {
+                    Ok(ProcessStatus::Continue) => false,
+                    Ok(ProcessStatus::ContinueIfNotQuiet) => true,
+                    status => panic!("the test panics: {status:?}"),
+                }
+            };
+            let nothing = EventBuffer::new();
+            let mut note = EventBuffer::new();
+            note.push(&NoteOnEvent::new(0, Pckn::from_raw(0, 0, 60, -1), 1.0));
+            note.push(&NoteOffEvent::new(1, Pckn::from_raw(0, 0, 60, -1), 0.0));
+            // Quiet from the start for 192 frames, past the tail.
+            assert_eq!(
+                [(); 3].map(|()| sleeps(0.0, &nothing)),
+                [false, false, true]
+            );
+            // The repeat comes in the second block after, and the tail is over in the fourth.
+            for (impulse, events) in [(0.0, &note), (1.0, &nothing)] {
+                assert!(!sleeps(impulse, events), "it is given something");
+                assert_eq!(
+                    [(); 4].map(|()| sleeps(0.0, &nothing)),
+                    [false, false, false, true]
+                );
+            }
+        });
     }
 
     const GAIN_ID: ClapId = ClapId::new(GAIN[0].numeric_id());
