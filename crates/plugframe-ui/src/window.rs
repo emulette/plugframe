@@ -1611,13 +1611,24 @@ impl<S: 'static> EditorWindow<S> {
         self.raw_keys
             .borrow_mut()
             .push(input::raw_key(&event, modifiers));
+        // Before the key too, which acts on the field itself, as ⌘A does.
+        #[cfg(target_os = "macos")]
+        if pressed
+            && matches!(event.key, Key::Character(_))
+            && matches!(input::typed(&modifiers), Typed::Shortcut)
+            && let Some(composer) = &self.composer
+        {
+            composer.commit(&self.window);
+        }
         let key_event = input::key_event(&event, modifiers);
         let key = match &key_event {
             Some(egui::Event::Key { key, .. }) => Some(*key),
             _ => None,
         };
+        // Whether or not egui has a key for it: an accent may be on one it has none for.
+        let passed = self.key_passed(&event.key, pressed, modifiers);
         if let Some(key_event) = key_event
-            && self.key_passed(&event.key, pressed)
+            && passed
         {
             self.push(key_event);
         }
@@ -1644,15 +1655,17 @@ impl<S: 'static> EditorWindow<S> {
         EventStatus::Captured
     }
 
-    /// Whether a key that types nothing reaches egui. On macOS an input method that composes takes a press of one first,
-    /// as Backspace taking a syllable apart, and the key acts only if the method passes it on, after the text it commits.
+    /// Whether a key that types nothing reaches egui, `modifiers` held. On macOS an input method that composes takes a
+    /// press of one first, as Backspace taking a syllable apart, and an accent that waits for its letter starts a
+    /// composition: the key acts only if the method passes it on, after the text it commits.
     #[cfg(target_os = "macos")]
-    fn key_passed(&self, key: &Key, pressed: bool) -> bool {
+    fn key_passed(&self, key: &Key, pressed: bool, modifiers: Modifiers) -> bool {
         let composing = self
             .composer
             .as_ref()
             .is_some_and(|composer| composer.composing());
-        if !pressed || !composing || matches!(key, Key::Character(_)) {
+        let typed_in = self.typing.get() && matches!(input::typed(&modifiers), Typed::Text);
+        if !pressed || !typing::goes_first(key, composing, typed_in) {
             return true;
         }
         typing::interpret_key(&self.window).unwrap_or(true)
@@ -1661,7 +1674,7 @@ impl<S: 'static> EditorWindow<S> {
     /// Whether a key that types nothing reaches egui: on Windows and Linux the input method takes its keys before the
     /// window.
     #[cfg(not(target_os = "macos"))]
-    fn key_passed(&self, _key: &Key, _pressed: bool) -> bool {
+    fn key_passed(&self, _key: &Key, _pressed: bool, _modifiers: Modifiers) -> bool {
         true
     }
 

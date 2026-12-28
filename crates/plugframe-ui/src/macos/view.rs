@@ -26,7 +26,7 @@ use objc2_app_kit::{
     NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_core_graphics::{CGAssociateMouseAndMouseCursorPosition, CGError};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -49,8 +49,14 @@ impl HasWindowHandle for ParentView {
 
 /// The key the view's typing mark is kept under: the address of this static.
 static TYPING: u8 = 0;
-/// The keys a field takes with ⌘ while it is typed in: copy, cut, paste and select all.
-const EDIT_KEYS: [&str; 4] = ["c", "x", "v", "a"];
+/// The keys a field takes with ⌘ while it is typed in, copy, cut, paste and select all, each with the code AppKit gives
+/// the key where it is on a US keyboard.
+const EDIT_KEYS: [(egui::Key, u16); 4] = [
+    (egui::Key::C, 0x08),
+    (egui::Key::X, 0x07),
+    (egui::Key::V, 0x09),
+    (egui::Key::A, 0x00),
+];
 
 /// Calls `use_view` with the view of `window`; `None` when the window has no AppKit view now.
 pub(super) fn with_view<R>(
@@ -293,6 +299,22 @@ pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
     });
 }
 
+/// Whether a key pressed with ⌘ is one a field takes, by the `characters` it types with the modifiers held and
+/// `ignoring` them, and its `code`: as the window then takes it, by the letter it types with ⌘, which on a keyboard of
+/// no Latin letters is mostly the Latin one, or else by its place. `ignoring` is what it types without ⌘, as "ㅍ" for V.
+fn is_edit_key(characters: &str, ignoring: &str, code: u16) -> bool {
+    // With Control too it types a control character.
+    let typed = if characters.starts_with(|first: char| first >= ' ') {
+        characters
+    } else {
+        ignoring
+    };
+    let named = egui::Key::from_name(typed);
+    EDIT_KEYS
+        .iter()
+        .any(|&(key, place)| named.map_or(place == code, |named| named == key))
+}
+
 /// The view's `performKeyEquivalent:`. While a field is typed in and the view has the keyboard in its window, an edit
 /// key with ⌘ goes to the view as a key, which passes it to the field, and the host's menu does not see it. Any other
 /// key, or any key while nothing is typed in or a host control has the keyboard, is left to the host: the view has no
@@ -301,12 +323,18 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
     let object: *const NSView = view;
     // SAFETY: reads the mark `set_typing` keeps on the view.
     let mark = unsafe { objc_getAssociatedObject(object.cast(), (&raw const TYPING).cast()) };
-    let edit_key = event
-        .modifierFlags()
-        .contains(NSEventModifierFlags::Command)
-        && event
-            .charactersIgnoringModifiers()
-            .is_some_and(|keys| EDIT_KEYS.contains(&keys.to_string().as_str()));
+    let held = event.modifierFlags();
+    let text = |characters: Option<Retained<NSString>>| {
+        characters.map_or_else(String::new, |text| text.to_string())
+    };
+    // With Shift it is another shortcut, as a host's own paste.
+    let edit_key = held.contains(NSEventModifierFlags::Command)
+        && !held.contains(NSEventModifierFlags::Shift)
+        && is_edit_key(
+            &text(event.characters()),
+            &text(event.charactersIgnoringModifiers()),
+            event.keyCode(),
+        );
     let responder = view.window().and_then(|window| window.firstResponder());
     let has_keys = responder
         .is_some_and(|responder| ptr::eq(Retained::as_ptr(&responder).cast::<NSView>(), object));
@@ -565,4 +593,38 @@ pub(crate) fn pointer_in_view(window: &impl HasWindowHandle) -> Option<Pos2> {
             .then(|| pos2(point.x as f32, point.y as f32))
     })
     .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_s_shortcuts_are_the_same_on_every_keyboard() {
+        // The characters with ⌘ and without, and the key's code.
+        for (characters, ignoring, code) in [
+            ("v", "v", 0x09),
+            // Korean and Russian, which type Latin letters with ⌘, and a layout that does not.
+            ("v", "ㅍ", 0x09),
+            ("c", "с", 0x08),
+            ("ㅁ", "ㅁ", 0x00),
+            // A on AZERTY, where Q is on a US keyboard.
+            ("a", "a", 0x0C),
+            // "Dvorak - QWERTY ⌘", whose letters move to a US keyboard's places while ⌘ is held.
+            ("v", "k", 0x09),
+            // With Control too.
+            ("\u{1}", "a", 0x00),
+        ] {
+            assert!(is_edit_key(characters, ignoring, code), "{characters:?}");
+        }
+        for (characters, ignoring, code) in [
+            ("z", "ㅋ", 0x06),
+            // Q on AZERTY, where A is on a US keyboard.
+            ("q", "q", 0x00),
+            (".", "v", 0x2F),
+            ("", "", 0x7B),
+        ] {
+            assert!(!is_edit_key(characters, ignoring, code), "{characters:?}");
+        }
+    }
 }

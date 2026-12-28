@@ -9,7 +9,9 @@
 //! While a field other than a password's is typed in, the text an input method marks as it composes goes to egui as
 //! `Event::Ime`: it shows in the field, as egui draws it, and the text committed replaces it. While it composes, the
 //! method takes the keys that type nothing too, as Backspace, which takes a syllable apart: such a key acts only if the
-//! method passes it on, after the text it commits. The candidates show by the field's cursor. A composition the
+//! method passes it on, after the text it commits. An accent of the keyboard's own that waits for its letter, which
+//! comes as a key of no characters, goes to it as well. A shortcut comes after the text composed, which is committed
+//! as it is before the shortcut acts on the field. The candidates show by the field's cursor. A composition the
 //! editor's focus leaves, which egui keeps in the field it was in, is discarded, so that the method commits none of it
 //! elsewhere. Outside a field the marked text is not shown, and text the method inserts between keys is dropped.
 //!
@@ -22,6 +24,7 @@ use std::rc::{Rc, Weak};
 
 use egui::output::IMEOutput;
 use egui::{IMEPurpose, ImeEvent, RawInput, Rect};
+use keyboard_types::{Key, NamedKey};
 use objc2::ffi::{class_addMethod, class_addProtocol};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel};
@@ -184,6 +187,17 @@ pub(crate) fn interpret_key(window: &impl HasWindowHandle) -> Option<bool> {
     .flatten()
 }
 
+/// Whether the press of `key` goes to the input method before egui has it, as one that types nothing: any while the
+/// method is `composing`, and while a field is `typed_in` one the system gives no characters for, as an accent that
+/// waits for its letter. A key of characters goes to the method as the text it types.
+pub(crate) fn goes_first(key: &Key, composing: bool, typed_in: bool) -> bool {
+    match key {
+        Key::Character(_) => false,
+        Key::Named(NamedKey::Unidentified) => composing || typed_in,
+        Key::Named(_) => composing,
+    }
+}
+
 /// The address `view` is kept under.
 fn address(view: &NSView) -> usize {
     std::ptr::from_ref(view) as usize
@@ -233,6 +247,17 @@ impl Composer {
         self.given.take()
     }
 
+    /// Commits the text being composed as it is, before a shortcut acts on the field: the input method in `window`
+    /// drops it.
+    pub(crate) fn commit(&self, window: &impl HasWindowHandle) {
+        let events = self.composition.borrow_mut().unmarked();
+        if events.is_empty() {
+            return;
+        }
+        self.give(events);
+        discard(window);
+    }
+
     /// Gives `events` to egui.
     fn give(&self, events: Vec<egui::Event>) {
         if events.is_empty() {
@@ -254,16 +279,21 @@ impl Composer {
             composition.allowed = ime.is_some();
             interrupts(ime) && composition.interrupt()
         };
-        // The input method, asked to discard, may insert or unmark the text: the composition, ended, takes none of it.
         if interrupted {
-            with_view(window, |view| {
-                if let Some(context) = view.inputContext() {
-                    context.discardMarkedText();
-                }
-            });
+            discard(window);
         }
         self.cursor.set(ime.map(|ime| ime.cursor_rect * zoom));
     }
+}
+
+/// Has the input method in `window` drop the text it composes, once the composition ended. The method, asked to, may
+/// insert or unmark the text: the composition, ended, takes none of it.
+fn discard(window: &impl HasWindowHandle) {
+    with_view(window, |view| {
+        if let Some(context) = view.inputContext() {
+            context.discardMarkedText();
+        }
+    });
 }
 
 /// Whether a frame whose output for the field being typed in is `ime` ends the composition: no field takes it, or
@@ -461,6 +491,7 @@ extern "C-unwind" fn character_index(_: &NSView, _: Sel, _: NSPoint) -> NSUInteg
 #[cfg(test)]
 mod tests {
     use egui::{Context, TextEdit};
+    use raw_window_handle::{HandleError, WindowHandle};
 
     use super::*;
 
@@ -481,6 +512,15 @@ mod tests {
     }
 
     use Said::{Given, Inserted, Key, Marked, Refocused, Unmarked};
+
+    /// A window with no view.
+    struct Closed;
+
+    impl HasWindowHandle for Closed {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            Err(HandleError::Unavailable)
+        }
+    }
 
     /// A key pressed.
     fn key(key: egui::Key) -> egui::Event {
@@ -628,5 +668,62 @@ mod tests {
             Marked("ㄱ"),
         ];
         assert_eq!(typed("a", &said), ["a하".to_owned(), "ㄱ".to_owned()]);
+    }
+
+    #[test]
+    fn a_shortcut_comes_after_the_text_composed_which_is_committed_once() {
+        let input = Rc::new(RefCell::new(RawInput::default()));
+        let composer = Composer {
+            input: Rc::clone(&input),
+            composition: RefCell::new(Composition {
+                allowed: true,
+                ..Composition::default()
+            }),
+            cursor: Cell::new(None),
+            given: Cell::new(false),
+        };
+        let mut fields = Fields {
+            context: Context::default(),
+            texts: ["a".to_owned(), String::new()],
+            focus: Some(0),
+        };
+        fields.frame(Vec::new());
+        fields.frame(vec![key(egui::Key::End)]);
+        fields.frame(composer.composition.borrow_mut().marked("한".to_owned()));
+
+        composer.commit(&Closed);
+        // The method, asked to drop the text, inserts it.
+        let dropped = composer
+            .composition
+            .borrow_mut()
+            .inserted("한".to_owned(), false);
+        composer.give(dropped);
+        composer.commit(&Closed);
+        let mut events = input.take().events;
+        events.push(egui::Event::Paste("b".to_owned()));
+        fields.frame(events);
+        assert!(!composer.composing());
+        assert_eq!(fields.texts[0], "a한b");
+    }
+
+    #[test]
+    fn a_key_of_no_characters_goes_to_the_input_method_first_in_a_field_and_any_as_it_composes() {
+        use keyboard_types::Key as Pressed;
+        let accent = Pressed::Named(NamedKey::Unidentified);
+        let backspace = Pressed::Named(NamedKey::Backspace);
+        let letter = Pressed::Character("e".to_owned());
+        // Whether each goes first: outside a field, in one, and as the method composes.
+        for (key, first) in [
+            (accent, [false, true, true]),
+            (backspace, [false, false, true]),
+            (letter, [false, false, false]),
+        ] {
+            let states = [(false, false), (false, true), (true, true)];
+            assert_eq!(
+                states.map(|(composing, typed_in)| goes_first(&key, composing, typed_in)),
+                first,
+                "{key:?}"
+            );
+        }
     }
 }

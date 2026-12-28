@@ -28,6 +28,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe::ring::ring` holds two blocks of `max_frames` however short they are, and its documentation says how many frames it holds in blocks shorter than 32.
 - `EditorContext::apply_settings` is no longer overtaken by a value `ParameterEdits` set before it that the host was yet to be told.
 - `Settings::from_text` reads back a parameter whose id has a `=` in it.
+- plugframe-ui: on macOS, ⌘C, ⌘X, ⌘V and ⌘A act on the editor's text field on a Korean and any other keyboard of no Latin letters, and a shortcut pressed as text is composed no longer loses that text.
+- plugframe-ui: on macOS, a text field composes the accents typed with the keyboard's own dead keys.
 - Windows: a log that several processes or formats write to stays within its size after one of them moves it aside, where the others went on filling `<name>.old.log`.
 - Windows: hot reload loads the next build after one that could not be loaded (AAX), and after the host unloaded and loaded the plugin again (VST3 and CLAP), where the new copy met a locked file of the same name.
 - AAX on Windows: the plugin no longer contains the path of the AAX SDK on the machine that built it.
