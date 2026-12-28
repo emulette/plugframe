@@ -275,7 +275,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// read-only parameter, and one listed twice do not build. None by default.
     const OVERVIEW: &'static [&'static str] = &[];
     /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
-    /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of
+    /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `my_plugin_ui`): the plugin's screen or measurement in crates of
     /// their own. None by default; other crates log only their warnings and errors.
     const LOG_CRATES: &'static [&'static str] = &[];
     /// Whether the plugin shows the host the gain its processor lowers, `Processor::gain_reduction`, in the host's gain
