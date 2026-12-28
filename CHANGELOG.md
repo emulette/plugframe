@@ -9,8 +9,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, where it started at the parameters' defaults, and one made after the user saved another default starts at that one without a restart of Pro Tools.
 - CLAP: a plugin no longer asks the host for a call while the host stops, deactivates or destroys it, which crashed REAPER as another project was opened, but once it runs again.
+- AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, or at the default the user saved last, where it started at the parameters' defaults.
+- AAX: settings pasted into an insert leave its bypass as Pro Tools shows it, where the plugin took the bypass of the insert they were copied from.
+- AAX: a value changed while Pro Tools does not run the insert is saved with the session.
+- AU and AAX: a plugin that fails to save its state gives the host an error, where the host was told that an empty state was saved.
 - VST3: the key input takes the main bus's surround layout where the track becomes surround, and goes back as it is mono or stereo again.
 - VST3: the hidden parameters that carry MIDI controllers are marked read-only too, as VST3 asks.
 - VST3: a preset's state says that it is one: a host that gives it back without saying so leaves the parameters kept out of presets as they are.

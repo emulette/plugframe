@@ -196,14 +196,15 @@ pub(crate) trait Glued {
     /// On the host's main thread: the plugin's call there it asked for since the last time, its context's host made by
     /// `host` (`Instance::main_thread_call`).
     fn main_thread_call(&self, host: &dyn Fn() -> Rc<dyn HostEdits>) -> Option<Box<dyn FnOnce()>>;
-    /// The instance's state for `kind`.
-    fn save(&self, kind: StateKind) -> Vec<u8>;
+    /// The instance's state for `kind`, with each parameter at the plain value `plain` gives for its index.
+    fn save(&self, kind: StateKind, plain: &dyn Fn(usize) -> f64) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored;
     /// As `restore`, but `None`, not logged, for bytes that are neither plugframe's state nor one the plugin adopts.
     fn restore_known(&self, bytes: &[u8], kind: StateKind) -> Option<Restored>;
-    /// Whether taking back a project's state as a preset would leave the instance's settings as they are.
-    fn matches_as_preset(&self, bytes: &[u8]) -> bool;
+    /// Whether taking back a project's state as a preset would leave the instance's settings as they are, with each
+    /// parameter at the plain value `plain` gives for its index.
+    fn matches_as_preset(&self, bytes: &[u8], plain: &dyn Fn(usize) -> f64) -> bool;
     /// The ids of the parameters that say most of the plugin.
     fn overview(&self) -> &'static [&'static str];
     /// The plugin's factory presets.
@@ -933,8 +934,8 @@ impl<P: Plugin> Glued for Glue<P> {
         self.instance.main_thread_call(host)
     }
 
-    fn save(&self, kind: StateKind) -> Vec<u8> {
-        self.instance.save(kind)
+    fn save(&self, kind: StateKind, plain: &dyn Fn(usize) -> f64) -> Vec<u8> {
+        self.instance.save_at(kind, plain)
     }
 
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored {
@@ -953,8 +954,8 @@ impl<P: Plugin> Glued for Glue<P> {
         restored
     }
 
-    fn matches_as_preset(&self, bytes: &[u8]) -> bool {
-        self.instance.matches_as_preset(bytes)
+    fn matches_as_preset(&self, bytes: &[u8], plain: &dyn Fn(usize) -> f64) -> bool {
+        self.instance.matches_as_preset_at(bytes, plain)
     }
 
     fn overview(&self) -> &'static [&'static str] {

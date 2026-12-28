@@ -1,11 +1,12 @@
 //! The last change the host made to each parameter that has yet to reach the audio it belongs to. The AAX SDK hands an
 //! insert its parameters' changes with the audio through queues of a fixed length, which leave the newest out once they
 //! are full, as they fill while the host does not render. What is kept here holds one change for each parameter however
-//! many come, so the last always arrives.
+//! many come, so the last always arrives. The host has them set already, so a state saved or compared before they
+//! arrive has them too, and leaves them for the audio.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use plugframe::{Parameter, Parameters, panics};
+use plugframe::{Parameter, Parameters, StateKind, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 
@@ -40,6 +41,12 @@ impl Pending {
             .ok()
             .map(|word| (word >> 32) as u32)
     }
+
+    /// The change, whatever its state, which stays.
+    fn look(&self) -> Option<u32> {
+        let word = self.0.load(Ordering::Acquire);
+        (word & PRESENT != 0).then_some((word >> 32) as u32)
+    }
 }
 
 /// The last change of each of an instance's parameters, by index, the host bypass's after the plugin's.
@@ -53,6 +60,51 @@ impl PendingChanges {
                 .collect(),
         )
     }
+
+    /// The index of each parameter with a change the audio has yet to take, and the plain value `parameters` will have
+    /// once it does. One of the value it has already, at the host's own precision, is none.
+    fn waiting(&self, parameters: &Parameters) -> Vec<(usize, f64)> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(index, pending)| {
+                let parameter = parameters.info(index)?;
+                let bits = pending.look()?;
+                let now = wrapper::host_plain(parameter, parameters.plain(index));
+                (bits != to_bits(parameter, now))
+                    .then(|| (index, settled(parameter, from_bits(parameter, bits))))
+            })
+            .collect()
+    }
+}
+
+/// The plain value `parameter` has once set to `value`.
+fn settled(parameter: &Parameter, value: f64) -> f64 {
+    let kept = parameter.plain(parameter.normalized(value));
+    parameter.plain(parameter.normalized(kept))
+}
+
+/// The plain value of each parameter of `plugin` by its index, the changes yet to reach the audio taken for made. They
+/// are looked at once, before the values: a change the audio takes meanwhile is in the one or the other.
+fn plain(plugin: &PfPlugin) -> impl Fn(usize) -> f64 {
+    let parameters = plugin.glued().parameters();
+    let waiting = plugin.pending_changes.waiting(parameters);
+    move |index| {
+        waiting
+            .iter()
+            .find(|&&(changed, _)| changed == index)
+            .map_or_else(|| parameters.plain(index), |&(_, value)| value)
+    }
+}
+
+/// The state of `kind` of `plugin`, with the values the changes yet to reach the audio give its parameters.
+pub(super) fn save(plugin: &PfPlugin, kind: StateKind) -> Vec<u8> {
+    plugin.glued().save(kind, &plain(plugin))
+}
+
+/// `Glued::matches_as_preset`, with the values the changes yet to reach the audio give the parameters.
+pub(super) fn matches_as_preset(plugin: &PfPlugin, state: &[u8]) -> bool {
+    plugin.glued().matches_as_preset(state, &plain(plugin))
 }
 
 /// `value` in the 32 bits an AAX host's parameter has: a step's whole number, or a continuous one's `f32`.
@@ -132,11 +184,14 @@ pub(super) unsafe extern "C" fn plugframe_take_change(
 
 #[cfg(test)]
 mod tests {
-    use plugframe::{Plugin, PluginError, Range, Setup};
+    use plugframe::{Plugin, PluginError, Range, Setup, state};
 
     use super::*;
     use crate::abi::plugin::tests::Passing;
-    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free};
+    use crate::abi::plugin::{
+        PF_KIND_EFFECT, new, plugframe_bytes_free, plugframe_free, plugframe_matches_as_preset,
+        plugframe_save,
+    };
 
     const RANGE: u32 = 0;
     const COUNT: u32 = 1;
@@ -168,6 +223,7 @@ mod tests {
                 0.0,
             ),
         ];
+        const STATE_VERSION: u32 = 1;
         type Processor = Passing;
 
         fn new() -> Self {
@@ -180,6 +236,10 @@ mod tests {
             _parameters: &Parameters,
         ) -> Result<Passing, PluginError> {
             Ok(Passing)
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            b"its own".to_vec()
         }
     }
 
@@ -240,5 +300,58 @@ mod tests {
                 assert_eq!(take(COUNT, 0), Some(f64::from(step)));
             }
         });
+    }
+
+    #[test]
+    fn a_state_saved_before_the_audio_runs_has_the_host_s_changes_and_leaves_them() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before, and the
+        // state's bytes after their last use.
+        unsafe {
+            let plugin = new::<Ranged>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let save = || {
+                let bytes = plugframe_save(plugin, false);
+                let state = std::slice::from_raw_parts(bytes.data, bytes.len).to_vec();
+                plugframe_bytes_free(bytes);
+                state
+            };
+            let matches =
+                |state: &[u8]| plugframe_matches_as_preset(plugin, state.as_ptr(), state.len());
+            let parameters = (*plugin).glued().parameters();
+            // A value no `f32` holds, which the host gives back as one: it stays.
+            parameters.set_plain(RANGE as usize, 0.1);
+            let before = save();
+            plugframe_keep_change(plugin, RANGE, f64::from(0.1_f32), 0);
+            assert_eq!(save(), before);
+
+            plugframe_keep_change(plugin, RANGE, 24.0, 1);
+            plugframe_keep_change(plugin, COUNT, 7.0, 1);
+            plugframe_keep_change(plugin, BYPASS, 1.0, 1);
+            let after = save();
+            let saved = state::decode(&after).expect("a state");
+            let value = |index: u32| {
+                let id = parameters.info(index as usize).expect("a parameter").id();
+                let values = saved.values().iter();
+                values
+                    .clone()
+                    .find(|(named, _)| named == id)
+                    .map(|&(_, value)| value)
+            };
+            assert_eq!(
+                [RANGE, COUNT, BYPASS].map(value),
+                [Some(24.0), Some(7.0), Some(1.0)]
+            );
+            assert_eq!(
+                (saved.plugin(), saved.plugin_version()),
+                (&b"its own"[..], 1)
+            );
+            assert!(matches(&after) && !matches(&before));
+
+            // Neither took them: the audio is yet to.
+            assert_eq!(parameters.plain(COUNT as usize), 0.0);
+            let mut value = 0.0;
+            assert!(plugframe_take_change(plugin, RANGE, 1, &raw mut value));
+            assert_eq!(value, 24.0);
+            plugframe_free(plugin);
+        }
     }
 }

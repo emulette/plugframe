@@ -119,12 +119,15 @@ pub(crate) fn kept(
 /// state holds an id of at most 65,535 bytes, which a plugin's build checks, and at most 4 GiB less a byte of the
 /// plugin's own: a parameter of a longer id, or longer bytes, are logged and left out.
 pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8> {
-    encode_versioned(parameters, plugin, 0, kind)
+    let plain = |index| parameters.plain(index);
+    encode_versioned(parameters, plain, plugin, 0, kind)
 }
 
-/// The state of `kind` of `parameters` and the plugin's own `plugin` bytes, of version `plugin_version`.
+/// The state of `kind` of `parameters`, each at the plain value `plain` gives for its index, and the plugin's own
+/// `plugin` bytes, of version `plugin_version`.
 pub(crate) fn encode_versioned(
     parameters: &Parameters,
+    plain: impl Fn(usize) -> f64,
     plugin: &[u8],
     plugin_version: u32,
     kind: StateKind,
@@ -156,7 +159,7 @@ pub(crate) fn encode_versioned(
         let id = parameter.id.as_bytes();
         bytes.extend_from_slice(&(id.len() as u16).to_le_bytes());
         bytes.extend_from_slice(id);
-        bytes.extend_from_slice(&parameters.plain(index).to_le_bytes());
+        bytes.extend_from_slice(&plain(index).to_le_bytes());
     }
     if version > UNVERSIONED {
         bytes.extend_from_slice(&plugin_version.to_le_bytes());
@@ -233,10 +236,20 @@ pub fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>, StateError> {
 
 /// Whether `apply` would leave `parameters` as they are.
 pub fn matches(saved: &Saved, parameters: &Parameters, kind: StateKind) -> bool {
+    matches_at(saved, parameters, |index| parameters.plain(index), kind)
+}
+
+/// Whether `apply` would leave `parameters` at the plain value `plain` gives for each one's index.
+pub(crate) fn matches_at(
+    saved: &Saved,
+    parameters: &Parameters,
+    plain: impl Fn(usize) -> f64,
+    kind: StateKind,
+) -> bool {
     let values = parameters.values_by_index(&saved.values);
     kept(parameters, kind).all(|(index, parameter)| {
         let value = values[index].unwrap_or(parameter.default);
-        parameter.plain(parameter.normalized(value)) == parameters.plain(index)
+        parameter.plain(parameter.normalized(value)) == plain(index)
     })
 }
 
@@ -348,6 +361,7 @@ mod tests {
         assert_eq!(unversioned[4..6], UNVERSIONED.to_le_bytes());
         let saved = decode(&encode_versioned(
             &parameters,
+            |index| parameters.plain(index),
             b"own",
             3,
             StateKind::Project,

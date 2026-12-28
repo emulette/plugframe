@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <thread>
@@ -336,40 +337,47 @@ bool OnTimerThread()
 	return std::this_thread::get_id() == timerThread;
 }
 
-/// The state of plugin, as a project's.
+/// The host's master bypass, which it automates where automatable.
+AAX_IParameter* MakeBypass(bool automatable)
+{
+	AAX_IParameter* const bypass = new AAX_CParameter<bool>(
+		cDefaultMasterBypassID, AAX_CString("Master Bypass"), false, AAX_CBinaryTaperDelegate<bool>(),
+		AAX_CBinaryDisplayDelegate<bool>("Off", "On"), automatable);
+	// A switch, which Pro Tools automates in steps: left continuous, its automation ramps between breakpoints and
+	// bypasses from the first value above off.
+	bypass->SetNumberOfSteps(2);
+	bypass->SetType(AAX_eParameterType_Discrete);
+	return bypass;
+}
+
+/// The state of plugin, as a project's; empty, which no state is, where the plugin could not save it.
 std::vector<uint8_t> StateOf(const PfPlugin* plugin)
 {
 	const PfBytes bytes = plugframe_save(plugin, false);
+	if (!bytes.data)
+		return {};
 	std::vector<uint8_t> state(bytes.data, bytes.data + bytes.len);
 	plugframe_bytes_free(bytes);
 	return state;
 }
 
-/// The states Pro Tools took from new instances: the first of each kind it makes gives its "factory default", which it
-/// sets on every one it makes until it quits.
-class FactoryDefaults
+/// What follows the state in the first chunk of a new instance at the values the plugin starts at. Pro Tools keeps that
+/// chunk as its "factory default" and sets it on every instance it makes until it quits: marked, it stands for the
+/// values the plugin starts at then, whatever it holds. Reading a state leaves out what follows it, so a plugframe that
+/// does not know the mark takes the chunk for the state alone. The bytes are random ones, which no state ends in.
+constexpr std::array<uint8_t, 16> cPF_StartMark{ 0x9e, 0x1c, 0xd3, 0x47, 0xf8, 0x60, 0xab, 0x25,
+	                                             0x72, 0xe9, 0x0b, 0xc4, 0x5d, 0x96, 0x3f, 0x81 };
+
+/// How far a continuous parameter's normalized value may be from the one the plugin starts at and be it, given back by
+/// the host: past what a float loses in any usual range, and less than a hand moves a control.
+constexpr double cPF_SameValue = 1e-4;
+
+/// Whether the size bytes of plugframe's chunk at data end in cPF_StartMark.
+bool HasStartMark(const uint8_t* data, size_t size)
 {
-public:
-	void Add(const std::vector<uint8_t>& state)
-	{
-		const std::lock_guard<std::mutex> held(mLock);
-		if (std::find(mStates.begin(), mStates.end(), state) == mStates.end())
-			mStates.push_back(state);
-	}
-
-	bool Has(const void* data, size_t size) const
-	{
-		const std::lock_guard<std::mutex> held(mLock);
-		return std::any_of(mStates.begin(), mStates.end(), [data, size](const std::vector<uint8_t>& state)
-		                   { return state.size() == size && std::memcmp(state.data(), data, size) == 0; });
-	}
-
-private:
-	std::vector<std::vector<uint8_t>> mStates;
-	mutable std::mutex mLock;
-};
-
-FactoryDefaults gFactoryDefaults;
+	return size >= cPF_StartMark.size() &&
+	       std::memcmp(data + (size - cPF_StartMark.size()), cPF_StartMark.data(), cPF_StartMark.size()) == 0;
+}
 
 /// The group of instances the host runs as one that controller's is in, as a multi-mono insert's are; 0 for none, or in
 /// a host that does not tell.
@@ -433,6 +441,8 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	}
 	mHostSet = std::vector<std::atomic<bool>>(mIds.size());
 	mStart = StateOf(mPlugin);
+	for (uint32_t index = 0; index < count; index++)
+		mStartValues.push_back(plugframe_parameter_normalized(mPlugin, index));
 	PfCurve curve{};
 	for (const auto& [aax, kind] : cCurveKinds)
 		mCurves = mCurves || plugframe_curve(mPlugin, kind, &curve);
@@ -596,8 +606,8 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		stemsRead = Controller()->GetOutputStemFormat(&outputStem);
 	const uint32_t inputLayout = plugframe_aax_layout(static_cast<uint32_t>(inputStem), mInputOrder.data());
 	const uint32_t outputLayout = plugframe_aax_layout(static_cast<uint32_t>(outputStem), mOutputOrder.data());
-	const bool canBypass = PF_AAX_CanBypass(inputLayout, outputLayout);
-	if (!canBypass)
+	mCanBypass = PF_AAX_CanBypass(inputLayout, outputLayout);
+	if (!mCanBypass)
 		plugframe_refuse_bypass(mPlugin);
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
@@ -612,14 +622,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	}
 	// Where the host bypasses none of the version's layouts, the parameter does nothing: it is there for the sessions
 	// whose chunks and automation name it.
-	AAX_IParameter* bypass = new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"), false,
-	                                                  AAX_CBinaryTaperDelegate<bool>(),
-	                                                  AAX_CBinaryDisplayDelegate<bool>("Off", "On"), canBypass);
-	// A switch, which Pro Tools automates in steps: left continuous, its automation ramps between breakpoints and
-	// bypasses from the first value above off.
-	bypass->SetNumberOfSteps(2);
-	bypass->SetType(AAX_eParameterType_Discrete);
-	mParameterManager.AddParameter(bypass);
+	mParameterManager.AddParameter(MakeBypass(mCanBypass));
 	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
 	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
 
@@ -672,10 +675,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 			const AAX_IParameter* const parameter =
 				mIds[index].empty() ? nullptr : mParameterManager.GetParameterByID(mIds[index].c_str());
 			if (parameter && parameter->Automatable())
-			{
-				AddSynchronizedParameter(*parameter);
-				mSynchronized[index] = true;
-			}
+				Synchronize(index, *parameter);
 		}
 	}
 	plugframe_host_connected(mPlugin);
@@ -717,6 +717,12 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		TellNoiseFloor();
 	}
 	return AAX_SUCCESS;
+}
+
+void PF_AAX_Parameters::Synchronize(size_t index, const AAX_IParameter& parameter)
+{
+	AddSynchronizedParameter(parameter);
+	mSynchronized[index] = true;
 }
 
 void PF_AAX_Parameters::PushValues()
@@ -780,6 +786,12 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	// The host's count of changes, which it draws the curves again by, went up before the curves had the value.
 	if (mCurves && index >= 0)
 		mCurveChanges.fetch_add(1, std::memory_order_release);
+	// The host processor reads the values as they are, not with a buffer; a bypass refused stays off.
+	if (bypass && (mRendersClips || !mCanBypass))
+	{
+		plugframe_set_bypass(mPlugin, HostBypasses());
+		return result;
+	}
 	// Publishing here would change the preceding audio before RenderAudio receives the switch.
 	if (bypass || (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] &&
 	               !mRendersClips))
@@ -812,15 +824,74 @@ AAX_Result PF_AAX_Parameters::GenerateCoefficients()
 	return AAX_CMonolithicParameters::GenerateCoefficients();
 }
 
+void PF_AAX_Parameters::TakeChange(size_t index, int64_t state)
+{
+	double value = 0;
+	if (plugframe_take_change(mPlugin, static_cast<uint32_t>(index), state, &value))
+		SetWithAudio(index, value);
+}
+
+void PF_AAX_Parameters::TakeChanges(int64_t state)
+{
+	for (size_t index = 0; index < mSynchronized.size(); index++)
+	{
+		if (mSynchronized[index])
+			TakeChange(index, state);
+	}
+	TakeChange(mIds.size(), state);
+}
+
+bool PF_AAX_Parameters::HostBypasses() const
+{
+	const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(cDefaultMasterBypassID);
+	bool bypassed = false;
+	return parameter && parameter->GetValueAsBool(&bypassed) && bypassed;
+}
+
+void PF_AAX_Parameters::SettleBypass(bool session)
+{
+	const auto index = static_cast<uint32_t>(mIds.size());
+	const bool hosts = HostBypasses();
+	const bool bypassed = hosts || (session && plugframe_parameter_value(mPlugin, index) != 0.0);
+	plugframe_set_bypass(mPlugin, bypassed);
+	plugframe_set_curve_parameter(mPlugin, index, bypassed ? 1.0 : 0.0);
+	if (bypassed && !hosts)
+		SetParameterNormalizedValue(cDefaultMasterBypassID, 1.0);
+}
+
+bool PF_AAX_Parameters::AtStart() const
+{
+	if (mStart.empty() || HostBypasses())
+		return false;
+	for (size_t index = 0; index < mIds.size(); index++)
+	{
+		// What the host has yet to set is where the plugin starts, whatever its parameter was made at.
+		if (!mHostSet[index].load(std::memory_order_relaxed))
+			continue;
+		const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(mIds[index].c_str());
+		if (!parameter)
+			continue;
+		const auto number = static_cast<uint32_t>(index);
+		const double start = mStartValues[index];
+		const bool same = plugframe_parameter_info(mPlugin, number).steps > 0
+		                      ? PlainOf(*parameter) == plugframe_parameter_to_plain(mPlugin, number, start)
+		                      : std::abs(parameter->GetNormalizedValue() - start) <= cPF_SameValue;
+		if (!same)
+			return false;
+	}
+	return true;
+}
+
 void PF_AAX_Parameters::SetWithAudio(size_t index, double value)
 {
+	// The host processor's clips have the last values already, which one that comes with a buffer may be older than.
+	if (mRendersClips)
+		return;
 	if (index == mIds.size())
 	{
 		plugframe_set_bypass(mPlugin, value != 0.0);
 		return;
 	}
-	if (mRendersClips)
-		return;
 	const auto parameter = static_cast<uint32_t>(index);
 	// Keep the editor's exact value when the host echoes it at its own precision, a continuous parameter's float. A step
 	// comes whole, and a float would take it for its neighbour past 2^24.
@@ -897,17 +968,14 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		if (plugframe_switch_offline(mPlugin, offline) && mTellsLatency)
 			TellLatency();
 	}
-	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
-	// a session's chunks do: the word is for the next chunk of plugframe's alone.
+	// The chunks a .tfx preset or a session gives come next. Pasted settings, a duplicated track and an undo come without
+	// a word: the word is for the next chunk of plugframe's alone.
 	// A .tfx preset without plugframe's chunk, as one saved before the plugin was plugframe's, leaves the word unused: a
-	// session opening afterwards is no preset.
+	// session opening afterwards is no preset, nor is a preset opened after such a session the session's.
 	if (inNotificationType == AAX_eNotificationEvent_PresetOpened)
-		mPresetOpened = true;
+		mNextChunk = ChunkFrom::Preset;
 	else if (inNotificationType == AAX_eNotificationEvent_SessionBeingOpened)
-	{
-		mPresetOpened = false;
-		mNew = false;
-	}
+		mNextChunk = ChunkFrom::Session;
 	return AAX_CMonolithicParameters::NotificationReceived(inNotificationType, inNotificationData,
 	                                                       inNotificationDataSize);
 }
@@ -927,19 +995,7 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	}
 	// The SDK drops the newest of the changes that gather past its queues' lengths while the host does not render, which
 	// would leave a parameter at an older one. The last of each, kept apart, is this buffer's once its state is.
-	const int64_t state = *ioRenderInfo->mCurrentStateNum;
-	const auto setLast = [this, state](size_t index)
-	{
-		double value = 0;
-		if (plugframe_take_change(mPlugin, static_cast<uint32_t>(index), state, &value))
-			SetWithAudio(index, value);
-	};
-	for (size_t index = 0; index < mSynchronized.size(); index++)
-	{
-		if (mSynchronized[index])
-			setLast(index);
-	}
-	setLast(mIds.size());
+	TakeChanges(*ioRenderInfo->mCurrentStateNum);
 	PfTransport transport{};
 	// The node's transport tells the block's position, but has no version: only the methods of the first version of the
 	// transport's interface, those up to GetCurrentTicksPerBeat, may be asked of it, as a call of a later one is
@@ -1189,10 +1245,13 @@ AAX_Result PF_AAX_Parameters::GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize
 	if (oSize == nullptr)
 		return AAX_ERROR_NULL_ARGUMENT;
 	std::vector<uint8_t> state = StateOf(mPlugin);
+	if (!state.empty() && mNew && AtStart())
+		state.insert(state.end(), cPF_StartMark.begin(), cPF_StartMark.end());
 	const std::lock_guard<std::mutex> held(mStateChunkLock);
 	mStateChunk = std::move(state);
 	*oSize = static_cast<uint32_t>(mStateChunk.size());
-	return AAX_SUCCESS;
+	// Told of the failure, the host saves no empty chunk, which would come back as every parameter at its default.
+	return mStateChunk.empty() ? AAX_ERROR_INCORRECT_CHUNK_SIZE : AAX_SUCCESS;
 }
 
 AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* oChunk) const
@@ -1206,14 +1265,14 @@ AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* o
 	// GetChunkSize's chunk where it differs: this one may not fit in it. The plugin sets the size where the host gives
 	// none.
 	const int32_t size = static_cast<int32_t>(mStateChunk.size());
-	if (oChunk->fSize != 0 && oChunk->fSize != size)
+	if (mStateChunk.empty() || (oChunk->fSize != 0 && oChunk->fSize != size))
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	oChunk->fSize = size;
 	oChunk->fVersion = cPF_ChunkVersion;
 	oChunk->fChunkID = iChunkID;
 	std::memcpy(oChunk->fData, mStateChunk.data(), mStateChunk.size());
-	if (mNew)
-		gFactoryDefaults.Add(mStateChunk);
+	// The next one may be a session's or a copy's, whose values are its own.
+	mNew = false;
 	return AAX_SUCCESS;
 }
 
@@ -1229,26 +1288,40 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 	const auto refused = [&] {
 		return own ? AAX_ERROR_INCORRECT_CHUNK_SIZE : AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
 	};
+	const auto* data = reinterpret_cast<const uint8_t*>(iChunk->fData);
+	const bool start =
+		own && iChunk->fSize >= 0 && !mStart.empty() && HasStartMark(data, static_cast<size_t>(iChunk->fSize));
+	// The factory default comes before the settings a session holds, which the session's word stays for.
+	const bool word = !start || mNextChunk != ChunkFrom::Session;
+	const ChunkFrom from = word ? mNextChunk : ChunkFrom::Unsaid;
+	if (own && word)
+		mNextChunk = ChunkFrom::Unsaid;
 	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
-	const bool preset = own ? std::exchange(mPresetOpened, false) : mPresetOpened;
+	const bool preset = from == ChunkFrom::Preset;
 	if (iChunk->fSize < 0)
 		return refused();
-	const auto* data = reinterpret_cast<const uint8_t*>(iChunk->fData);
 	auto size = static_cast<size_t>(iChunk->fSize);
-	// A new instance given the factory default starts where the plugin does now, as the user may have saved another
-	// default since the host took it. The host then has a state to take that is not the one it gave.
-	if (own && mNew.exchange(false) && gFactoryDefaults.Has(data, size) && !mStart.empty())
+	if (own)
+		mNew = false;
+	// An instance given the factory default starts where the plugin does now, as the user may have saved another default
+	// since the host took it. The host then has a state to take that is not the one it gave.
+	if (start)
 	{
 		data = mStart.data();
 		size = mStart.size();
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
 	}
+	// What the host changed before comes before the chunk, whose values take its place; what a preset leaves out stays.
+	TakeChanges(mNextState);
 	const uint32_t restored = plugframe_restore(mPlugin, data, size, preset);
 	if (restored == PF_RESTORED_NOTHING)
 		return refused();
-	mPresetOpened = false;
+	if (!own)
+		mNextChunk = ChunkFrom::Unsaid;
 	// The state's values, as plugframe took them, are the host's too, though the plugin did not take back its own part.
 	PushValues();
+	if (!preset)
+		SettleBypass(from == ChunkFrom::Session);
 	if (mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
 	return restored == PF_RESTORED_ALL ? AAX_SUCCESS : AAX_ERROR_INCORRECT_CHUNK_SIZE;
@@ -1268,8 +1341,15 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 		*oIsEqual = false;
 		return AAX_SUCCESS;
 	}
-	*oIsEqual = plugframe_matches_as_preset(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
-	                                        static_cast<size_t>(iChunkP->fSize));
+	const auto* data = reinterpret_cast<const uint8_t*>(iChunkP->fData);
+	auto size = static_cast<size_t>(iChunkP->fSize);
+	// The factory default is what setting it gives.
+	if (HasStartMark(data, size) && !mStart.empty())
+	{
+		data = mStart.data();
+		size = mStart.size();
+	}
+	*oIsEqual = plugframe_matches_as_preset(mPlugin, data, size);
 	return AAX_SUCCESS;
 }
 
@@ -1308,6 +1388,8 @@ AAX_Result PF_AAX_Parameters::SetCustomData(AAX_CTypeID iDataBlockID, uint32_t i
 	}
 	if (iDataBlockID != cPF_HostRendersDataID)
 		return AAX_CMonolithicParameters::SetCustomData(iDataBlockID, inDataSize, iData);
+	// The algorithm, which would take what the host changed with its next buffer, may never run.
+	TakeChanges(mNextState);
 	mRendersClips.store(true, std::memory_order_release);
 	return AAX_SUCCESS;
 }

@@ -1390,7 +1390,7 @@ pub(super) unsafe extern "C" fn plugframe_save(plugin: *const PfPlugin, preset: 
     };
     panics::caught(empty, || {
         // SAFETY: the caller passes a live instance.
-        let bytes = unsafe { glued(plugin) }.save(kind(preset));
+        let bytes = super::changes::save(unsafe { &*plugin }, kind(preset));
         let bytes = Box::into_raw(bytes.into_boxed_slice());
         PfBytes {
             data: bytes.cast(),
@@ -1503,7 +1503,7 @@ pub(super) unsafe extern "C" fn plugframe_matches_as_preset(
         // SAFETY: the caller passes `len` readable bytes.
         let bytes = unsafe { slice::from_raw_parts(data, len) };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.matches_as_preset(bytes)
+        super::changes::matches_as_preset(unsafe { &*plugin }, bytes)
     })
 }
 

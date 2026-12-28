@@ -689,8 +689,14 @@ impl<P: Plugin> Instance<P> {
 
     /// The state to save for `kind`.
     pub fn save(&self, kind: StateKind) -> Vec<u8> {
+        self.save_at(kind, |index| self.parameters.plain(index))
+    }
+
+    /// The state to save for `kind`, with each parameter at the plain value `plain` gives for its index.
+    pub fn save_at(&self, kind: StateKind, plain: impl Fn(usize) -> f64) -> Vec<u8> {
         state::encode_versioned(
             &self.parameters,
+            plain,
             &self.plugin.save(kind),
             P::STATE_VERSION,
             kind,
@@ -825,8 +831,13 @@ impl<P: Plugin> Instance<P> {
     /// as they are, as Pro Tools' Compare asks of a .tfx preset, which holds a project's state: the parameters presets
     /// hold, and the plugin's own state as the project's it is. Not for a state plugframe did not save.
     pub fn matches_as_preset(&self, bytes: &[u8]) -> bool {
+        self.matches_as_preset_at(bytes, |index| self.parameters.plain(index))
+    }
+
+    /// `matches_as_preset`, with each parameter at the plain value `plain` gives for its index.
+    pub fn matches_as_preset_at(&self, bytes: &[u8], plain: impl Fn(usize) -> f64) -> bool {
         state::decode(bytes).is_ok_and(|saved| {
-            state::matches(&saved, &self.parameters, StateKind::Preset)
+            state::matches_at(&saved, &self.parameters, plain, StateKind::Preset)
                 && self
                     .plugin_bytes(&saved, StateKind::Project)
                     .is_ok_and(|plugin| self.plugin.state_matches(&plugin, StateKind::Project))

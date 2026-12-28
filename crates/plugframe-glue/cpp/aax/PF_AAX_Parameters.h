@@ -91,7 +91,21 @@ public:
 	/// A parameter's name and short name, the short name empty where there is none of its own.
 	using Names = std::pair<std::string, std::string>;
 
+protected:
+	/// Has parameter, the plugin's at index, reach the processing with the audio its changes belong to.
+	void Synchronize(size_t index, const AAX_IParameter& parameter);
+
 private:
+	/// Where the host said the next chunk of plugframe's comes from.
+	enum class ChunkFrom
+	{
+		/// Not said, as of pasted settings.
+		Unsaid,
+		Session,
+		/// A .tfx preset.
+		Preset,
+	};
+
 	/// The editor's edits, which go to the host as a control surface's do.
 	static void Begin(void* context, uint32_t index);
 	static void Perform(void* context, uint32_t index, double normalized);
@@ -109,9 +123,21 @@ private:
 	int IndexOf(AAX_CParamID id) const;
 	/// What the host calls the parameter at index: the master bypass past the plugin's.
 	AAX_CParamID IdOf(uint32_t index) const;
-	/// On the audio thread: sets the parameter at index, the master bypass past the plugin's, to the plain value the
-	/// host gave it with this buffer.
+	/// Sets the parameter at index, the master bypass past the plugin's, to the plain value the host gave it with this
+	/// buffer; nothing where the host processor renders.
 	void SetWithAudio(size_t index, double value);
+	/// Sets the parameter at index, as SetWithAudio, to the last change kept for it, where that is of state or before.
+	void TakeChange(size_t index, int64_t state);
+	/// TakeChange of every parameter whose changes are kept.
+	void TakeChanges(int64_t state);
+	/// Whether the host's master bypass is on, as the host set it last.
+	bool HostBypasses() const;
+	/// After a project's state set the plugin's bypass: has it as the host's again. The host keeps its bypass apart from
+	/// the chunks and sets it by itself, before or after them, so a chunk of pasted settings says nothing of it. A
+	/// session's may turn it on, and the host's with it.
+	void SettleBypass(bool session);
+	/// Whether the host has every parameter at the value the plugin starts at, and the bypass off.
+	bool AtStart() const;
 	/// Sets each host parameter to the Rust instance's value.
 	void PushValues();
 	/// Gives the plugin the MIDI the host sent the block on input, a system exclusive message once whole.
@@ -138,9 +164,12 @@ private:
 	std::vector<std::string> mIds;
 	/// Whether the host has set each parameter, by index: atomic, as the SDK does not say which thread asks for a default.
 	std::vector<std::atomic<bool>> mHostSet;
-	/// The state the plugin starts at, and whether the instance is still in it as the host makes it: until the host sets
-	/// a chunk of plugframe's, opens a session with it or lets the timer run.
+	/// The state the plugin starts at, empty where it could not save it, and each parameter's normalized value there, by
+	/// index.
 	std::vector<uint8_t> mStart;
+	std::vector<double> mStartValues;
+	/// Whether the host is still making the instance: until it takes or sets a chunk of plugframe's or lets the timer
+	/// run. A chunk taken later is a session's or a copy's.
 	mutable std::atomic<bool> mNew{ true };
 	/// Each of the plugin's parameters' names as its host's parameter has them, by index, and the lock its renaming and
 	/// the host's reading of the names hold: recursive, as a rename tells Pro Tools, which may read the name as it is
@@ -151,7 +180,9 @@ private:
 	std::array<bool, kSynchronizedParameterQueueSize - 1> mSynchronized{};
 	/// The number the SDK gives the next state it generates, which the changes until then belong to: it counts them from
 	/// 0 and keeps the count to itself.
-	int64_t mNextState = 0;
+	std::atomic<int64_t> mNextState{ 0 };
+	/// Whether the host bypasses the version: not where its output has fewer channels than its input.
+	bool mCanBypass = true;
 	/// The input and output stems' channels, which differ for a pair's version.
 	uint32_t mInputChannels;
 	uint32_t mOutputChannels;
@@ -192,8 +223,7 @@ private:
 	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets
 	/// up any processing.
 	bool mAnalysis = false;
-	/// The host said the next chunk of plugframe's it sets comes from a .tfx preset.
-	bool mPresetOpened = false;
+	ChunkFrom mNextChunk = ChunkFrom::Unsaid;
 	/// The instance renders clips through the host processor, which sets the processing up for each and aligns it by
 	/// the latency itself: the analysis AudioSuite plugin's from the start, and a processing AudioSuite plugin's from
 	/// the first clip its host processor renders. Until then a processing AudioSuite plugin's instance processes as an

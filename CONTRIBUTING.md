@@ -39,8 +39,8 @@ that do not run on every push:
 - **Packaged crates**, when you change a manifest or what a package includes:
   `python3 release-tests/package-consumer/run.py` (`python` on Windows) builds the templates from the packaged crates
   alone and checks their bundles. The Release workflow runs it before publishing.
-- **AAX switches**, when changing parameter conversion. After building the Probe and Probe Wide AAX bundles on
-  macOS, compare the SDK controls with the processor between switch positions.
+- **AAX parameters**, when changing the AAX glue: how it converts, starts, saves and compares parameters, and its
+  bypass. After building the Probe and Probe Wide AAX bundles on macOS, this runs the glue's parameters without a host.
 
   ```sh
   for package in plugframe-probe plugframe-probe-wide; do
