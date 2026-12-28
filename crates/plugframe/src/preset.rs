@@ -165,11 +165,12 @@ impl Settings {
     }
 
     /// The settings of `text` as `to_text` writes it, `-inf` for −∞; a line that is not `<id> = <number>` is left out.
+    /// An id may have a `=` in it: the number is what follows the line's last.
     pub fn from_text(text: &str) -> Self {
         let values = text
             .lines()
             .filter_map(|line| {
-                let (id, value) = line.split_once('=')?;
+                let (id, value) = line.rsplit_once('=')?;
                 let value: f64 = value.trim().parse().ok()?;
                 (value.is_finite() || value == f64::NEG_INFINITY)
                     .then(|| (id.trim().to_owned(), value))
@@ -500,6 +501,8 @@ mod tests {
         let silent = Settings::from_values([("gain", f64::NEG_INFINITY)]);
         assert_eq!(silent.to_text(), "gain = -inf\n");
         assert_eq!(Settings::from_text(&silent.to_text()), silent);
+        let equals = Settings::from_values([("a=b", 1.5), ("c = d", -2.0)]);
+        assert_eq!(Settings::from_text(&equals.to_text()), equals);
         assert_eq!(
             Settings::from_text("gain = inf\ngain = NaN\n"),
             Settings::default()
