@@ -21,6 +21,7 @@
 
 mod keyboard;
 mod level_meter;
+mod open_edits;
 mod xy_pad;
 
 use egui::{
@@ -34,6 +35,7 @@ use crate::menu::Item;
 
 pub use keyboard::{KeyPlayed, Keyboard, KeyboardResponse};
 pub use level_meter::LevelMeter;
+pub(crate) use open_edits::{DrawnEdit, OpenEdits, ending_edits};
 pub use xy_pad::xy_pad;
 
 /// The least share of a slider that a search for the next value goes on by, so that it ends soon.
@@ -301,6 +303,11 @@ fn along_taper<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, index: usize) -> R
             context.end(index);
             grip.edits = false;
         }
+        frame.drew_edit(DrawnEdit {
+            id,
+            indices: vec![index],
+            is_open: grip.edits,
+        });
     } else if response.changed() {
         let current = context.normalized(index);
         context.begin(index);

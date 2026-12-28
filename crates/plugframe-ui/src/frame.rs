@@ -16,6 +16,7 @@ use crate::menu::Item;
 use crate::platform::menu;
 use crate::scaling::{self, Scaling};
 use crate::waker::Waker;
+use crate::widgets::{DrawnEdit, ending_edits};
 #[cfg(not(target_os = "linux"))]
 use crate::window::Content;
 use crate::window::Update;
@@ -246,6 +247,8 @@ pub struct Frame<'a, S> {
     shortcuts: Vec<KeyboardShortcut>,
     /// In a cell, as the widgets that take the frame shared tell theirs too.
     controls: RefCell<Vec<Control>>,
+    /// The drags of the parameters' widgets it drew, for the window's `OpenEdits`; in a cell as the controls are.
+    drawn_edits: RefCell<Vec<DrawnEdit>>,
     waker: Waker,
     raw_keys: &'a [RawKey],
     dragged_files: Vec<PathBuf>,
@@ -377,6 +380,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             keys: false,
             shortcuts: Vec::new(),
             controls: RefCell::new(Vec::new()),
+            drawn_edits: RefCell::new(Vec::new()),
             waker: Waker::new(),
             raw_keys: &[],
             dragged_files: Vec::new(),
@@ -619,7 +623,7 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.windows.push(AskedWindow {
             title: title.into(),
             size,
-            update: Box::new(update),
+            update: Box::new(ending_edits(update)),
         });
     }
 
@@ -655,7 +659,7 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.popup = Some(AskedPopup {
             anchor,
             size,
-            update: Box::new(update),
+            update: Box::new(ending_edits(update)),
         });
     }
 
@@ -961,6 +965,16 @@ impl<'a, S: 'static> Frame<'a, S> {
             || ui.input(|input| input.pointer.any_down())
             || ui.stack().contained_in(UiKind::ScrollArea);
         if taken { Vec2::ZERO } else { self.wheel }
+    }
+
+    /// Tells the window of a parameter's widget drawn while the user drags it, or as the drag ended.
+    pub(crate) fn drew_edit(&self, edit: DrawnEdit) {
+        self.drawn_edits.borrow_mut().push(edit);
+    }
+
+    /// What the frame's widgets told with `drew_edit`, taken from it.
+    pub(crate) fn take_drawn_edits(&self) -> Vec<DrawnEdit> {
+        self.drawn_edits.take()
     }
 
     /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.

@@ -6,7 +6,7 @@ use egui::{
 };
 use plugframe::{Param, Parameter};
 
-use super::{Grip, NOTCH, nothing, off_its_value, text, turned};
+use super::{DrawnEdit, Grip, NOTCH, nothing, off_its_value, text, turned};
 use crate::frame::Frame;
 
 /// The dot's radius, in points: as large as the handle of egui's slider at its usual size.
@@ -138,6 +138,14 @@ pub fn xy_pad<S: 'static>(
     }
     if is_new != [false; 2] {
         response.mark_changed();
+    }
+    if dragged {
+        let moving = [0, 1].into_iter().filter(|&axis| moves[axis]);
+        frame.drew_edit(DrawnEdit {
+            id,
+            indices: moving.map(|axis| indices[axis]).collect(),
+            is_open: !ends,
+        });
     }
     grip.keep(&egui, id);
 

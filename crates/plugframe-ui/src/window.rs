@@ -74,6 +74,7 @@ use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
 use crate::waker::{Connection, Waker};
+use crate::widgets::OpenEdits;
 use crate::windowing::{Host, TimerHandle, Window, WindowContext, WindowHandler};
 
 #[cfg(any(windows, test))]
@@ -478,6 +479,9 @@ struct EditorWindow<S> {
     beside: Besides,
     /// What the editor's window knows of its size between frames; a window beside it keeps its own size.
     sizing: Rc<Sizing>,
+    /// The drags open on the editor's own widgets, which end with the window; a window beside it and a popup have
+    /// theirs in their update.
+    open_edits: OpenEdits,
     /// The popups this window opened, and those under them; none for a popup, whose popups are its group's.
     popups: Option<Rc<Group>>,
     /// How many frames the editor had drawn as this window, beside it, last drew.
@@ -630,6 +634,7 @@ impl<S: 'static> EditorWindow<S> {
             kind,
             beside,
             sizing,
+            open_edits: OpenEdits::default(),
             popups,
             followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
@@ -883,7 +888,10 @@ impl<S: 'static> EditorWindow<S> {
                 if let Some(state) = content.state.as_mut() {
                     match beside_update.as_mut() {
                         Some(update) => update(ui, state, &mut frame),
-                        None => (content.update)(ui, state, &mut frame),
+                        None => {
+                            (content.update)(ui, state, &mut frame);
+                            self.open_edits.follow(ui.ctx(), &frame);
+                        }
                     }
                 }
                 if self.is_editor() {
