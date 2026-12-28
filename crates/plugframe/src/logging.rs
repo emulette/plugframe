@@ -13,8 +13,6 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -140,23 +138,89 @@ fn append(folder: &Path, file_name: &str, old_file_name: &str) -> Option<File> {
 
 /// Whether `file` is the file at `path` and not over `MAX_BYTES`.
 fn current(file: &File, path: &Path) -> bool {
-    match (file.metadata(), fs::metadata(path)) {
-        (Ok(own), Ok(at_path)) => same_file(&own, &at_path) && at_path.len() <= MAX_BYTES,
-        _ => false,
+    fs::metadata(path).is_ok_and(|at_path| at_path.len() <= MAX_BYTES)
+        && matches!(
+            (identity::of(file), identity::at(path)),
+            (Ok(own), Ok(at_path)) if own == at_path
+        )
+}
+
+/// What tells a file from every other: its device and inode.
+#[cfg(unix)]
+mod identity {
+    use std::fs::{self, File, Metadata};
+    use std::io;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    pub(super) fn of(file: &File) -> io::Result<(u64, u64)> {
+        file.metadata().map(|metadata| from(&metadata))
+    }
+
+    pub(super) fn at(path: &Path) -> io::Result<(u64, u64)> {
+        fs::metadata(path).map(|metadata| from(&metadata))
+    }
+
+    fn from(metadata: &Metadata) -> (u64, u64) {
+        (metadata.dev(), metadata.ino())
     }
 }
 
-/// Whether two files' metadata are of one file: the same device and inode.
-#[cfg(unix)]
-fn same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
-    one.dev() == other.dev() && one.ino() == other.ino()
-}
-
-/// Whether two files' metadata are of one file: created at the same moment, as a file moved aside and the new one at
-/// its path are not. Windows gives no file identity through the standard library.
+/// What tells a file from every other: its volume's serial number and its index there, which the standard library does
+/// not give. Its creation time does not: NTFS gives a file made at a path soon after another was moved from it that
+/// file's.
 #[cfg(windows)]
-fn same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
-    matches!((one.created(), other.created()), (Ok(one), Ok(other)) if one == other)
+mod identity {
+    use std::ffi::c_void;
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    /// `FILETIME`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    /// `BY_HANDLE_FILE_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileInformation {
+        attributes: u32,
+        created: FileTime,
+        accessed: FileTime,
+        written: FileTime,
+        volume: u32,
+        size_high: u32,
+        size_low: u32,
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, information: *mut FileInformation) -> i32;
+    }
+
+    pub(super) fn of(file: &File) -> io::Result<(u32, u64)> {
+        let mut information = FileInformation::default();
+        // SAFETY: the handle is of an open file, and the structure is laid out as Windows' own, to write.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let index = (u64::from(information.index_high) << 32) | u64::from(information.index_low);
+        Ok((information.volume, index))
+    }
+
+    pub(super) fn at(path: &Path) -> io::Result<(u32, u64)> {
+        // Asking for no access opens a file another program keeps from being read, too.
+        of(&OpenOptions::new().access_mode(0).open(path)?)
+    }
 }
 
 impl Log for FileLogger {
@@ -200,10 +264,47 @@ impl Log for FileLogger {
 mod tests {
     use super::*;
 
+    /// The folder of the test `name`'s logs, not there yet.
+    fn folder(name: &str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("plugframe-log-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    fn write(logger: &FileLogger, level: Level, target: &str, text: &str) {
+        logger.log(
+            &Record::builder()
+                .level(level)
+                .target(target)
+                .args(format_args!("{text}"))
+                .build(),
+        );
+    }
+
+    #[test]
+    fn a_logger_whose_file_another_moved_aside_goes_on_in_the_new_one() {
+        let folder = folder("moved");
+        let [first, second] = ["first", "second"].map(|format| {
+            open_in(folder.clone(), "Test", format, &["own"])
+                .expect("the test's log folder can be made")
+        });
+        let long = "x".repeat(MAX_BYTES as usize + 1);
+        write(&first, Level::Info, "own", &long);
+        // It finds the file over the most, and moves it aside.
+        write(&second, Level::Info, "own", "after the move");
+        write(&first, Level::Info, "own", "from the one before");
+        let read = |name| fs::read_to_string(folder.join(name)).expect("the test's log");
+        let (new, old) = (read("Test.log"), read("Test.old.log"));
+        assert!(new.contains("after the move"));
+        assert!(new.contains("from the one before"));
+        assert_eq!(old.lines().count(), 1, "the long line alone");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn other_crates_log_only_their_warnings() {
-        let folder = std::env::temp_dir().join(format!("plugframe-log-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
+        let folder = folder("levels");
         let logger = open_in(folder.clone(), "Test", "test", &["own_plugin", "own_ui"])
             .expect("the test's log folder can be made");
         let lines = [
@@ -214,13 +315,7 @@ mod tests {
             (Level::Info, "baseview", "chatter"),
         ];
         for (level, target, text) in lines {
-            logger.log(
-                &Record::builder()
-                    .level(level)
-                    .target(target)
-                    .args(format_args!("{text}"))
-                    .build(),
-            );
+            write(&logger, level, target, text);
         }
         let logged =
             fs::read_to_string(folder.join("Test.log")).expect("the test's log was written");
