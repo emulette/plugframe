@@ -170,6 +170,12 @@ CFStringRef StateKey()
 	return CFSTR("PlugframeState");
 }
 
+/// The name of the key's element.
+CFStringRef KeyName()
+{
+	return CFSTR("Sidechain");
+}
+
 /// The class info's key for the host's mappings of MIDI messages to parameters, in a project's where there are any.
 CFStringRef MappingsKey()
 {
@@ -595,7 +601,7 @@ public:
 		if (!mAuxOutputLayouts.empty())
 			this->SetNumberOfElements(kAudioUnitScope_Output, 1 + static_cast<UInt32>(mAuxOutputLayouts.size()));
 		if (mSidechain)
-			this->Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
+			this->Input(cPF_KeyElement).SetName(KeyName());
 		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
 		{
 			NameAux(true, index);
@@ -1450,20 +1456,27 @@ public:
 		return Base::RemovePropertyValue(inID, inScope, inElement);
 	}
 
+	/// The class info holds plugframe's state and the host's mappings, and of the elements' names those the host set.
 	OSStatus SaveState(CFPropertyListRef* outData) override
 	{
+		// No bytes are a plugin that could not save: a class info without them would open as the defaults.
+		const PfBytes bytes = plugframe_save(mPlugin, false);
+		if (!bytes.data)
+			return kAudioUnitErr_CannotDoInCurrentContext;
+		const auto state =
+			ausdk::Owned<CFDataRef>::from_create(CFDataCreate(nullptr, bytes.data, static_cast<CFIndex>(bytes.len)));
+		plugframe_bytes_free(bytes);
+		if (!*state)
+			return kAudio_MemFullError;
+		// The timer names the elements holding the lock, so that the names saved are those looked at here.
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 		const OSStatus result = Base::SaveState(outData);
 		if (result != noErr)
 			return result;
-		const PfBytes bytes = plugframe_save(mPlugin, false);
-		CFDataRef const state = CFDataCreate(nullptr, bytes.data, static_cast<CFIndex>(bytes.len));
-		plugframe_bytes_free(bytes);
-		if (!state)
-			return kAudio_MemFullError;
 		// The base class makes the class info a mutable dictionary.
 		auto* const classInfo = static_cast<CFMutableDictionaryRef>(const_cast<void*>(*outData));
-		CFDictionarySetValue(classInfo, StateKey(), state);
-		CFRelease(state);
+		LeaveOutGivenNames(classInfo);
+		CFDictionarySetValue(classInfo, StateKey(), *state);
 		if (const std::vector<PfMidiMapping> mappings = Mappings(); !mappings.empty())
 		{
 			CFDataRef const data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(mappings.data()),
@@ -1638,6 +1651,41 @@ protected:
 		else
 			this->Output(1 + index).SetName(*given.string);
 		return true;
+	}
+
+	/// Takes the names the unit gave its elements out of classInfo, as the base class made it with mutable dictionaries:
+	/// taken back, one would stand in place of the name the plugin gives the element then. A name the host set stays.
+	void LeaveOutGivenNames(CFMutableDictionaryRef classInfo)
+	{
+		const auto dictionary = [](CFDictionaryRef in, CFStringRef key) {
+			return static_cast<CFMutableDictionaryRef>(const_cast<void*>(CFDictionaryGetValue(in, key)));
+		};
+		CFMutableDictionaryRef const scopes = dictionary(classInfo, CFSTR(kAUPresetElementNameKey));
+		if (!scopes)
+			return;
+		const auto number = [](UInt32 value) {
+			return ausdk::Owned<CFStringRef>::from_create(CFStringCreateWithFormat(nullptr, nullptr, CFSTR("%u"), value));
+		};
+		const auto leaveOut = [&](AudioUnitScope scope, AudioUnitElement element, CFStringRef given) {
+			const auto scopeKey = number(scope);
+			const auto elementKey = number(element);
+			CFMutableDictionaryRef const elements = dictionary(scopes, *scopeKey);
+			if (!elements)
+				return;
+			const void* const name = CFDictionaryGetValue(elements, *elementKey);
+			if (name && given && CFEqual(name, given))
+				CFDictionaryRemoveValue(elements, *elementKey);
+			if (CFDictionaryGetCount(elements) == 0)
+				CFDictionaryRemoveValue(scopes, *scopeKey);
+		};
+		if (mSidechain)
+			leaveOut(kAudioUnitScope_Input, cPF_KeyElement, KeyName());
+		for (UInt32 index = 0; index < mAuxInputNames.size(); index++)
+			leaveOut(kAudioUnitScope_Input, AuxInputElement(index), *mAuxInputNames[index].string);
+		for (UInt32 index = 0; index < mAuxOutputNames.size(); index++)
+			leaveOut(kAudioUnitScope_Output, 1 + index, *mAuxOutputNames[index].string);
+		if (CFDictionaryGetCount(scopes) == 0)
+			CFDictionaryRemoveValue(classInfo, CFSTR(kAUPresetElementNameKey));
 	}
 
 	/// Whether channels are mono's or stereo's, and layout the other.

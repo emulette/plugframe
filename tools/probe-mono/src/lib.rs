@@ -6,12 +6,15 @@
 //! It takes MIDI: `REMOTE_CONTROLLER`, turned on, sets the Gain to `REMOTE_GAIN` as an edit the host is told of
 //! (`ParameterEdits`), as the instrument probe's does. Its AU is an effect that gets no MIDI all the same, and Pro Tools
 //! runs it in multi-mono, an instance and a MIDI input for each channel, as its manifest says.
+//!
+//! On a track named `UNSAVED_TRACK` it panics as it is saved, which shows what the host then gets.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use plugframe::{
     Block, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-    Processor, Range, Setup, units,
+    Processor, Range, Setup, StateKind, Track, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -39,9 +42,13 @@ pub const HOLD: Param<bool> = Param::new(PARAMETERS, 1);
 pub const REMOTE_CONTROLLER: u8 = 85;
 /// The Gain, in dB, the remote controller sets.
 pub const REMOTE_GAIN: f64 = -12.0;
+/// The name of the track on which the probe cannot be saved.
+pub const UNSAVED_TRACK: &str = "plugframe Probe Mono panics as it is saved";
 
 pub struct ProbeMono {
     edits: OnceLock<ParameterEdits>,
+    /// Whether the track is the one named `UNSAVED_TRACK`.
+    unsaved: AtomicBool,
 }
 
 impl Plugin for ProbeMono {
@@ -58,7 +65,21 @@ impl Plugin for ProbeMono {
     fn new() -> Self {
         ProbeMono {
             edits: OnceLock::new(),
+            unsaved: AtomicBool::new(false),
         }
+    }
+
+    fn set_track(&self, track: &Track) {
+        let unsaved = track.name.as_deref() == Some(UNSAVED_TRACK);
+        self.unsaved.store(unsaved, Ordering::Relaxed);
+    }
+
+    fn save(&self, _kind: StateKind) -> Vec<u8> {
+        assert!(
+            !self.unsaved.load(Ordering::Relaxed),
+            "the probe panics as it is saved on this track"
+        );
+        Vec::new()
     }
 
     fn set_parameter_edits(&self, edits: ParameterEdits) {

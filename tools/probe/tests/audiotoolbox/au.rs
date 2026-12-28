@@ -1535,6 +1535,57 @@ fn an_auxiliary_output_s_new_name_is_told_on_the_main_thread(component: Componen
     assert!(named(c"Reduction CV"));
 }
 
+/// The name the class info `info` holds for the element of the scope and the number `keys`, which is the class info's.
+fn saved_element_name(info: *const c_void, keys: [&CStr; 2]) -> Option<CfStringRef> {
+    let mut found = info;
+    for key in [c"element-name", keys[0], keys[1]] {
+        let key = cf_string(key);
+        // SAFETY: the class info is alive, and what it holds under the first two keys is a dictionary; the key is
+        // released once, after its last use.
+        unsafe {
+            found = CFDictionaryGetValue(found, key);
+            CFRelease(key);
+        }
+        if found.is_null() {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+fn a_class_info_holds_an_element_s_name_the_host_gave_and_none_the_unit_gives(
+    component: Component,
+) {
+    const CV: u32 = 2;
+    const KEY: u32 = 1;
+    let unit = Unit::new(component);
+    let info = class_info(&unit, CLASS_INFO).expect("the AU gives its class info");
+    for ((scope, element), keys) in [
+        ((INPUT_SCOPE, KEY), [c"1", c"1"]),
+        ((OUTPUT_SCOPE, CV), [c"2", c"2"]),
+    ] {
+        let given = element_name(unit.raw(), scope, element).expect("the unit names the element");
+        // SAFETY: the name is released once.
+        unsafe { CFRelease(given) };
+        assert!(saved_element_name(info, keys).is_none());
+    }
+    let name = cf_string(c"Print");
+    assert_eq!(set(&unit, ELEMENT_NAME, OUTPUT_SCOPE, CV, &[name]), 0);
+    let named = class_info(&unit, CLASS_INFO).expect("the AU gives its class info");
+    let saved = saved_element_name(named, [c"2", c"2"]).expect("the class info holds the name");
+    let other = Unit::new(component);
+    assert_eq!(set_class_info(&other, CLASS_INFO, named), 0);
+    let restored = element_name(other.raw(), OUTPUT_SCOPE, CV).expect("the element has a name");
+    // SAFETY: each string is alive, the saved one as the class info's, and what the test holds is released once.
+    unsafe {
+        assert!(CFEqual(saved, name) != 0);
+        assert!(CFEqual(restored, name) != 0);
+        for object in [info, named, name, restored] {
+            CFRelease(object);
+        }
+    }
+}
+
 fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: Component) {
     let unit = listened(component);
     let lookahead = &Probe::PARAMETERS[LOOKAHEAD.index()];
@@ -1754,6 +1805,10 @@ const TESTS: &[Test] = &[
     (
         "an_auxiliary_output_s_new_name_is_told_on_the_main_thread",
         an_auxiliary_output_s_new_name_is_told_on_the_main_thread,
+    ),
+    (
+        "a_class_info_holds_an_element_s_name_the_host_gave_and_none_the_unit_gives",
+        a_class_info_holds_an_element_s_name_the_host_gave_and_none_the_unit_gives,
     ),
     (
         "a_changed_tail_is_told_on_the_main_thread",
