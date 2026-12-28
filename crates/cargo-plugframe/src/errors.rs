@@ -768,7 +768,7 @@ impl fmt::Display for BuildError {
             ),
             Self::StaleBuildNotRemoved(error) => write!(
                 f,
-                "the CMake build folder, configured from another plugframe-glue, could not be removed: {error}"
+                "the CMake build folder, configured from another plugframe-glue or in another place, could not be removed: {error}"
             ),
             Self::BundleNotWritten { bundle, error } => write!(
                 f,

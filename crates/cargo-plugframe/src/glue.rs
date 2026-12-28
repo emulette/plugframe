@@ -2,8 +2,9 @@
 //! depends on, wherever cargo put it, so that the C++ and the Rust library are of one version, though another package
 //! of the workspace depends on another plugframe-glue.
 //!
-//! The CMake build folder outlives a change of plugframe-glue, whose sources then are in another folder; CMake refuses a
-//! build folder it configured from other sources, so such a folder is removed before configuring.
+//! The CMake build folder outlives a change of plugframe-glue, whose sources then are in another folder, and moves with
+//! the project's; CMake refuses a build folder it configured from other sources or in another place, so such a folder is
+//! removed before configuring.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -19,23 +20,28 @@ const GLUE_PACKAGE: &str = "plugframe-glue";
 /// This cargo-plugframe's version, which it passes to the glue's build: glue up to 0.3.6 does not build without it, and
 /// later glue writes it in the build's log.
 pub(crate) const CARGO_PLUGFRAME_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The cache CMake writes in a build folder, and its line naming the sources the folder was configured from.
+/// The cache CMake writes in a build folder, and its lines naming the sources the folder was configured from and the
+/// folder itself.
 const CMAKE_CACHE: &str = "CMakeCache.txt";
 const CACHED_SOURCE: &str = "CMAKE_HOME_DIRECTORY:INTERNAL=";
+const CACHED_BUILD: &str = "CMAKE_CACHEFILE_DIR:INTERNAL=";
 
-/// Removes `build`, a CMake build folder, if it was configured from sources other than `source`, or from sources no
-/// longer there; a folder configured from `source` is kept, so that only what changed is built again. The two are
-/// compared as the file system resolves them, since CMake writes its own spelling of a path (`C:/` on Windows, without
+/// Removes `build`, a CMake build folder, if it was configured from sources other than `source` or no longer there, or
+/// where another folder was, as before the project was moved; one configured there from `source` is kept, so that only
+/// what changed is built again. The folders are compared as the file system resolves them, since CMake writes its own spelling of a path (`C:/` on Windows, without
 /// macOS's `/private`).
 pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), BuildError> {
     let Ok(cache) = fs::read_to_string(build.join(CMAKE_CACHE)) else {
         return Ok(());
     };
-    let configured = cache
-        .lines()
-        .find_map(|line| line.strip_prefix(CACHED_SOURCE))
-        .and_then(|cached| fs::canonicalize(cached).ok());
-    if configured.is_some() && configured == fs::canonicalize(source).ok() {
+    let is_cached = |line_start: &str, folder: &Path| {
+        let cached = cache
+            .lines()
+            .find_map(|line| line.strip_prefix(line_start))
+            .and_then(|cached| fs::canonicalize(cached).ok());
+        cached.is_some() && cached == fs::canonicalize(folder).ok()
+    };
+    if is_cached(CACHED_SOURCE, source) && is_cached(CACHED_BUILD, build) {
         return Ok(());
     }
     fs::remove_dir_all(build).map_err(BuildError::StaleBuildNotRemoved)
@@ -294,6 +300,22 @@ pub(crate) mod tests {
         );
         clear_stale_build(&build, &new).expect("the test's temporary folder can be written");
         assert!(configures(&build, &new));
+    }
+
+    #[test]
+    fn a_folder_moved_with_the_project_configures_where_it_is() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let source = sources(folder.path(), "sources");
+        let (before, after) = (folder.path().join("before"), folder.path().join("after"));
+        assert!(configures(&before.join("build"), &source));
+        fs::rename(&before, &after).expect("the test's temporary folder can be written");
+        let build = after.join("build");
+        assert!(
+            !configures(&build, &source),
+            "CMake refuses the folder as it is"
+        );
+        clear_stale_build(&build, &source).expect("the test's temporary folder can be written");
+        assert!(configures(&build, &source));
     }
 
     #[test]
