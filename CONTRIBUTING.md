@@ -20,9 +20,9 @@ helper the bundle tests load the bundles with, build the bundles the tests load,
 run the format validators on the probes' bundles, check that a probe's binaries export the formats' entry points alone,
 then run every test and Clippy. The macOS script also builds and validates Audio Units, runs `plughost check` on the
 examples' bundles that no test of their own loads and on Gain's release build, checks that the binaries hold no path of
-this machine, and runs rustfmt, rustdoc and cargo-deny's license, ban and source checks. The Linux script does the same but for the Audio
-Units and the AAX, which are not built there. Its tests open the editor on an X11 display and work its pointer and keys, so give it a
-display of its own, as below; run alone, they also need `DBUS_SESSION_BUS_ADDRESS=disabled:`, away from your input method. CI also checks the workspace
+this machine, and runs rustdoc, rustfmt and cargo-deny's license, ban and source checks. The Linux script does the same
+but for the last two, which do not depend on the platform, and the Audio Units and the AAX, which are not built there.
+Its tests open the editor on an X11 display and work its pointer and keys, so give it a display of its own, as below; run alone, they also need `DBUS_SESSION_BUS_ADDRESS=disabled:`, away from your input method. CI also checks the workspace
 with the minimum supported Rust version, the `rust-version` of `Cargo.toml`:
 `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 

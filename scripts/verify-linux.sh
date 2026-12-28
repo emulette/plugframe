@@ -83,9 +83,6 @@ example() {
     check "target/bundles/$2.vst3"
     check "target/bundles/$2.clap"
 }
-# The checks that take seconds, first.
-run cargo fmt --all -- --check
-run cargo deny --locked --all-features check licenses bans sources
 run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
 each_package probe
 hygienic "plugframe Probe" any_paths
