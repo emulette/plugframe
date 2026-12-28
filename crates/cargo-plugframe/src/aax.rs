@@ -521,24 +521,12 @@ pub(crate) fn build(
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
     )
     .map_err(AaxError::CMake)?;
-    // CMake builds into the bundle a build before left, so the resources are put back from nothing: the page table by
-    // the build, which writes it every time, the SDK's notice and the manifest's resources after it, and no file the
-    // manifest no longer names.
     let bundle = path(package);
+    let binary = binary(package, &bundle);
     let resources = bundle.join("Contents/Resources");
-    if resources.exists() {
-        fs::remove_dir_all(&resources).map_err(BuildError::OldBundleNotRemoved)?;
-    }
-    command::run(
-        Command::new("cmake")
-            .arg("--build")
-            .arg(&cmake_build)
-            .args(["--config", "Release", "--parallel"]),
-    )
-    .map_err(AaxError::CMake)?;
+    link(&cmake_build, &binary, &resources)?;
     #[cfg(target_os = "macos")]
     {
-        let binary = bundle::binary(package, &bundle);
         bundle::strip_locals(&binary, build)?;
         set_minimum_macos(&binary, &bundle.join("Contents/Info.plist"))?;
     }
@@ -548,6 +536,50 @@ pub(crate) fn build(
         .map_err(AaxError::NoticeNotCopied)?;
     bundle::copy_resources(package, &resources)?;
     Ok(())
+}
+
+/// The binary of `bundle`, the package's AAX bundle, which Pro Tools loads of it.
+fn binary(package: &Package, bundle: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return bundle::binary(package, bundle);
+    #[cfg(not(target_os = "macos"))]
+    bundle
+        .join("Contents")
+        .join("x64")
+        .join(format!("{}.aaxplugin", package.bundle_name))
+}
+
+/// Builds the bundle whose binary is `binary` and whose resources are in `resources`, as `cmake_build` is configured.
+///
+/// CMake builds into the bundle a build before left, and into its own folder. What it links the package's library into,
+/// the binary and the program that writes the page table, is removed first: cargo puts a library it built before back
+/// with the time it had, as where a feature is turned off again, which the link would take for no change, leaving the
+/// code of the build between. The resources are put back from nothing: the page table by the build, which writes it
+/// every time, and by the caller the SDK's notice and the manifest's resources, and no file the manifest no longer names.
+fn link(cmake_build: &Path, binary: &Path, resources: &Path) -> Result<(), Error> {
+    if resources.exists() {
+        fs::remove_dir_all(resources).map_err(BuildError::OldBundleNotRemoved)?;
+    }
+    let page_table = format!("PF_AAX_PageTable{}", env::consts::EXE_SUFFIX);
+    // Visual Studio and Xcode build into a folder of the configuration's name, the other generators into the folder.
+    for linked in [
+        binary,
+        &cmake_build.join(&page_table),
+        &cmake_build.join("Release").join(&page_table),
+    ] {
+        match fs::remove_file(linked) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(BuildError::OldBundleNotRemoved(error).into());
+            }
+            _ => {}
+        }
+    }
+    command::run(Command::new("cmake").arg("--build").arg(cmake_build).args([
+        "--config",
+        "Release",
+        "--parallel",
+    ]))
+    .map_err(|error| AaxError::CMake(error).into())
 }
 
 /// Where the bundle is built.
@@ -600,6 +632,8 @@ fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), AaxError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use super::*;
     use crate::package::AaxAudioSuite;
 
@@ -637,6 +671,58 @@ mod tests {
             audiosuite: AaxAudioSuite::default(),
             passes_audio: false,
             show_in_menus: true,
+        }
+    }
+
+    #[test]
+    fn a_library_put_back_with_an_older_time_is_linked_again() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let at = |name: &str| folder.path().join(name);
+        let (library, cmake_build) = (at("library"), at("build"));
+        let page_table = cmake_build.join(format!("PF_AAX_PageTable{}", env::consts::EXE_SUFFIX));
+        let (binary, resources) = (at("bundle/binary"), at("bundle/Resources"));
+        // Copies stand for the links, which `cmake --build` makes again by the same times.
+        fs::write(
+            at("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.19)\nproject(bundle NONE)\n\
+             foreach(linked ${BINARY} ${PAGE_TABLE})\n\
+             add_custom_command(OUTPUT ${linked} DEPENDS ${LIBRARY}\n\
+             COMMAND ${CMAKE_COMMAND} -E copy ${LIBRARY} ${linked})\n\
+             endforeach()\n\
+             add_custom_target(bundle ALL DEPENDS ${BINARY} ${PAGE_TABLE})\n",
+        )
+        .expect("the test's temporary folder can be written");
+        // Cargo gives a library it built before back with the time it had.
+        let build_library = |text: &str| {
+            fs::write(&library, text)
+                .and_then(|()| fs::File::options().write(true).open(&library))
+                .and_then(|file| file.set_modified(UNIX_EPOCH + Duration::from_secs(1 << 30)))
+                .expect("the test's temporary folder can be written");
+        };
+        let define = |name: &str, path: &Path| {
+            // CMake reads a backslash as an escape.
+            let path = path.to_string_lossy().replace('\\', "/");
+            format!("-D{name}={path}")
+        };
+        fs::create_dir(at("bundle")).expect("the test's temporary folder can be written");
+        build_library("with the feature");
+        command::run(
+            Command::new("cmake")
+                .arg("-S")
+                .arg(folder.path())
+                .arg("-B")
+                .arg(&cmake_build)
+                .arg(define("LIBRARY", &library))
+                .arg(define("BINARY", &binary))
+                .arg(define("PAGE_TABLE", &page_table)),
+        )
+        .expect("CMake configures the folder");
+        for text in ["with the feature", "without it"] {
+            build_library(text);
+            link(&cmake_build, &binary, &resources).expect("CMake builds the folder");
+            for linked in [&binary, &page_table] {
+                assert_eq!(fs::read_to_string(linked).ok().as_deref(), Some(text));
+            }
         }
     }
 
