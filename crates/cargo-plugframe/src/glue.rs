@@ -8,12 +8,11 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::Value;
 
 use crate::cargo;
-use crate::errors::{BuildError, Error, MetadataError};
+use crate::errors::{BuildError, Error};
 use crate::package::Package;
 
 const GLUE_PACKAGE: &str = "plugframe-glue";
@@ -42,49 +41,13 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Build
     fs::remove_dir_all(build).map_err(BuildError::StaleBuildNotRemoved)
 }
 
-/// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it with the features `build`
-/// gives, which may bring the glue in, and with the lockfile as it is when `build` asks for that.
+/// The folder of the plugframe-glue the package depends on, with the features `build` gives.
 pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, Error> {
-    let mut command = Command::new(cargo::program());
-    command
-        .args(["metadata", "--format-version", "1"])
-        .current_dir(&package.workspace_root);
-    if let Some(features) = &build.features {
-        command.args(["--features", &member_features(&package.name, features)]);
-    }
-    if build.locked {
-        command.arg("--locked");
-    }
-    let output = command
-        .output()
-        .map_err(|error| MetadataError::NotRun(error.into()))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr).into_owned();
-        return Err(MetadataError::Dependencies(said).into());
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)?;
+    let metadata = cargo::metadata(package, build)?;
     glue_manifest(&metadata, &package.name)
         .and_then(|manifest| Path::new(manifest).parent())
         .map(Path::to_path_buf)
         .ok_or_else(|| BuildError::NoGlue.into())
-}
-
-/// `features`, as `--features` takes them for the package `name` alone, as `cargo metadata` takes them from the workspace
-/// root, which selects no package: each of the package's own as `<name>/<feature>`, and a dependency's
-/// (`<dependency>/<feature>`) as it is.
-fn member_features(name: &str, features: &str) -> String {
-    features
-        .split([',', ' '])
-        .filter(|feature| !feature.is_empty())
-        .map(|feature| {
-            if feature.contains('/') {
-                feature.to_owned()
-            } else {
-                format!("{name}/{feature}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// The manifest of the plugframe-glue the workspace's package `name` depends on, in `cargo metadata`'s output: the
@@ -155,7 +118,9 @@ pub(crate) fn dynamic_library(library: &Path) -> Result<PathBuf, BuildError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::process::Command;
+
     use serde_json::json;
 
     use super::*;
@@ -240,16 +205,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_package_s_features_are_named_with_it() {
-        assert_eq!(
-            member_features("plugin", "au, extra,plugframe/serde"),
-            "plugin/au,plugin/extra,plugframe/serde"
-        );
-    }
-
     /// Writes the manifest `manifest` and an empty library of a package in `folder`.
-    fn write_package(folder: &Path, manifest: &str) {
+    pub(crate) fn write_package(folder: &Path, manifest: &str) {
         fs::create_dir_all(folder.join("src")).expect("the test's temporary folder can be written");
         fs::write(folder.join("Cargo.toml"), manifest)
             .expect("the test's temporary folder can be written");

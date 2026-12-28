@@ -46,6 +46,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe bundle` and `presets` succeed where the new output is in place and the old one cannot be removed, as on Windows while a host has it open: a note names what is left, and the next build removes it.
 - `cargo plugframe validate-au` passes an Audio Unit that passed where its copy cannot be removed, and says where the copy is.
 - `cargo plugframe validate` runs clap-validator where `CARGO_BUILD_TARGET` or a cargo configuration sets a target, and fetches a validator again where the first download was stopped part-way.
+- `cargo plugframe bundle --hot-reload` finds `plugframe-vst3` and `plugframe-clap` where a feature given with `--features` brings them in.
 - macOS: the ad hoc signature of a bundle whose name has Hangul or accented letters is valid.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.

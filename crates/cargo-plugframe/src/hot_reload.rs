@@ -6,13 +6,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::Value;
 
 use crate::bundle::Format;
 use crate::cargo;
-use crate::errors::{BuildError, Error, MetadataError, StepError, ValidationError};
+use crate::errors::{BuildError, Error, ValidationError};
 use crate::package::Package;
 
 /// What every hot reload shell's binary carries: the Rust shells' exported symbol, plugframe-glue's C++ a string of it.
@@ -46,14 +45,15 @@ fn adapter(format: Format) -> &'static str {
     }
 }
 
-/// Writes and builds the shell of `formats` that loads `library`, the package's dynamic library; returns the shell's
-/// dynamic library.
+/// Writes and builds the shell of `formats` that loads `library`, the package's dynamic library, which `build` built;
+/// returns the shell's dynamic library.
 pub(crate) fn build_shell(
     package: &Package,
+    build: &cargo::Build,
     formats: &[Format],
     library: &Path,
 ) -> Result<PathBuf, Error> {
-    let adapters = adapters(package, formats)?;
+    let adapters = adapters(package, build, formats)?;
     let folder = package
         .target_directory
         .join("plugframe-hot-reload")
@@ -85,17 +85,14 @@ pub(crate) fn build_shell(
     Ok(shell)
 }
 
-/// The folder of each adapter crate of `formats` the package depends on, as cargo resolves it.
-fn adapters(package: &Package, formats: &[Format]) -> Result<Vec<(&'static str, PathBuf)>, Error> {
-    let output = Command::new(cargo::program())
-        .args(["metadata", "--format-version", "1"])
-        .current_dir(&package.workspace_root)
-        .output()
-        .map_err(|error| MetadataError::NotRun(error.into()))?;
-    if !output.status.success() {
-        return Err(MetadataError::NotRun(StepError::Status(output.status)).into());
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)?;
+/// The folder of each adapter crate of `formats` the package depends on with the features `build` gives, as cargo
+/// resolves it.
+fn adapters(
+    package: &Package,
+    build: &cargo::Build,
+    formats: &[Format],
+) -> Result<Vec<(&'static str, PathBuf)>, Error> {
+    let metadata = cargo::metadata(package, build)?;
     formats
         .iter()
         .map(|&format| {
@@ -209,6 +206,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::glue::tests::write_package;
 
     #[test]
     fn the_adapter_found_is_the_one_the_package_depends_on() {
@@ -226,6 +224,44 @@ mod tests {
             Some(PathBuf::from("/r/new"))
         );
         assert_eq!(dependency(&metadata, "plugin", "plugframe-vst3"), None);
+    }
+
+    #[test]
+    fn an_adapter_a_feature_brings_is_found_with_the_feature() {
+        let workspace = tempfile::tempdir().expect("the test's temporary folder can be written");
+        write_package(
+            workspace.path(),
+            "[package]\nname = \"plugin\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nplugframe-clap = { path = \"clap\", optional = true }\n\n\
+             [features]\nclap = [\"dep:plugframe-clap\"]\n\n[workspace]\n",
+        );
+        let clap = workspace.path().join("clap");
+        write_package(
+            &clap,
+            "[package]\nname = \"plugframe-clap\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        let mut package = crate::package::tests::package(None, None);
+        package.workspace_root = workspace.path().to_path_buf();
+        let found = |features: Option<&str>| {
+            let build = cargo::Build {
+                features: features.map(str::to_owned),
+                hot_reload: true,
+                ..cargo::Build::default()
+            };
+            adapters(&package, &build, &[Format::Clap])
+        };
+        assert!(matches!(
+            found(None),
+            Err(Error::Build(BuildError::NoAdapter("plugframe-clap")))
+        ));
+        let Ok(adapters) = found(Some("clap")) else {
+            panic!("the feature brings the adapter in");
+        };
+        let [(name, folder)] = adapters.as_slice() else {
+            panic!("one format has one adapter");
+        };
+        assert_eq!(*name, "plugframe-clap");
+        assert_eq!(fs::canonicalize(folder).ok(), fs::canonicalize(&clap).ok());
     }
 
     #[test]

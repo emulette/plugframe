@@ -88,7 +88,7 @@ fn run() -> Result<(), Error> {
             let mut library = cargo::build_library(&package, &arguments.build)?;
             let mut module = None;
             if arguments.build.hot_reload {
-                library = hot_reload::build_shell(&package, &formats, &library)?;
+                library = hot_reload::build_shell(&package, &arguments.build, &formats, &library)?;
             } else if formats.iter().any(|format| matches!(format, Format::Vst3)) {
                 module = bundle::module(&library)?;
             }

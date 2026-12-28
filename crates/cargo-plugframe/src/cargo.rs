@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::errors::{BuildError, StepError};
+use crate::errors::{BuildError, MetadataError, StepError};
 use crate::package::Package;
 
 /// What the build of a VST3 or CLAP bundle sets, which plugframe-glue's build script reads to leave its C ABI out.
@@ -53,6 +53,47 @@ pub(crate) struct Build {
     /// For a hot reload shell, as `--hot-reload` asks: as `cargo build` builds it, which the shell loads again, and
     /// with nothing of cargo-plugframe's own that would have the next `cargo build` build every crate again.
     pub(crate) hot_reload: bool,
+}
+
+/// `cargo metadata`'s JSON of the package's workspace with its dependencies resolved with the features `build` gives,
+/// which may bring some in, and with the lockfile as it is when `build` asks for that.
+pub(crate) fn metadata(package: &Package, build: &Build) -> Result<Value, MetadataError> {
+    let mut command = Command::new(program());
+    command
+        .args(["metadata", "--format-version", "1"])
+        .current_dir(&package.workspace_root);
+    if let Some(features) = &build.features {
+        command.args(["--features", &member_features(&package.name, features)]);
+    }
+    if build.locked {
+        command.arg("--locked");
+    }
+    let output = command
+        .output()
+        .map_err(|error| MetadataError::NotRun(error.into()))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(MetadataError::Dependencies(said));
+    }
+    serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)
+}
+
+/// `features`, as `--features` takes them for the package `name` alone, as `cargo metadata` takes them from the workspace
+/// root, which selects no package: each of the package's own as `<name>/<feature>`, and a dependency's
+/// (`<dependency>/<feature>`) as it is.
+fn member_features(name: &str, features: &str) -> String {
+    features
+        .split([',', ' '])
+        .filter(|feature| !feature.is_empty())
+        .map(|feature| {
+            if feature.contains('/') {
+                feature.to_owned()
+            } else {
+                format!("{name}/{feature}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Builds the package's library as `build` says, for a VST3 or CLAP bundle: without plugframe-glue's C ABI, which
@@ -353,6 +394,14 @@ mod tests {
         assert_eq!(
             with_rustflags(Some("".into()), None, None, &flags()),
             encoded(&FLAGS)
+        );
+    }
+
+    #[test]
+    fn the_package_s_features_are_named_with_it() {
+        assert_eq!(
+            member_features("plugin", "au, extra,plugframe/serde"),
+            "plugin/au,plugin/extra,plugframe/serde"
         );
     }
 
