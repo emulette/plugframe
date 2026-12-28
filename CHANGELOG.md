@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `EditorContext::apply_settings` is no longer overtaken by a value `ParameterEdits` set before it that the host was yet to be told.
 - `Settings::from_text` reads back a parameter whose id has a `=` in it.
 - Windows: a log that several processes or formats write to stays within its size after one of them moves it aside, where the others went on filling `<name>.old.log`.
+- Windows: hot reload loads the next build after one that could not be loaded (AAX), and after the host unloaded and loaded the plugin again (VST3 and CLAP), where the new copy met a locked file of the same name.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.

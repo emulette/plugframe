@@ -261,6 +261,10 @@ void Tell(const PfImage* image, unsigned generation, const char* refusal)
 /// Copies the source library to a path of its own and loads it; null when it cannot.
 PfImage* LoadLibraryImage(unsigned generation)
 {
+	// Each try has a copy of its own, which one that failed may have left loaded, and Windows then keeps from being
+	// written over. Under gImagesLock.
+	static unsigned tries = 0;
+	const unsigned attempt = tries++;
 	std::error_code error;
 	const std::filesystem::path source = Source();
 	const auto written = std::filesystem::last_write_time(source, error);
@@ -287,7 +291,7 @@ PfImage* LoadLibraryImage(unsigned generation)
 	// Of this process and this bundle: another bundle's forwarder in the process has another gCurrent.
 	const std::filesystem::path copy =
 	    folder / (std::string(cCopyPrefix) + std::to_string(process) + "-" +
-	              std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" + std::to_string(generation) + extension);
+	              std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" + std::to_string(attempt) + extension);
 	if (!std::filesystem::copy_file(source, copy, std::filesystem::copy_options::overwrite_existing, error))
 	{
 		PF_LOG("plugframe hot reload: could not copy " PF_S, PF_RELOAD_DYLIB);
@@ -305,7 +309,7 @@ PfImage* LoadLibraryImage(unsigned generation)
 	if (!library)
 		PF_LOG("plugframe hot reload: " PF_S, dlerror());
 #endif
-	// The image stays mapped; the copy is not needed on disk. Windows keeps a loaded one, which a later load removes.
+	// The image stays mapped; the copy is not needed on disk. Windows keeps a loaded one, which a later process removes.
 	std::filesystem::remove(copy, error);
 	if (!library)
 		return nullptr;
@@ -318,6 +322,11 @@ PfImage* LoadLibraryImage(unsigned generation)
 		// Another version of the glue's ABI, or a library built for a VST3 or CLAP bundle, which leaves it out.
 		PF_LOG("plugframe hot reload: " PF_S " has no " PF_S, PF_RELOAD_DYLIB, missing);
 		delete image;
+#if defined(_WIN32)
+		// Nothing of it was called: let go of, its copy can be removed.
+		FreeLibrary(static_cast<HMODULE>(library));
+		std::filesystem::remove(copy, error);
+#endif
 		return nullptr;
 	}
 	Tell(image, generation, nullptr);

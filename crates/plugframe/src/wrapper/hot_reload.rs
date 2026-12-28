@@ -146,6 +146,8 @@ pub struct Library {
     /// What tells this shell's copies from another's in the same process.
     shell: String,
     generations: u32,
+    /// The number in the next copy's name, unless a file has it.
+    next_copy: u32,
     loaded: Option<Stamp>,
 }
 
@@ -158,6 +160,7 @@ impl Library {
             path,
             shell: format!("{shell:x}"),
             generations: 0,
+            next_copy: 0,
             loaded: None,
         }
     }
@@ -184,7 +187,8 @@ impl Library {
     }
 
     /// Copies the library to a file of its own in the temporary folder, for the shell to load and then remove, and
-    /// notes it as loaded, so that `changed` waits for the next build whether or not the copy loads.
+    /// notes it as loaded, so that `changed` waits for the next build whether or not the copy loads. It writes over no
+    /// file already there.
     ///
     /// # Errors
     ///
@@ -192,21 +196,34 @@ impl Library {
     pub fn copy(&mut self) -> io::Result<PathBuf> {
         let metadata = fs::metadata(&self.path)?;
         self.loaded = Stamp::of(&metadata);
-        let generation = self.generations;
         self.generations = self.generations.saturating_add(1);
-        let copy = std::env::temp_dir().join(format!(
-            "{COPY_PREFIX}{}-{}-{generation}{}",
-            std::process::id(),
-            self.shell,
-            std::env::consts::DLL_SUFFIX
-        ));
+        let mut library = fs::File::open(&self.path)?;
+        let (copy, mut file) = self.create_copy()?;
         // Written, not copied with `fs::copy`, which keeps the build's time: another process's sweep takes a copy by
         // its age as one no process is about to load.
-        io::copy(
-            &mut fs::File::open(&self.path)?,
-            &mut fs::File::create(&copy)?,
-        )?;
+        io::copy(&mut library, &mut file)?;
         Ok(copy)
+    }
+
+    /// Makes the file of the next copy, empty, at the first number whose name no file has. A shell the host unloaded
+    /// and loaded again in one process counts from 0 as the one before it did, at the same address, whose copies
+    /// Windows keeps on disk, locked, while their images stay loaded.
+    fn create_copy(&mut self) -> io::Result<(PathBuf, fs::File)> {
+        loop {
+            let copy = std::env::temp_dir().join(format!(
+                "{COPY_PREFIX}{}-{}-{}{}",
+                std::process::id(),
+                self.shell,
+                self.next_copy,
+                std::env::consts::DLL_SUFFIX
+            ));
+            self.next_copy = self.next_copy.wrapping_add(1);
+            match fs::File::create_new(&copy) {
+                Ok(file) => return Ok((copy, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
 }
 
@@ -525,6 +542,24 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
         let _ = fs::remove_file(copy);
         let _ = fs::remove_file(second);
+    }
+
+    #[test]
+    fn a_shell_loaded_again_in_the_process_leaves_the_copies_of_the_one_before() {
+        let folder = folder("again");
+        let path = folder.join("library");
+        fs::write(&path, b"before").expect("written");
+        let kept = Library::new(path.clone(), 3).copy().expect("copied");
+        fs::write(&path, b"again").expect("written");
+        // At the same address, its statics as new.
+        let mut library = Library::new(path, 3);
+        let copy = library.copy().expect("copied");
+        assert_eq!(fs::read(&kept).expect("the copy before"), b"before");
+        assert_eq!(fs::read(&copy).expect("the copy"), b"again");
+        assert_eq!(library.generations(), 1, "a name taken is no generation");
+        let _ = fs::remove_dir_all(folder);
+        let _ = fs::remove_file(kept);
+        let _ = fs::remove_file(copy);
     }
 
     #[test]
