@@ -153,7 +153,13 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
             } else {
                 outer
             };
-            Some(frame::fit_size(
+            // A window the host has yet to show may still be placed.
+            let fit_size = if IsWindowVisible(root).as_bool() {
+                frame::placed_fit_size
+            } else {
+                frame::fit_size
+            };
+            Some(fit_size(
                 logical(monitor.rcWork),
                 logical(outer),
                 logical(content),

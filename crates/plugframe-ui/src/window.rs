@@ -233,7 +233,7 @@ pub(crate) fn open<S: 'static>(
     let window = create(
         settings,
         host,
-        content,
+        Rc::clone(&content),
         context.clone(),
         Kind::Hosted {
             keys: Rc::clone(&keys),
@@ -241,9 +241,26 @@ pub(crate) fn open<S: 'static>(
             hover: Rc::clone(&hover),
         },
         Rc::clone(&beside),
-        sizing,
+        Rc::clone(&sizing),
     )?;
+    // On Windows baseview tells neither the window nor the host of a size the window takes while it is made, as the one
+    // the first frame asks for. A host asked for a size may read the editor's, which is the new one from here on.
+    #[cfg(windows)]
+    if let Some((size, _)) = sizing.unanswered() {
+        content.borrow_mut().size = size;
+    }
     window.show().map_err(not_opened)?;
+    // On a scaled monitor baseview asked the host as the window showed, for the size it had by then: the host answered.
+    #[cfg(windows)]
+    if let Some((size, before)) = sizing.unanswered() {
+        if context.request_resize(f64::from(size.x), f64::from(size.y)) {
+            sizing.accepted();
+        } else {
+            sizing.refused();
+            // The window tells the content of the size it goes back to.
+            window.resize(logical(before)).map_err(not_opened)?;
+        }
+    }
     Ok(Box::new(Opened {
         window,
         #[cfg(target_os = "macos")]

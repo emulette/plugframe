@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use plugframe::{Editor, EditorContext, NoHost, OpenEditor, Parameters, ParentWindow};
+use plugframe::{Editor, EditorContext, HostEdits, NoHost, OpenEditor, Parameters, ParentWindow};
 use plugframe_ui::EguiEditor;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
@@ -50,11 +50,20 @@ impl Host {
         Self { window }
     }
 
-    pub fn open<S: 'static>(&self, mut editor: EguiEditor<S>) -> Box<dyn OpenEditor> {
+    pub fn open<S: 'static>(&self, editor: EguiEditor<S>) -> Box<dyn OpenEditor> {
+        self.open_telling(Rc::new(NoHost), editor)
+    }
+
+    /// Opens `editor`, whose requests and edits go to `edits`.
+    pub fn open_telling<S: 'static>(
+        &self,
+        edits: Rc<dyn HostEdits>,
+        mut editor: EguiEditor<S>,
+    ) -> Box<dyn OpenEditor> {
         let handle = NonNull::new(self.window.0).expect("a window's handle is not null");
         // SAFETY: the host's window outlives the editor, which each test drops first, on this thread.
         let parent = unsafe { ParentWindow::new(handle) };
-        let context = EditorContext::new(Arc::new(Parameters::new(&[])), Rc::new(NoHost));
+        let context = EditorContext::new(Arc::new(Parameters::new(&[])), edits);
         editor
             .open(parent, None, context)
             .expect("the editor opens")

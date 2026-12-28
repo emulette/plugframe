@@ -78,6 +78,13 @@ impl Sizing {
         }
     }
 
+    /// The size asked for that the host has not answered, and the size the window had as it was asked.
+    #[cfg(any(windows, test))]
+    pub(crate) fn unanswered(&self) -> Option<(Vec2, Vec2)> {
+        let asked = self.asked.get().filter(|asked| !asked.taken)?;
+        Some((asked.size, asked.before))
+    }
+
     /// Notes that the host refused the size asked for: the window goes back to the size it had. An edge drag the host
     /// refused is no refusal of the editor's, and the size the host keeps is the user's.
     pub(crate) fn refused(&self) {
@@ -251,6 +258,18 @@ mod tests {
             sizing.frame(vec2(1100.0, 700.0)),
             learnt(false, true, false)
         );
+    }
+
+    #[test]
+    fn a_size_asked_for_is_unanswered_until_the_host_takes_or_refuses_it() {
+        for answer in [Sizing::accepted, Sizing::refused] {
+            let sizing = opened();
+            assert_eq!(sizing.unanswered(), None);
+            sizing.asking(Asker::Editor, ASKED, START);
+            assert_eq!(sizing.unanswered(), Some((ASKED, START)));
+            answer(&sizing);
+            assert_eq!(sizing.unanswered(), None);
+        }
     }
 
     #[test]

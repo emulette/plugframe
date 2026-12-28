@@ -7,6 +7,7 @@ mod host;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use plugframe::testing::{HostEdit, RecordingHost};
 use plugframe_ui::editor;
 use plugframe_ui::egui::vec2;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -70,5 +71,26 @@ fn a_press_ends_as_the_host_takes_the_mouse() {
     host.until(|| held.get());
     host.take_mouse();
     host.until(|| !held.get());
+    drop(open);
+}
+
+#[test]
+fn a_size_the_first_frame_asks_for_is_asked_of_the_host_once() {
+    let host = Host::new((400, 300));
+    let edits = Rc::new(RecordingHost::default());
+    let refused = Rc::new(Cell::new(false));
+    let learns = Rc::clone(&refused);
+    let open = host.open_telling(
+        Rc::clone(&edits) as _,
+        editor(vec2(200.0, 100.0), false, move |_, asked, frame| {
+            if !std::mem::replace(asked, true) {
+                frame.resize(vec2(300.0, 150.0));
+            }
+            learns.set(learns.get() || frame.resize_refused());
+        }),
+    );
+    assert_eq!(edits.take(), [HostEdit::Resize(300.0, 150.0)]);
+    host.until(|| refused.get());
+    assert_eq!(edits.take(), []);
     drop(open);
 }

@@ -5,7 +5,9 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use egui::{Context, KeyboardShortcut, PointerButton, Rect, Response, Ui, UiKind, Vec2, vec2};
+use egui::{
+    Context, KeyboardShortcut, PointerButton, Pos2, Rect, Response, Ui, UiKind, Vec2, vec2,
+};
 use plugframe::{EditorContext, ResizeLimits};
 
 use crate::controls::{Control, Sets};
@@ -268,6 +270,11 @@ pub struct Frame<'a, S> {
 /// does, before it grows around it, and the user can make a host's window smaller than the editor, which cuts it.
 pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
     let corner = outer.min.min(work.max - outer.size()).max(work.min);
+    fit_from(corner, work, outer, content, view)
+}
+
+/// `fit_size` with the window's top left corner taken to be at `corner`, within the work area.
+fn fit_from(corner: Pos2, work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
     let room = work.max - corner;
     // Half a point for the rounding of the window's frame.
     let around = if content.expand(0.5).contains_rect(view) {
@@ -284,6 +291,26 @@ pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Ve
         outer.size() - content.size() + (view.min - content.min).max(Vec2::ZERO)
     };
     (room - around.max(Vec2::ZERO)).max(Vec2::ZERO)
+}
+
+/// The least share of the view's height that is on the work area in a window taken as left where its host opened it.
+#[cfg(any(windows, test))]
+const LEAST_SHOWN: f32 = 0.5;
+
+/// `fit_size` for a window that shows and that its host leaves where it is, as Pro Tools does on Windows, its bottom
+/// below the work area's: the height is the room under the window's top, not that of the window moved up, which hides the
+/// editor's bottom. A window with less than `LEAST_SHOWN` of the view's height on the work area is one the user dragged
+/// off it, which counts as moved onto it, as one off its right edge does: an editor fitted to what is left there would be
+/// too small to use.
+#[cfg(any(windows, test))]
+pub(crate) fn placed_fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
+    let moved = fit_size(work, outer, content, view);
+    let below = fit_from(outer.min.max(work.min), work, outer, content, view).y;
+    if below < view.height() * LEAST_SHOWN {
+        moved
+    } else {
+        vec2(moved.x, below.min(moved.y))
+    }
 }
 
 /// `fit_size` for a window the host has yet to place, as one is before it shows: at the work area's top left corner,
@@ -481,7 +508,9 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
     /// takes around the editor, its frame, its title bar and a host's toolbar; `None` while the window is on no screen.
     /// Room a host's window leaves beside the editor is the editor's to grow into, and a window partly off the work
-    /// area counts as moved onto it. It is new in the frame after the window moves. A size larger than this goes off
+    /// area counts as moved onto it; but on Windows, where a host may leave its window reaching below the work area, as
+    /// Pro Tools does, the height is the room under the top of a window that shows, unless less than half of the editor's
+    /// height is on the work area. It is new in the frame after the window moves. A size larger than this goes off
     /// the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it opens and as
     /// it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
@@ -1593,6 +1622,34 @@ mod tests {
             ),
             vec2(779.0, 600.0)
         );
+    }
+
+    #[test]
+    fn a_window_its_host_leaves_below_the_work_area_has_the_room_under_its_top() {
+        // Pro Tools' window on Windows at 200%, opened around an editor of 1000 by 720 points with its bottom 120 points
+        // below the work area.
+        let work = rect(0.0, 0.0, 1440.0, 852.0);
+        let outer = rect(200.0, 129.0, 1016.0, 843.0);
+        let content = rect(208.0, 160.0, 1000.0, 804.0);
+        let view = rect(208.0, 244.0, 1000.0, 720.0);
+        assert_eq!(
+            placed_fit_size(work, outer, content, view),
+            vec2(1224.0, 600.0)
+        );
+        // Fitted to it, the window is on the work area, and the fit stays.
+        let fitted = |rect: Rect| Rect::from_min_max(rect.min, rect.max - vec2(0.0, 120.0));
+        assert_eq!(
+            placed_fit_size(work, fitted(outer), fitted(content), fitted(view)),
+            vec2(1224.0, 600.0)
+        );
+        // Dragged down by the user until little of the editor shows, or off the right edge, it counts as moved back.
+        for by in [vec2(0.0, 300.0), vec2(700.0, -120.0)] {
+            let [outer, content, view] = [outer, content, view].map(|rect| rect.translate(by));
+            assert_eq!(
+                placed_fit_size(work, outer, content, view),
+                fit_size(work, outer, content, view)
+            );
+        }
     }
 
     #[test]
