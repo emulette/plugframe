@@ -103,6 +103,15 @@ const NO_PROGRAM: usize = usize::MAX;
 pub(crate) struct KeyBus {
     /// Off until the host turns it on.
     pub(crate) active: AtomicBool,
+    /// The surround layout of the main bus the key's was last brought to; `None` while the main bus is mono or stereo.
+    pub(crate) followed: Mutex<Option<Followed>>,
+}
+
+/// The main bus's surround layout, as the key input's bus follows it.
+pub(crate) struct Followed {
+    pub(crate) main: Layout,
+    /// The key's arrangement before the main bus became surround, which it takes again after.
+    pub(crate) before: SpeakerArrangement,
 }
 
 /// The auxiliary buses, by their index among the plugin's auxiliary inputs and outputs: whether each is on, as the host

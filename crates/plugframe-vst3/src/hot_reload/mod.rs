@@ -500,6 +500,7 @@ struct Told {
     context: Option<ComPtr<FUnknown>>,
     io_mode: Option<IoMode>,
     buses: Vec<(MediaType, BusDirection, int32, TBool)>,
+    /// The arrangements of the audio input and output buses, as the instance had them once the host last set them.
     arrangements: Option<(Vec<SpeakerArrangement>, Vec<SpeakerArrangement>)>,
     setup: Option<ProcessSetup>,
     active: bool,
@@ -655,19 +656,25 @@ impl Proxy {
         };
         // SAFETY: the instance's own function, with the host's arrangements.
         let result = unsafe { processor.setBusArrangements(inputs, numIns, outputs, numOuts) };
-        if result == kResultOk {
-            let copy = |pointer: *mut SpeakerArrangement, count: int32| {
-                let Ok(count) = usize::try_from(count) else {
-                    return Vec::new();
-                };
-                if pointer.is_null() {
-                    return Vec::new();
-                }
-                // SAFETY: the host passes `count` arrangements.
-                unsafe { std::slice::from_raw_parts(pointer, count) }.to_vec()
-            };
-            self.told().arrangements = Some((copy(inputs, numIns), copy(outputs, numOuts)));
-        }
+        // What the buses are now rather than what the host gave: the instance takes those it can of the arrangements it
+        // answers `kResultFalse` for, and arranges by itself a bus the host gave none for.
+        let taken = |direction: BusDirection| {
+            let audio = MediaTypes_::kAudio as MediaType;
+            // SAFETY: the instance's own functions, the arrangement living for the call.
+            unsafe {
+                (0..instance.component().getBusCount(audio, direction))
+                    .map(|index| {
+                        let mut arrangement = 0;
+                        processor.getBusArrangement(direction, index, &mut arrangement);
+                        arrangement
+                    })
+                    .collect()
+            }
+        };
+        self.told().arrangements = Some((
+            taken(BusDirections_::kInput as BusDirection),
+            taken(BusDirections_::kOutput as BusDirection),
+        ));
         result
     }
 
@@ -1522,12 +1529,19 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
         if let (Some(processor), Some((mut inputs, mut outputs))) =
             (new.processor.as_ref(), told.arrangements.clone())
         {
-            processor.setBusArrangements(
-                inputs.as_mut_ptr(),
-                int32::try_from(inputs.len()).unwrap_or(0),
-                outputs.as_mut_ptr(),
-                int32::try_from(outputs.len()).unwrap_or(0),
-            );
+            let mut arrange = || {
+                processor.setBusArrangements(
+                    inputs.as_mut_ptr(),
+                    int32::try_from(inputs.len()).unwrap_or(0),
+                    outputs.as_mut_ptr(),
+                    int32::try_from(outputs.len()).unwrap_or(0),
+                )
+            };
+            // A key that is not the surround main's is one the host gave again after the instance had brought it to the
+            // main's, as the new one does first.
+            if arrange() != kResultOk {
+                arrange();
+            }
         }
         for &(kind, direction, index, state) in &told.buses {
             new.component().activateBus(kind, direction, index, state);

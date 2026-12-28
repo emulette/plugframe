@@ -6,8 +6,8 @@
 
 use std::convert;
 use std::slice;
-use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
+use std::sync::{PoisonError, TryLockError};
 
 use plugframe::wrapper::{
     self, AuxPointers, HostBuffers, MAX_CHANNELS, OnStack, Outcome, Processing, Shape,
@@ -37,7 +37,7 @@ use vst3::Steinberg::{
 };
 
 use crate::Vst3Plugin;
-use crate::component::Component;
+use crate::component::{Component, Followed};
 use crate::enums;
 use crate::parameters;
 
@@ -474,6 +474,83 @@ fn buses(input: Option<SpeakerArrangement>, output: Option<SpeakerArrangement>) 
     }
 }
 
+impl<P: Vst3Plugin> Component<P> {
+    /// The arrangement of the bus `index` of `dir`, of `layout`: the host's own, where the bus still has its layout.
+    /// `None` for a layout VST3 has none for.
+    fn arrangement_of(
+        &self,
+        dir: BusDirection,
+        index: i32,
+        layout: Layout,
+    ) -> Option<SpeakerArrangement> {
+        let given = self.arrangements.get(dir, index);
+        if self::layout(given) == Some(layout) {
+            Some(given)
+        } else {
+            arrangement(layout)
+        }
+    }
+
+    /// Has the key's bus take `key`; whether it does.
+    fn take_key(&self, key: SpeakerArrangement) -> bool {
+        let taken = layout(key).is_some_and(|key| self.shared.instance.set_key(key));
+        if taken {
+            self.arrangements.set(input_dir(), Self::key_bus(), key);
+        }
+        taken
+    }
+
+    /// Brings the key's bus along as the main bus takes the arrangement `main`: to it as it becomes surround, and as it
+    /// becomes mono or stereo again back to what the key had before. A host that arranges the main buses alone leaves
+    /// the key to the plugin, and one that gives the key's as it read it before says nothing of it either. `given` is
+    /// the key's arrangement the host gives with the main's: one of another layout than the key has, which the plugin
+    /// takes, is the host's own choice and stays. Whether the key is brought along, with whether that leaves it as the
+    /// host has it; `None` where it is not.
+    fn follow_main(
+        &self,
+        main: SpeakerArrangement,
+        given: Option<SpeakerArrangement>,
+    ) -> Option<bool> {
+        let main_layout = layout(main)?;
+        let instance = &self.shared.instance;
+        let had = instance.prepared().bus.key.unwrap_or(Layout::Stereo);
+        let held = self.arrangement_of(input_dir(), Self::key_bus(), had)?;
+        let chosen = given
+            .and_then(layout)
+            .is_some_and(|key| key != had && instance.takes_key(key));
+        let surround = |layout| !matches!(layout, Layout::Mono | Layout::Stereo);
+        let mut followed = self
+            .key
+            .followed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let to = if surround(main_layout) {
+            if followed
+                .as_ref()
+                .is_some_and(|last| last.main == main_layout)
+            {
+                return None;
+            }
+            let before = followed.take().map_or(held, |last| last.before);
+            *followed = Some(Followed {
+                main: main_layout,
+                before,
+            });
+            main
+        } else {
+            let last = followed.take()?;
+            if !surround(had) {
+                return None;
+            }
+            last.before
+        };
+        let kept = given.unwrap_or(held);
+        // The host's own arrangement, where it gives another of the layout.
+        let to = if layout(kept) == layout(to) { kept } else { to };
+        (!chosen && self.take_key(to)).then_some(to == kept)
+    }
+}
+
 impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     /// Takes each bus's arrangement it supports, as the VST3 interface asks of a plugin that cannot take them all: the
     /// main buses', one of the plugin's pairs of layouts (the same in and out for a plugin that lists its `LAYOUTS`
@@ -483,6 +560,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     ///
     /// A main input and output of one layout take one arrangement of it, the input's: they are processed in place, where
     /// a buffer is the same channel on both sides.
+    ///
+    /// The key follows the main bus, the input where there is one: it takes a surround main's arrangement as the main
+    /// bus becomes surround, and what it had before as the main bus becomes mono or stereo again, unless the host gives
+    /// the key another layout with it. The answer is then `kResultFalse`, for the host to read the key's, and a key the
+    /// host gives after that is taken as it is.
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -510,10 +592,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // SAFETY: as above, the main output's.
             let output = shape.output.then(|| unsafe { *outputs });
             let instance = &self.shared.instance;
-            let main = buses(input, output).is_some_and(|buses| {
-                if !instance.set_buses(buses) {
-                    return false;
-                }
+            let taken = buses(input, output).filter(|&buses| instance.set_buses(buses));
+            let main = taken.is_some_and(|buses| {
                 let one = input.filter(|_| buses.input() == buses.output());
                 if let Some(input) = input {
                     self.arrangements.set(input_dir, 0, input);
@@ -523,15 +603,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 }
                 one.is_none() || one == output
             });
-            let key = (P::SIDECHAIN && num_ins > main_ins).then(|| {
-                // SAFETY: as above, the bus after the main input's, the key's.
-                let key = unsafe { *inputs.add(main_ins as usize) };
-                let taken = layout(key).is_some_and(|key| instance.set_key(key));
-                if taken {
-                    self.arrangements.set(input_dir, main_ins, key);
-                }
-                taken
-            });
+            // SAFETY: as above, the bus after the main input's, the key's.
+            let given = (P::SIDECHAIN && num_ins > main_ins)
+                .then(|| unsafe { *inputs.add(main_ins as usize) });
+            let key = input
+                .or(output)
+                .filter(|_| P::SIDECHAIN && taken.is_some())
+                .and_then(|main| self.follow_main(main, given))
+                .or_else(|| given.map(|key| self.take_key(key)));
             // Each auxiliary bus takes its own layout alone.
             let own = |arrangements: *mut SpeakerArrangement, count: i32, dir: BusDirection| {
                 (Self::first_aux(dir)..count).fold(true, |all, index| {
@@ -577,14 +656,10 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             } else {
                 bus.buses.output()
             };
-            // The host's own, where the bus still has its layout.
-            let given = self.arrangements.get(dir, index);
-            let arrangement = match layout {
-                Some(layout) if self::layout(given) == Some(layout) => given,
-                layout => match layout.and_then(arrangement) {
-                    Some(arrangement) => arrangement,
-                    None => return kResultFalse,
-                },
+            let Some(arrangement) =
+                layout.and_then(|layout| self.arrangement_of(dir, index, layout))
+            else {
+                return kResultFalse;
             };
             // SAFETY: the host passes a writable arrangement, checked not null above.
             unsafe { *arr = arrangement };
@@ -1403,6 +1478,133 @@ mod tests {
                 assert_eq!(heard, indices(arrangement), "{main:#x} {arrangement:#x}");
             }
         }
+    }
+
+    /// An effect with a key, of the layouts a host tries on a track of 1, 2, 4 and 6 channels.
+    struct Keyed;
+
+    impl Plugin for Keyed {
+        const NAME: &'static str = "Keyed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const LAYOUTS: &'static [Layout] = &[
+            Layout::Stereo,
+            Layout::Mono,
+            Layout::Quad,
+            Layout::Surround51,
+        ];
+        const SIDECHAIN: bool = true;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Keyed
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    impl Vst3Plugin for Keyed {
+        const CLASS_ID: [u32; 4] = [17, 18, 19, 20];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    /// The answer to the main buses' arrangement `main`, with the key's where the host gives one, and the main input's
+    /// and the key's it reads back.
+    fn arranged(
+        component: &Component<Keyed>,
+        main: SpeakerArrangement,
+        key: Option<SpeakerArrangement>,
+    ) -> (tresult, [SpeakerArrangement; 2]) {
+        let (mut inputs, mut output) = ([main, key.unwrap_or_default()], main);
+        let count = 1 + i32::from(key.is_some());
+        let mut read = [0; 2];
+        // SAFETY: the arrangements live for each call.
+        let status = unsafe {
+            let status = component.setBusArrangements(inputs.as_mut_ptr(), count, &mut output, 1);
+            for (index, arrangement) in (0..).zip(&mut read) {
+                let given = component.getBusArrangement(input_dir(), index, arrangement);
+                assert_eq!(given, kResultOk);
+            }
+            status
+        };
+        (status, read)
+    }
+
+    #[test]
+    fn the_key_follows_a_main_bus_that_becomes_surround_and_goes_back_with_it() {
+        use SpeakerArr::{k51, kMono, kStereo};
+        // A host that arranges the main buses alone, and one that gives the key's as it last read it.
+        for gives_key in [false, true] {
+            let component = Component::<Keyed>::new();
+            let given = |key| gives_key.then_some(key);
+            assert_eq!(
+                arranged(&component, kStereo, given(kStereo)),
+                (kResultTrue, [kStereo, kStereo])
+            );
+            assert_eq!(
+                arranged(&component, k51, given(kStereo)),
+                (kResultFalse, [k51, k51])
+            );
+            assert_eq!(
+                arranged(&component, k51, given(k51)),
+                (kResultTrue, [k51, k51])
+            );
+            assert_eq!(
+                arranged(&component, kStereo, given(k51)),
+                (kResultFalse, [kStereo, kStereo])
+            );
+            assert_eq!(
+                arranged(&component, k51, given(kStereo)),
+                (kResultFalse, [k51, k51])
+            );
+            assert_eq!(
+                arranged(&component, kMono, given(k51)),
+                (kResultFalse, [kMono, kStereo])
+            );
+            assert_eq!(
+                arranged(&component, kMono, given(kStereo)),
+                (kResultTrue, [kMono, kStereo])
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_the_host_gives_again_or_chooses_stays_as_it_gives_it() {
+        use SpeakerArr::{k40Music, k51, kMono, kStereo};
+        let component = Component::<Keyed>::new();
+        let keyed = |main, key| arranged(&component, main, Some(key));
+        assert_eq!(keyed(k51, kStereo), (kResultFalse, [k51, k51]));
+        assert_eq!(keyed(k51, kStereo), (kResultTrue, [k51, kStereo]));
+        assert_eq!(keyed(k51, kStereo), (kResultTrue, [k51, kStereo]));
+        assert_eq!(
+            arranged(&component, k51, None),
+            (kResultTrue, [k51, kStereo])
+        );
+        // From one surround layout to another, as a host that tries what a track may have.
+        assert_eq!(
+            keyed(k40Music, kStereo),
+            (kResultFalse, [k40Music, k40Music])
+        );
+        assert_eq!(keyed(k40Music, kStereo), (kResultTrue, [k40Music, kStereo]));
+        assert_eq!(keyed(kStereo, kStereo), (kResultTrue, [kStereo, kStereo]));
+        // Another layout than the key's, with the main bus's change.
+        assert_eq!(keyed(k51, kMono), (kResultTrue, [k51, kMono]));
+        assert_eq!(keyed(kStereo, k51), (kResultTrue, [kStereo, k51]));
+        assert_eq!(keyed(k40Music, k51), (kResultFalse, [k40Music, k40Music]));
+        // What the key had before the main bus became surround was the host's choice.
+        assert_eq!(keyed(kStereo, k40Music), (kResultFalse, [kStereo, k51]));
+        assert_eq!(
+            keyed(kStereo, SpeakerArr::kEmpty),
+            (kResultFalse, [kStereo, k51]),
+            "not a key's"
+        );
     }
 
     #[test]
