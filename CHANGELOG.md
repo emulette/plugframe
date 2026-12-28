@@ -56,6 +56,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe aax` refuses a `name` with `&`, `'`, `(`, `)`, `$` or a backtick on macOS, where the AAX SDK's build broke on it with no word of the name.
 - macOS: the ad hoc signature of a bundle whose name has Hangul or accented letters is valid.
 - The templates' CI passes for a project that leaves out a format or the `au` table; copy `.github/workflows/ci.yml` again to have it.
+- The templates' CI and start guide install plughost-cli 0.7.1.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.

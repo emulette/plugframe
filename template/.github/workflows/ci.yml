@@ -35,7 +35,7 @@ jobs:
       - name: Install cargo-plugframe and plughost
         run: |
           cargo install cargo-plugframe --version "~0.4" --locked
-          cargo install plughost-cli --version 0.7.0 --locked
+          cargo install plughost-cli --version 0.7.1 --locked
       - name: Build the bundles of the manifest's formats
         run: cargo plugframe bundle --release
       # cargo plugframe validate builds or downloads the format validators its version pins into the target folder the
