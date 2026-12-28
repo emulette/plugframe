@@ -13,7 +13,7 @@ use std::sync::{PoisonError, TryLockError};
 
 use plugframe::{BYPASS, Message, Parameter, panics};
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kPitchBend};
-use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::kIsHidden;
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kIsHidden, kIsReadOnly};
 use vst3::Steinberg::Vst::{CtrlNumber, IMidiMappingTrait, ParamID, ParameterInfo, kRootUnitId};
 use vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultTrue, tresult,
@@ -151,7 +151,8 @@ fn name(controller: u8) -> String {
     }
 }
 
-/// Fills `info` with the controller's parameter of `id`, hidden and not automatable, in the root unit.
+/// Fills `info` with the controller's parameter of `id`, hidden, read-only and not automatable, in the root unit: its
+/// changes are the host's to send, for the events they are, and not a user's to make.
 pub(crate) fn info(id: ParamID, info: &mut ParameterInfo) {
     let (channel, controller) = controller(id).unwrap_or_default();
     let name = name(controller);
@@ -165,7 +166,7 @@ pub(crate) fn info(id: ParamID, info: &mut ParameterInfo) {
     info.stepCount = 0;
     info.defaultNormalizedValue = default_normalized(id);
     info.unitId = kRootUnitId;
-    info.flags = kIsHidden;
+    info.flags = kIsHidden | kIsReadOnly;
 }
 
 /// The MIDI value a normalized value of the controller's parameter `id` is: 0 to 127, a pitch bend -8,192 to 8,191.
@@ -350,13 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn the_parameters_hosts_list_are_hidden_and_not_automatable() {
+    fn the_parameters_hosts_list_are_hidden_and_read_only_and_not_automatable() {
         // SAFETY: ParameterInfo is plain C data, all of it zero.
         let mut parameter: ParameterInfo = unsafe { std::mem::zeroed() };
         let bend = id(15, 129).expect("the controller has a parameter of its own");
         info(bend, &mut parameter);
         assert_eq!(parameter.id, bend);
-        assert_eq!(parameter.flags, kIsHidden);
+        assert_eq!(parameter.flags, kIsHidden | kIsReadOnly);
         assert_eq!(parameter.defaultNormalizedValue, default_normalized(bend));
         let title = String::from_utf16_lossy(&parameter.title);
         assert!(title.starts_with("MIDI Pitch Bend (Channel 16)"), "{title}");
