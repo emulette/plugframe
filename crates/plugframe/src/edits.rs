@@ -351,6 +351,13 @@ impl Shared {
         slot.told_sets.swap(sets, Ordering::AcqRel) != sets
     }
 
+    /// Whether a value the handles set for the parameter at `index` waits to be told, which `supersede` would drop.
+    fn waits(&self, index: usize) -> bool {
+        self.slots.get(index).is_some_and(|slot| {
+            slot.sets.load(Ordering::Acquire) != slot.told_sets.load(Ordering::Acquire)
+        })
+    }
+
     /// On the main thread: tells `host` what the handles did since the last time, parameter by parameter: a begin, for
     /// a change while the host knows of no gesture on the parameter, the value the handles last set, if they set one,
     /// and an end, once the handles' gesture ended, unless an editor's holds the parameter.
@@ -508,6 +515,13 @@ impl EditorGestures {
         self.shared
             .upgrade()
             .is_some_and(|shared| shared.supersede(index))
+    }
+
+    /// Whether a value the handles set for the parameter at `index` waits to be told (`Shared::waits`).
+    pub(crate) fn waits(&self, index: usize) -> bool {
+        self.shared
+            .upgrade()
+            .is_some_and(|shared| shared.waits(index))
     }
 
     /// The context set the hidden parameter at `index` to another value.

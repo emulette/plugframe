@@ -1889,6 +1889,35 @@ mod tests {
         edits.edit(GAIN, 1.0);
     }
 
+    #[test]
+    fn settings_applied_are_not_overtaken_by_a_plugin_s_edit_that_waited() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Remote>::new().with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        let edits = host.plugin().edits.get().cloned().expect("it has edits");
+        let context = host.editor_context();
+        let settings = context.settings();
+        let before = host.parameters().normalized(GAIN);
+        edits.edit(GAIN, if before == 0.5 { 0.25 } else { 0.5 });
+        // The host gives back the value it knows, which is the settings', before it is told the plugin's.
+        host.parameters().set_normalized(GAIN, before);
+        context.apply_settings(&settings);
+        host.tell_edits();
+        assert_eq!(host.parameters().normalized(GAIN), before);
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::StartGroup,
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, before),
+                HostEdit::End(0),
+                HostEdit::FinishGroup
+            ],
+            "the settings' value alone"
+        );
+        context.apply_settings(&settings);
+        assert_eq!(recording.take(), [], "nothing waits");
+    }
+
     const SAMPLED: [Preset; 3] = [
         Preset::new("kick", "Kick", &[("gain", 0.5)]),
         Preset::new("newer-kick", "Newer kick", &[("gain", 0.25)]),

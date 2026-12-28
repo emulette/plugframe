@@ -487,7 +487,8 @@ impl EditorContext {
     }
 
     /// Sets the parameters presets hold to `settings`, those it does not name to their defaults, each change an edit of
-    /// its own, as the user's, all of them made `together`; a parameter already at its value is left alone.
+    /// its own, as the user's, all of them made `together`; a parameter already at its value is left alone, unless a
+    /// value the instance's `ParameterEdits` set waits to be told the host, which this one then takes the place of.
     pub fn apply_settings(&self, settings: &Settings) {
         let values = self.parameters.values_by_index(&settings.values);
         // Started with the first edit, as settings that change nothing tell the host nothing.
@@ -495,7 +496,12 @@ impl EditorContext {
         for (index, parameter) in self.parameters.in_presets() {
             let value = values[index].unwrap_or(parameter.default);
             let value = parameter.plain(parameter.normalized(value));
-            if value != self.parameters.plain(index) {
+            // A value that waits would otherwise be told later, and the parameter take it again over the settings'.
+            let waits = self
+                .gestures
+                .as_ref()
+                .is_some_and(|gestures| gestures.waits(index));
+            if value != self.parameters.plain(index) || waits {
                 group.get_or_insert_with(|| self.group());
                 self.begin(index);
                 self.set_plain(index, value);

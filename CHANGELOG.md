@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Smoothed::one_pole` reaches its target and settles with common time constants, as 10 ms at 48 kHz, where it could stop just short of it for good.
 - While the transport is stopped, the later parts of a split block keep its position, seconds, beats and bar, where they moved on as if it played.
 - `plugframe::ring::ring` holds two blocks of `max_frames` however short they are, and its documentation says how many frames it holds in blocks shorter than 32.
+- `EditorContext::apply_settings` is no longer overtaken by a value `ParameterEdits` set before it that the host was yet to be told.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.
