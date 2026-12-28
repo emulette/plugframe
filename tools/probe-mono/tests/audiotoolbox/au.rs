@@ -1,15 +1,16 @@
 //! AudioToolbox's C interface, as much more of it as the tests use, and the tests.
 
-use std::ffi::c_void;
+use std::ffi::{CString, c_void};
 use std::process::ExitCode;
 
 use plugframe::Plugin;
-use plugframe_probe_mono::{GAIN, HOLD, ProbeMono, REMOTE_CONTROLLER};
+use plugframe_probe_mono::{GAIN, HOLD, ProbeMono, REMOTE_CONTROLLER, UNSAVED_TRACK};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    self, AudioUnit, AudioUnitGetProperty, AudioUnitInitialize, AudioUnitSetParameter,
-    AudioUnitSetProperty, Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent, OsStatus, StereoBuffers,
-    Test, Unit,
+    self, AudioUnit, AudioUnitGetParameter, AudioUnitGetProperty, AudioUnitInitialize,
+    AudioUnitSetParameter, AudioUnitSetProperty, CFStringCreateWithCString, CLASS_INFO,
+    CLASS_INFO_FROM_DOCUMENT, Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent, OsStatus,
+    StereoBuffers, Test, UTF8, Unit, class_info,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -24,6 +25,8 @@ const STREAM_FORMAT: u32 = 8;
 const SUPPORTED_NUM_CHANNELS: u32 = 13;
 /// AudioToolbox's `kAudioUnitProperty_SetRenderCallback`.
 const SET_RENDER_CALLBACK: u32 = 23;
+/// AudioToolbox's `kAudioUnitProperty_ContextName`.
+const CONTEXT_NAME: u32 = 25;
 /// AudioToolbox's `kAudioUnitProperty_AudioUnitMIDIProtocol`.
 const AUDIO_UNIT_MIDI_PROTOCOL: u32 = 64;
 /// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
@@ -237,6 +240,11 @@ unsafe extern "C" {
     fn AudioUnitScheduleParameters(unit: AudioUnit, events: *const Ramp, count: u32) -> OsStatus;
 }
 
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: *const c_void);
+}
+
 /// A render's frames, as `Unit::render` renders.
 const FRAMES: i32 = 512;
 
@@ -303,6 +311,100 @@ fn a_ramp_is_followed_across_renders_and_its_end_holds(component: Component) {
     }
 }
 
+/// The value of the parameter at `index`, as the host reads it.
+fn value(unit: &Unit, index: usize) -> f32 {
+    let mut value = 0.0;
+    // SAFETY: the unit is alive, and the value is a local.
+    let status = unsafe {
+        AudioUnitGetParameter(
+            unit.raw(),
+            ProbeMono::PARAMETERS[index].numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            &raw mut value,
+        )
+    };
+    assert_eq!(status, 0, "the AU gives the parameter");
+    value
+}
+
+/// The unit is left to the most frames it takes, which are more than the render's.
+fn a_ramp_the_host_stops_scheduling_leaves_the_value_its_last_render_reached(component: Component) {
+    const RENDERS: u32 = 4;
+    const TO: f32 = 12.0;
+    let unit = Unit::open(component);
+    take_stereo(&unit);
+    // SAFETY: the unit is alive.
+    assert_eq!(unsafe { AudioUnitInitialize(unit.raw()) }, 0);
+    let duration = FRAMES as u32 * RENDERS;
+    ramp(&unit, GAIN.index(), 0, duration, (0.0, TO));
+    ramp(&unit, HOLD.index(), 0, duration, (0.0, 1.0));
+    let _ = unit.outputs();
+    let reached = TO / RENDERS as f32;
+    let given = value(&unit, GAIN.index());
+    assert!((given - reached).abs() < 1e-3, "{given} is not {reached}");
+    assert_eq!(value(&unit, HOLD.index()), 0.0);
+    for gain in heard_gains(&unit) {
+        assert!((gain - reached).abs() < 1e-3, "{gain} is not {reached}");
+    }
+}
+
+fn an_event_scheduled_after_a_ramp_at_its_end_s_frame_has_the_last_word(component: Component) {
+    const IMMEDIATE: u32 = 1;
+    const LAST: f32 = -6.0;
+    let unit = Unit::open(component);
+    take_stereo(&unit);
+    // SAFETY: the unit is alive.
+    assert_eq!(unsafe { AudioUnitInitialize(unit.raw()) }, 0);
+    let end = FRAMES / 2;
+    ramp(&unit, GAIN.index(), 0, end as u32, (0.0, 12.0));
+    // An immediate event's offset is where a ramp's start is, and its value where a ramp's duration is.
+    let event = Ramp {
+        scope: GLOBAL_SCOPE,
+        element: 0,
+        parameter: ProbeMono::PARAMETERS[GAIN.index()].numeric_id(),
+        event_type: IMMEDIATE,
+        start: end,
+        duration: LAST.to_bits(),
+        from: 0.0,
+        to: 0.0,
+    };
+    // SAFETY: the unit is alive, and the event is a local.
+    let status = unsafe { AudioUnitScheduleParameters(unit.raw(), &raw const event, 1) };
+    assert_eq!(status, 0, "the AU takes the event");
+    for (frame, gain) in heard_gains(&unit)
+        .into_iter()
+        .enumerate()
+        .skip(end as usize)
+    {
+        assert!((gain - LAST).abs() < 1e-3, "frame {frame}: {gain} dB");
+    }
+    assert_eq!(value(&unit, GAIN.index()), LAST);
+}
+
+fn a_plugin_that_panics_as_it_is_saved_gives_the_host_an_error_and_no_class_info(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    let on_track = |name: &str| {
+        let name = CString::new(name).expect("a name holds no nul");
+        // SAFETY: the text is nul-terminated and outlives the call.
+        let name = unsafe { CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8) };
+        set(&unit, CONTEXT_NAME, GLOBAL_SCOPE, &name);
+        // SAFETY: released once, after its last use; the unit holds its own.
+        unsafe { CFRelease(name) };
+    };
+    for property in [CLASS_INFO, CLASS_INFO_FROM_DOCUMENT] {
+        on_track(UNSAVED_TRACK);
+        let status = class_info(&unit, property).expect_err("the AU could not save the plugin");
+        assert_ne!(status, 0, "property {property}");
+        on_track("Vocals");
+        let info = class_info(&unit, property).expect("the AU gives its class info");
+        // SAFETY: the host's own, released once.
+        unsafe { CFRelease(info) };
+    }
+}
+
 fn a_ramp_of_a_switch_jumps_at_its_end(component: Component) {
     const DURATION: usize = 400;
     let unit = Unit::open(component);
@@ -335,6 +437,18 @@ const TESTS: &[Test] = &[
     (
         "a_ramp_of_a_switch_jumps_at_its_end",
         a_ramp_of_a_switch_jumps_at_its_end,
+    ),
+    (
+        "a_ramp_the_host_stops_scheduling_leaves_the_value_its_last_render_reached",
+        a_ramp_the_host_stops_scheduling_leaves_the_value_its_last_render_reached,
+    ),
+    (
+        "an_event_scheduled_after_a_ramp_at_its_end_s_frame_has_the_last_word",
+        an_event_scheduled_after_a_ramp_at_its_end_s_frame_has_the_last_word,
+    ),
+    (
+        "a_plugin_that_panics_as_it_is_saved_gives_the_host_an_error_and_no_class_info",
+        a_plugin_that_panics_as_it_is_saved_gives_the_host_an_error_and_no_class_info,
     ),
 ];
 

@@ -147,6 +147,9 @@ constexpr UInt32 cPF_RampStepFrames = 32;
 /// The most steps ramps take a render in, half the times plugframe splits a block for its changes (MAX_SPLITS in
 /// bypass.rs), so that as many are left for the host's others.
 constexpr UInt32 cPF_RampSteps = 16;
+/// The most scheduled events held for a render: as many as the ramps whose steps fill the 1,024 changes plugframe holds
+/// for one.
+constexpr size_t cPF_HeldEvents = 1024 / cPF_RampSteps;
 /// The most bytes of a MIDI packet the unit sends: Logic Pro reads no more of one.
 constexpr size_t cPF_PacketBytes = 256;
 /// The room for the MIDI packets a render sends, in 4-byte words: the list's count, a block's most events, each in a
@@ -548,6 +551,7 @@ public:
 			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
 		}
 		mMoved.resize(count);
+		this->GetParamEventList().reserve(cPF_HeldEvents);
 		for (size_t index = 0; index + 1 < std::size(cPF_ReplacedParameters); index++)
 			mReplacedParameters.push_back(plugframe_replaced_parameter(mPlugin, cPF_ReplacedParameters[index].id));
 		const UInt32 presets = plugframe_preset_count(mPlugin);
@@ -644,6 +648,7 @@ public:
 			// No pair is set up until the next initialization, so the host may ask for in-place processing again.
 			mApart = false;
 		}
+		this->GetParamEventList().clear();
 		Base::Cleanup();
 	}
 
@@ -864,49 +869,25 @@ public:
 
 	/// Scheduled parameters reach plugframe through SetParameter, each at its frame, rather than the SDK's own slicing
 	/// of the render: plugframe splits the render itself, without allocating, and keeps the transport of the whole
-	/// render. A ramp of a continuous parameter is its values at its start, or at the render's first frame for one that
-	/// began before it, at each step's frame up to its end or the most frames a render has, and at its end; the steps
-	/// are counted from the render's first frame, so that ramps under way together split it at the same frames. Any
-	/// other parameter takes the first and the last of these alone. plugframe holds 1,024 changes for a render, the
-	/// ramps of some 60 parameters at once: one more takes effect at once, in place of the parameter's earlier ones.
+	/// render. A ramp waits in the SDK's list for its render, which alone tells how many frames it has, and so do the
+	/// events after it, so that they keep their order. plugframe holds 1,024 changes for a render, the ramps of some 60
+	/// parameters at once: one more takes effect at once, in place of the parameter's earlier ones.
 	[[nodiscard]] bool CanScheduleParameters() const AUSDK_RTSAFE override { return false; }
 
+	/// As the SDK has it, on the thread that renders, between renders or as one begins. An event with no render to wait
+	/// for, or no room left in the list, is taken as one of the longest render.
 	OSStatus ScheduleParameter(const AudioUnitParameterEvent* inParameterEvent, UInt32 inNumEvents) AUSDK_RTSAFE override
 	{
+		auto& held = this->GetParamEventList();
 		for (UInt32 index = 0; index < inNumEvents; index++)
 		{
 			const AudioUnitParameterEvent& event = inParameterEvent[index];
-			if (event.eventType == kParameterEvent_Immediate)
-			{
-				const auto& immediate = event.eventValues.immediate;
-				SetParameter(event.parameter, event.scope, event.element, immediate.value, immediate.bufferOffset);
-				continue;
-			}
-			// A ramp that began before this render, as a host sends one again for each render it spans, starts here at
-			// the value it has reached; one that ended before it is its end value.
-			const auto& ramp = event.eventValues.ramp;
-			const SInt64 start = ramp.startBufferOffset;
-			const SInt64 end = start + static_cast<SInt64>(ramp.durationInFrames);
-			const auto reach = [this, &event, &ramp, start](SInt64 frame) AUSDK_RTSAFE_LAMBDA {
-				const auto part = static_cast<AudioUnitParameterValue>(frame - start) /
-				                  static_cast<AudioUnitParameterValue>(ramp.durationInFrames);
-				SetParameter(event.parameter, event.scope, event.element,
-				             ramp.startValue + (ramp.endValue - ramp.startValue) * part, static_cast<UInt32>(frame));
-			};
-			const SInt64 first = std::max<SInt64>(start, 0);
-			if (end > first)
-				reach(first);
-			if (Ramps(event.scope, event.parameter))
-			{
-				const UInt32 most = this->GetMaxFramesPerSlice();
-				const UInt32 part = most / cPF_RampSteps + (most % cPF_RampSteps != 0 ? 1 : 0);
-				const SInt64 step = std::max(cPF_RampStepFrames, part);
-				const SInt64 stop = std::min<SInt64>(end, most);
-				for (SInt64 frame = (first / step + 1) * step; frame < stop; frame += step)
-					reach(frame);
-			}
-			SetParameter(event.parameter, event.scope, event.element, ramp.endValue,
-			             static_cast<UInt32>(std::max<SInt64>(end, 0)));
+			const bool waits = event.eventType != kParameterEvent_Immediate || !held.empty();
+			if (waits && this->IsInitialized() && held.size() < cPF_HeldEvents)
+				// Within what the constructor reserved, so that it allocates nothing.
+				held.push_back(event);
+			else
+				TakeEvent(event, this->GetMaxFramesPerSlice());
 		}
 		return noErr;
 	}
@@ -1770,11 +1751,63 @@ protected:
 		return result;
 	}
 
-	/// Pulls the key and the auxiliary inputs, where the host feeds their elements, and copies them, before the main
-	/// input is pulled and the block processed: a host may render the main input into the buffers it gave them. Notes
-	/// the render's time stamp, for the MIDI the block sends.
+	/// Sets a parameter as a scheduled event says, for a render of frames frames. A ramp of a continuous parameter is
+	/// its values at its start, or at the render's first frame for one that began before it, at each step's frame up to
+	/// its end or the render's, and there; the steps are counted from the render's first frame, so that ramps under way
+	/// together split it at the same frames. Any other parameter takes the first of these, and the ramp's end where the
+	/// render reaches it. A ramp that goes on past the render leaves the parameter at the value it reached: a host sends
+	/// it again for each render it spans, and may stop before its end.
+	void TakeEvent(const AudioUnitParameterEvent& event, UInt32 frames) AUSDK_RTSAFE
+	{
+		if (event.eventType == kParameterEvent_Immediate)
+		{
+			const auto& immediate = event.eventValues.immediate;
+			SetParameter(event.parameter, event.scope, event.element, immediate.value, immediate.bufferOffset);
+			return;
+		}
+		// A ramp that began before this render, as a host sends one again for each render it spans, starts here at
+		// the value it has reached; one that ended before it is its end value.
+		const auto& ramp = event.eventValues.ramp;
+		const SInt64 start = ramp.startBufferOffset;
+		const SInt64 end = start + static_cast<SInt64>(ramp.durationInFrames);
+		if (start >= frames && end > frames)
+			return;
+		const auto reach = [this, &event, &ramp, start](SInt64 frame) AUSDK_RTSAFE_LAMBDA {
+			const auto part = static_cast<AudioUnitParameterValue>(frame - start) /
+			                  static_cast<AudioUnitParameterValue>(ramp.durationInFrames);
+			SetParameter(event.parameter, event.scope, event.element,
+			             ramp.startValue + (ramp.endValue - ramp.startValue) * part, static_cast<UInt32>(frame));
+		};
+		const SInt64 first = std::max<SInt64>(start, 0);
+		if (end > first)
+			reach(first);
+		const bool ramps = Ramps(event.scope, event.parameter);
+		if (ramps)
+		{
+			const UInt32 most = this->GetMaxFramesPerSlice();
+			const UInt32 part = most / cPF_RampSteps + (most % cPF_RampSteps != 0 ? 1 : 0);
+			const SInt64 step = std::max(cPF_RampStepFrames, part);
+			const SInt64 stop = std::min<SInt64>(end, frames);
+			for (SInt64 frame = (first / step + 1) * step; frame < stop; frame += step)
+				reach(frame);
+		}
+		if (end <= frames)
+			SetParameter(event.parameter, event.scope, event.element, ramp.endValue,
+			             static_cast<UInt32>(std::max<SInt64>(end, 0)));
+		else if (ramps)
+			reach(frames);
+	}
+
+	/// Takes the events scheduled for the render, before the SDK's effect base, which would split the render at those it
+	/// finds in the list. Pulls the key and the auxiliary inputs, where the host feeds their elements, and copies them,
+	/// before the main input is pulled and the block processed: a host may render the main input into the buffers it gave
+	/// them. Notes the render's time stamp, for the MIDI the block sends.
 	void BeginRender(const AudioTimeStamp& inTimeStamp, UInt32 nFrames) AUSDK_RTSAFE
 	{
+		auto& held = this->GetParamEventList();
+		for (const AudioUnitParameterEvent& event : held)
+			TakeEvent(event, nFrames);
+		held.clear();
 		mTimeStamp = inTimeStamp;
 		mProcessed = false;
 		mFailed = false;

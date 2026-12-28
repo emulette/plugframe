@@ -18,6 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: parameter changes the host flushes on the audio thread take effect at once, where they could overwrite newer values of the next block.
 - CLAP: the host is told of a changed latency also where the activation that brought it failed and a later one succeeds.
 - CLAP: where the host moves its position within a block, the bypassed output and `Block::delayed_input` start over from silence there, and the notes and events waiting to pass on end, where up to the latency of the audio before the jump was heard after it.
+- AU: a ramp longer than a render leaves the parameter at the value it reached, where it went on to the ramp's end.
 - AU: a project or preset no longer keeps the bus names the plugin gives, which stood in place of its current ones.
 - `Smoothed::one_pole` reaches its target and settles with common time constants, as 10 ms at 48 kHz, where it could stop just short of it for good.
 - While the transport is stopped, the later parts of a split block keep its position, seconds, beats and bar, where they moved on as if it played.
