@@ -52,6 +52,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
     let au = au(package)?;
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
+    package.check_cmake_name()?;
     check_replaced(au, package.kind)?;
     let (replaced, replaced_parameters) = replaced_c(au, package.kind);
     let icon = au.icon.as_deref().map(check_icon).transpose()?;

@@ -129,7 +129,7 @@ In `[package.metadata.plugframe]`:
 
 | Key | |
 |---|---|
-| `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier |
+| `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier. `au` and `aax` refuse a name with `;`, `${...}` or `@...@`, which CMake reads as something else, and on macOS `aax` refuses one with `&`, `'`, `(`, `)`, `$` or a backtick, on which the AAX SDK's build breaks |
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit, unless `au.kind` gives another |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |

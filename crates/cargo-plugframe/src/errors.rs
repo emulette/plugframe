@@ -220,6 +220,10 @@ pub(crate) enum ManifestError {
     SeveralPlugins,
     /// `name`, which is no file name on every system.
     Name(String),
+    /// `name`, which CMake reads as something else than the text.
+    NameCMakeReads(String),
+    /// `name`, which the AAX SDK's build on macOS breaks on.
+    NameAaxSdk(String),
     Kind(Value),
     /// The `au` table's `kind`, for a plugin of the kind `plugin`: `fitting` is the one it can have.
     AuKind {
@@ -287,6 +291,14 @@ impl fmt::Display for ManifestError {
             Self::Name(name) => write!(
                 f,
                 "[package.metadata.plugframe] name is not a file name the bundles can have: give one without / \\ < > : \" | ? * or control characters, not starting with a dot or ending in a dot or a space, and not a name Windows keeps for a device, as CON, NUL or COM1: name = {name:?}"
+            ),
+            Self::NameCMakeReads(name) => write!(
+                f,
+                "[package.metadata.plugframe] name is one that CMake, which builds the AU and the AAX plugin, reads as something else: give one without ;, ${{...}} or @...@: name = {name:?}"
+            ),
+            Self::NameAaxSdk(name) => write!(
+                f,
+                "[package.metadata.plugframe] name has a character the AAX SDK's build on macOS breaks on: give one without & ' ( ) $ or `: name = {name:?}"
             ),
             Self::Kind(value) => write!(
                 f,

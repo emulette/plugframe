@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.19)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cargo-plugframe.cmake)
 foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_VERSION PF_SUBTYPE PF_MANUFACTURER PF_RUST_LIBRARY
                  PF_BUNDLE_DIRECTORY)
-	if(NOT ${variable})
+	if("${${variable}}" STREQUAL "")
 		message(FATAL_ERROR "${variable} must be set")
 	endif()
 endforeach()

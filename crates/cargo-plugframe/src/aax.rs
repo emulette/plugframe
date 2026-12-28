@@ -379,6 +379,15 @@ fn replaced_c(aax: &Aax) -> (String, String) {
     (ids, inserts)
 }
 
+/// An error for a bundle's `name` with a character the shell takes as its own where it stands unquoted, spaces aside:
+/// the AAX SDK's build on macOS writes the bundle's `PkgInfo` by a command that has the bundle's path so.
+fn check_name(name: &str) -> Result<(), ManifestError> {
+    if name.contains(['&', '\'', '(', ')', '$', '`']) {
+        return Err(ManifestError::NameAaxSdk(name.to_owned()));
+    }
+    Ok(())
+}
+
 /// Builds the static library and the bundle, against the SDK in `sdk`, or the one `AAX_SDK_DIR` names.
 pub(crate) fn build(
     package: &Package,
@@ -387,6 +396,10 @@ pub(crate) fn build(
 ) -> Result<(), Error> {
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
+    package.check_cmake_name()?;
+    if cfg!(target_os = "macos") {
+        check_name(&package.bundle_name)?;
+    }
     let aax = package.aax.as_ref().ok_or(ManifestError::NoAax)?;
     let category =
         category(&aax.category).ok_or_else(|| ManifestError::AaxCategory(aax.category.clone()))?;
@@ -658,6 +671,24 @@ mod tests {
 
     use super::*;
     use crate::package::AaxAudioSuite;
+
+    #[test]
+    fn a_name_the_sdk_s_build_breaks_on_is_refused() {
+        for name in [
+            "Drum & Bass",
+            "Gain's",
+            "Gain (Pro",
+            "Gain Pro)",
+            "Ca$h",
+            "Gain `x",
+        ] {
+            assert_eq!(
+                check_name(name),
+                Err(ManifestError::NameAaxSdk(name.to_owned()))
+            );
+        }
+        assert_eq!(check_name("#1 M@ster {x}, [Pro] + 2!"), Ok(()));
+    }
 
     /// A layout's ids, the AudioSuite plugin's where `audiosuite` is given.
     fn layout(name: &str, insert: &str, audiosuite: Option<&str>) -> AaxLayout {

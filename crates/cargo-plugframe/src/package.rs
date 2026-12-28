@@ -601,6 +601,26 @@ pub(crate) fn device_name(name: &str) -> bool {
         })
 }
 
+/// Whether CMake would take `name`, the value of a variable, for something other than the text: a list at a semicolon, or
+/// a reference to a variable, as `${name}`, `$ENV{name}` or `@name@`.
+fn cmake_reads(name: &str) -> bool {
+    let referred = |character: char| {
+        character.is_ascii_alphanumeric() || ['/', '_', '.', '+', '-'].contains(&character)
+    };
+    let braces = name.split('$').skip(1).any(|after| {
+        after
+            .trim_start_matches(|character: char| character.is_ascii_alphabetic())
+            .starts_with('{')
+    });
+    let pieces: Vec<&str> = name.split('@').collect();
+    let between_ats = pieces
+        .get(1..pieces.len() - 1)
+        .unwrap_or_default()
+        .iter()
+        .any(|piece| !piece.is_empty() && piece.chars().all(referred));
+    name.contains(';') || braces || between_ats
+}
+
 impl Package {
     /// The version the AU and the AAX plugin are built with: the package's numbers alone, without a pre-release or build
     /// metadata, which CMake's `project` does not take, as `1.2.3` of `1.2.3-beta.1`.
@@ -622,6 +642,14 @@ impl Package {
             }
             _ => Err(ManifestError::Version(self.version.clone())),
         }
+    }
+
+    /// An error for a `name` that CMake, which builds the AU and the AAX plugin, would read as another.
+    pub(crate) fn check_cmake_name(&self) -> Result<(), ManifestError> {
+        if cmake_reads(&self.bundle_name) {
+            return Err(ManifestError::NameCMakeReads(self.bundle_name.clone()));
+        }
+        Ok(())
     }
 
     /// An error for a `name` that is not one file name on every system the bundles are built on: the bundles' paths
@@ -825,6 +853,32 @@ pub(crate) mod tests {
                 ),
                 "{name:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_name_cmake_reads_as_another_is_refused() {
+        let check = |name: &str| {
+            Package {
+                bundle_name: name.to_owned(),
+                ..package(None, None)
+            }
+            .check_cmake_name()
+        };
+        for name in [
+            "Gain;Pro",
+            "Gain ${x}",
+            "Gain $ENV{HOME}",
+            "@x@",
+            "Gain @a.b@",
+        ] {
+            assert_eq!(
+                check(name),
+                Err(ManifestError::NameCMakeReads(name.to_owned()))
+            );
+        }
+        for name in ["M@ster", "Me @ home @ last", "Gain {x}", "Ca$h", "OFF"] {
+            assert_eq!(check(name), Ok(()), "{name:?}");
         }
     }
 

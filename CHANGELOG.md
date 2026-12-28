@@ -50,6 +50,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe au` and `aax` build after the project's folder was moved with its `target`.
 - `cargo plugframe aax` leaves no code of a feature turned off since the last build in the bundle.
 - `cargo plugframe aax` builds with a `copyright` or `vendor` with `&`, `<` or `;` on macOS and shows it whole.
+- `cargo plugframe au` and `aax` refuse a bundle `name` that CMake reads as something else, as one with `;`, `${}` or `@x@`.
+- `cargo plugframe au` builds a plugin of a `name` or `vendor` that CMake takes for false, as `OFF`.
+- `cargo plugframe aax` refuses a `name` with `&`, `'`, `(`, `)`, `$` or a backtick on macOS, where the AAX SDK's build broke on it with no word of the name.
 - macOS: the ad hoc signature of a bundle whose name has Hangul or accented letters is valid.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
