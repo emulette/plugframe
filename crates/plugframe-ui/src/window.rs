@@ -76,6 +76,9 @@ use crate::scaling::Scaling;
 use crate::waker::{Connection, Waker};
 use crate::windowing::{Host, TimerHandle, Window, WindowContext, WindowHandler};
 
+#[cfg(any(windows, test))]
+pub(crate) mod text_keys;
+
 /// The title of the editor's window in a host, and of its popups.
 const TITLE: &str = "plugframe editor";
 
@@ -994,6 +997,8 @@ impl<S: 'static> EditorWindow<S> {
             view::set_typing(&self.window, typing);
         }
         if let Some(composer) = &self.composer {
+            #[cfg(windows)]
+            composer.set_typing(self.egui.text_edit_focused());
             #[cfg(target_os = "macos")]
             composer.follow(&self.window, output.platform_output.ime.as_ref(), zoom);
             #[cfg(not(target_os = "macos"))]
@@ -1591,6 +1596,20 @@ impl<S: 'static> EditorWindow<S> {
 
     /// Passes a key to egui, or in the host's view to the host, as `Frame::take_keys` and `Frame::take_shortcut` say.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
+        // baseview gives an accent typed with Shift the character of its key without it.
+        #[cfg(windows)]
+        let event = if self
+            .composer
+            .as_ref()
+            .is_some_and(|composer| composer.key_is_dead())
+        {
+            KeyboardEvent {
+                key: Key::Named(NamedKey::Dead),
+                ..event
+            }
+        } else {
+            event
+        };
         // Esc closes the popups, from the deepest, which has the keys.
         if matches!(self.kind, Kind::Popup { .. })
             && event.state == KeyState::Down
@@ -1890,7 +1909,10 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 let taken_back = view::keys_within(std::slice::from_ref(&self.window));
                 if matches!(self.kind, Kind::Hosted { .. }) && taken_back {
                     self.egui.memory_mut(|memory| memory.stop_text_input());
-                    self.window.request_redraw();
+                    #[cfg(windows)]
+                    if let Some(composer) = &self.composer {
+                        composer.set_typing(false);
+                    }
                 }
                 self.window.request_redraw();
                 EventStatus::Captured
