@@ -224,6 +224,7 @@ fn parameter_edits_allocate_nothing() {
     let counted = Arc::clone(&wakes);
     instance.wake_on_notice(Box::new(move || {
         counted.fetch_add(1, Ordering::Relaxed);
+        true
     }));
     let edits = instance.plugin.edits.get().cloned().expect(KEEPS_EDITS);
     let calls = audit::allocator_calls(|| {

@@ -91,6 +91,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         }
         shared.restart_asked.store(false, Ordering::Release);
         shared.active.store(true, Ordering::Release);
+        shared.waking.resume();
         Ok(Self {
             shared,
             active,
@@ -105,8 +106,17 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     }
 
     fn deactivate(self, _main_thread: &MainThread<'a, P>) {
-        self.shared.active.store(false, Ordering::Release);
-        self.shared.reduction.clear();
+        let shared = self.shared;
+        let _stopping = shared.waking.stop();
+        shared.active.store(false, Ordering::Release);
+        shared.reduction.clear();
+        // Within the stop: the processor may tell the host something as it goes.
+        drop(self);
+    }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> {
+        self.shared.waking.resume();
+        Ok(())
     }
 
     /// The processor starts over, holding no note.
@@ -122,6 +132,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     /// The host stopped processing, as it does to let a quiet plugin sleep: the next block does not follow on from the
     /// last, so the processor starts over, holding no note.
     fn stop_processing(&mut self) {
+        let _stopping = self.shared.waking.stop();
         self.active.reset();
         self.held.clear();
         self.shared.reduction.clear();

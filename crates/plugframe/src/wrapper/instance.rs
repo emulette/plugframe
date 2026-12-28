@@ -167,9 +167,11 @@ impl<P: Plugin> Instance<P> {
 
     /// Has `wake` called, from any thread, as the plugin gives a notice not already pending, or its `ParameterEdits`
     /// an edit as none wait, and now if a notice or an edit waits: for a format whose host gives a way to ask for a call
-    /// on its main thread, which then takes the notices and the edits. Once an instance; later calls do nothing. The
+    /// on its main thread, which then takes the notices and the edits. `wake` answers whether it asked the host for that
+    /// call: one that answers `false` comes again with the next notice or edit, also one already pending, and the adapter
+    /// asks the host itself, later, for what waits where none comes. Once an instance; later calls do nothing. The
     /// adapter keeps `wake` from reaching the host once the instance is gone.
-    pub fn wake_on_notice(&self, wake: Box<dyn Fn() + Send + Sync>) {
+    pub fn wake_on_notice(&self, wake: Box<dyn Fn() -> bool + Send + Sync>) {
         self.notifier.wake_with(wake);
     }
 
@@ -1257,6 +1259,7 @@ mod tests {
         let counted = Arc::clone(&wakes);
         instance.wake_on_notice(Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
+            true
         }));
         let edits = ParameterEdits::of(&instance.edits);
         edits.begin(0usize);

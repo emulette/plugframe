@@ -318,6 +318,13 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) told_aux_names: ToldAuxNames,
 }
 
+impl<P: ClapPlugin> Drop for MainThread<'_, P> {
+    /// Before the editor and the rest of this part go, which may give notices as they do.
+    fn drop(&mut self) {
+        self.shared.waking.end();
+    }
+}
+
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// Notes what the host tells of itself, as `note` writes it, and tells the plugin all the host told.
     pub(crate) fn tell_host(&self, note: impl FnOnce(&mut Host)) {

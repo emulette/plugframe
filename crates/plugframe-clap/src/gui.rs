@@ -358,7 +358,9 @@ impl HostEdits for GuiHost {
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let waking = Arc::clone(&self.waking);
-        Some(Box::new(move || waking.wake()))
+        Some(Box::new(move || {
+            waking.ask_host();
+        }))
     }
 }
 

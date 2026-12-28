@@ -914,7 +914,10 @@ mod tests {
         notifier.wake_with(Box::new({
             let shared = owner.downgrade();
             let held_at_wake = Arc::clone(&held_at_wake);
-            move || held_at_wake.store(shared.strong_count(), Ordering::Relaxed)
+            move || {
+                held_at_wake.store(shared.strong_count(), Ordering::Relaxed);
+                true
+            }
         }));
         ParameterEdits::of(&owner).edit(0usize, 0.5);
         assert_eq!(
@@ -1089,6 +1092,7 @@ mod tests {
         let noting = Noting(dropped);
         notifier.wake_with(Box::new(move || {
             let _ = &noting;
+            true
         }));
         let owner = Owner::new(Shared::new(Arc::new(Parameters::new(&LIST)), notifier));
         let held = owner.downgrade().upgrade().expect("the test panics");

@@ -88,8 +88,10 @@ impl Notice {
 /// [`Self::call_on_main_thread`] without blocking or allocating. Start and drop a [`Progress`] off the audio thread.
 ///
 /// The adapter delivers notices on the host's main thread. CLAP asks for a callback (`request_callback`)
-/// when a notice is first pending. Repeated notices before delivery reach the host once. A notice given
-/// before a VST3 host connects waits for that connection. Notices after the instance is gone do nothing.
+/// when a notice is first pending; while the host has the plugin stopped, one given off the main thread, or as the
+/// processor goes, waits until the plugin starts or is activated again. Repeated notices before delivery
+/// reach the host once. A notice given before a VST3 host connects waits for that connection. Notices after
+/// the instance is gone do nothing.
 /// A VST3 host on Linux that gives no run loop leaves plugframe no way to its main thread. Neither notices
 /// nor requests from `call_on_main_thread` reach it. A notifier made with `default` reaches no host, for tests.
 #[derive(Clone, Default)]
@@ -109,25 +111,51 @@ const MAIN_THREAD: u32 = 1 << 30;
 /// notices' bits.
 const PROGRESS: u32 = 1 << 29;
 
+/// The bit of `Shared::pending` that says the adapter asked the host for its main thread as it was last woken, and the
+/// host has not come since: what is pending needs no other wake. Without it the adapter's wake answered that it did not
+/// ask, or still runs, and whatever is given wakes it again.
+const ASKED: u32 = 1 << 28;
+
 /// The bits of `Shared::pending` that are no notice's.
-const NO_NOTICE: u32 = EDITS | MAIN_THREAD | PROGRESS;
+const NO_NOTICE: u32 = EDITS | MAIN_THREAD | PROGRESS | ASKED;
 
 /// What every clone of a `HostNotifier` shares.
 #[derive(Default)]
 struct Shared {
     /// The notices given and not yet taken, as `Notice::bit`s, `EDITS` while edits wait to be told, `MAIN_THREAD` while
-    /// a call on the main thread does, and `PROGRESS` while what a progress did does.
+    /// a call on the main thread does, `PROGRESS` while what a progress did does, and `ASKED`.
     pending: AtomicU32,
     /// Whether the call on the main thread runs, within which none starts.
     calling: AtomicBool,
     /// What has the format's adapter take the notices on the host's main thread, for a format whose host gives a way to
-    /// ask for a call there: called as a notice not already pending is given.
+    /// ask for a call there: called as a notice is given that is not already pending, or that the host was not asked
+    /// for.
     wake: OnceLock<Wake>,
     progresses: Progresses,
 }
 
-/// What the format's adapter wakes up to, from any thread, to take the notices on the host's main thread.
-pub(crate) type Wake = Box<dyn Fn() + Send + Sync>;
+impl Shared {
+    /// Wakes the adapter, and notes whether it asked the host.
+    fn wake(&self) {
+        let Some(wake) = self.wake.get() else {
+            return;
+        };
+        if !wake() {
+            self.pending.fetch_and(!ASKED, Ordering::AcqRel);
+            return;
+        }
+        // Where the host came meanwhile and nothing is left, what is given next wakes the adapter anyway.
+        let _ = self
+            .pending
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |pending| {
+                (pending & !ASKED != 0).then_some(pending | ASKED)
+            });
+    }
+}
+
+/// What the format's adapter wakes up to, from any thread, to take the notices on the host's main thread; whether it
+/// asked the host for a call there.
+pub(crate) type Wake = Box<dyn Fn() -> bool + Send + Sync>;
 
 impl fmt::Debug for HostNotifier {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -198,23 +226,23 @@ impl HostNotifier {
         self.mark(EDITS);
     }
 
-    /// Sets `bit` pending, and wakes the adapter if it was not.
+    /// Sets `bit` pending, and wakes the adapter if it was not, or if the host was not asked for what is.
     fn mark(&self, bit: u32) {
         let before = self.shared.pending.fetch_or(bit, Ordering::AcqRel);
         // With the fence in `wake_with`: a notice given as the adapter connects is either seen pending there or finds
         // the wake here, never neither.
         atomic::fence(Ordering::SeqCst);
-        if before & bit == 0
-            && let Some(wake) = self.shared.wake.get()
-        {
-            wake();
+        if before & bit == 0 || before & ASKED == 0 {
+            self.shared.wake();
         }
     }
 
     /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left. Edits, a call on
-    /// the main thread and a progress waiting stay so.
+    /// the main thread and a progress waiting stay so. The host, which came for this, is asked anew for what is given
+    /// from now on.
     pub(crate) fn take(&self) -> Notices {
-        Notices(self.shared.pending.fetch_and(NO_NOTICE, Ordering::AcqRel) & !NO_NOTICE)
+        let left = NO_NOTICE & !ASKED;
+        Notices(self.shared.pending.fetch_and(left, Ordering::AcqRel) & !NO_NOTICE)
     }
 
     /// Whether edits waited to be told since the last time; they no longer do.
@@ -241,14 +269,12 @@ impl HostNotifier {
 
     /// Calls `wake` as a notice not already pending is given, or edits as none wait, or a call on the main thread is
     /// asked for as none is, and now if any of them waits; once for the notifier's life, later calls doing nothing.
+    /// After a wake that answers `false`, each of them calls it, also one already pending.
     pub(crate) fn wake_with(&self, wake: Wake) {
         let set = self.shared.wake.set(wake).is_ok();
         atomic::fence(Ordering::SeqCst);
-        if set
-            && self.shared.pending.load(Ordering::Acquire) != 0
-            && let Some(wake) = self.shared.wake.get()
-        {
-            wake();
+        if set && self.shared.pending.load(Ordering::Acquire) != 0 {
+            self.shared.wake();
         }
     }
 }
@@ -263,10 +289,8 @@ impl Drop for Calling {
         let shared = &self.notifier.shared;
         shared.calling.store(false, Ordering::Release);
         // The host may have come within the call, where nothing was taken, for one asked for meanwhile.
-        if shared.pending.load(Ordering::Acquire) & MAIN_THREAD != 0
-            && let Some(wake) = shared.wake.get()
-        {
-            wake();
+        if shared.pending.load(Ordering::Acquire) & MAIN_THREAD != 0 {
+            shared.wake();
         }
     }
 }
@@ -338,6 +362,7 @@ mod tests {
         let counted = Arc::clone(&wakes);
         notifier.wake_with(Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
+            true
         }));
         assert_eq!(wakes.load(Ordering::Relaxed), 1, "a notice was pending");
         notifier.notify(Notice::State);
@@ -350,6 +375,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wake_that_did_not_ask_the_host_comes_again_with_a_notice_already_pending() {
+        use std::sync::atomic::AtomicUsize;
+
+        let notifier = HostNotifier::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let asks = Arc::new(AtomicBool::new(false));
+        notifier.wake_with(Box::new({
+            let (wakes, asks) = (Arc::clone(&wakes), Arc::clone(&asks));
+            move || {
+                wakes.fetch_add(1, Ordering::Relaxed);
+                asks.load(Ordering::Relaxed)
+            }
+        }));
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2, "the host was not asked");
+        asks.store(true, Ordering::Relaxed);
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3, "nor was it then");
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3, "it was asked");
+        assert_eq!(
+            notifier.take().iter().collect::<Vec<_>>(),
+            [Notice::State],
+            "each once, and nothing beside them"
+        );
+    }
+
+    #[test]
     fn edits_wake_the_adapter_and_are_taken_apart_from_the_notices() {
         use std::sync::atomic::AtomicUsize;
 
@@ -359,6 +414,7 @@ mod tests {
         let counted = Arc::clone(&wakes);
         notifier.wake_with(Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
+            true
         }));
         assert_eq!(wakes.load(Ordering::Relaxed), 1, "edits were waiting");
         assert!(notifier.take().is_empty(), "edits are no notice");
@@ -386,6 +442,7 @@ mod tests {
         let counted = Arc::clone(&wakes);
         notifier.wake_with(Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
+            true
         }));
         assert_eq!(wakes.load(Ordering::Relaxed), 1, "a call was waiting");
         let running = notifier.take_main_thread_call();
