@@ -25,7 +25,7 @@ pub(crate) enum Error {
     Snapshot(SnapshotError),
     Description(DescriptionError),
     Presets(PresetsError),
-    /// The tools `doctor` did not find.
+    /// The tools every build needs that `doctor` did not find.
     ToolsMissing(Vec<&'static str>),
     /// What a command found could not be printed.
     NotPrinted(io::Error),
@@ -51,7 +51,7 @@ impl fmt::Display for Error {
             Self::Presets(error) => error.fmt(f),
             Self::ToolsMissing(tools) => write!(
                 f,
-                "tools the package's formats need are missing: {}",
+                "tools every build needs are missing: {}",
                 tools.join(", ")
             ),
             Self::NotPrinted(error) => error.fmt(f),

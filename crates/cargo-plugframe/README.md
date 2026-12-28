@@ -242,9 +242,10 @@ where the program does. Avid gives its validator to its developers, and plugfram
 own command around it.
 
 `cargo plugframe doctor` lists what the package's commands need on the machine, as CMake, Xcode, Visual Studio's C++
-tools or the AAX SDK, whether each is there and how to get it, and fails where one is missing. It looks for the AAX SDK
-where `aax` does, in `--aax-sdk <folder>` or `AAX_SDK_DIR`. An AAX validator is listed too, and its absence is no
-failure.
+tools or the AAX SDK, whether each is there and how to get it. It fails only where what every build needs is missing:
+Xcode's command line tools, Visual Studio's C++ tools or a C++ compiler on Linux. Of anything else it says which
+commands need it, and those fail without it. It looks for the AAX SDK where `aax` does, in `--aax-sdk <folder>` or
+`AAX_SDK_DIR`.
 
 The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
 Developer ID, Authenticode, PACE signing and notarization are up to you.

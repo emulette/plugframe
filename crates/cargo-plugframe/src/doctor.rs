@@ -58,7 +58,7 @@ struct Tool {
     look: Look,
     /// How to get it, in a few words.
     get: &'static str,
-    /// Its absence is no failure.
+    /// The package builds without it: its absence is told with what does not run then, and is no failure.
     optional: bool,
 }
 
@@ -77,7 +77,7 @@ const TOOLS: &[Tool] = &[
         uses: &[(Part::Vst3, "validate's first run")],
         look: Look::Xcode,
         get: "install it from the App Store, open it once, and select it with sudo xcode-select -s /Applications/Xcode.app",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "Visual Studio's C++ tools",
@@ -105,7 +105,7 @@ const TOOLS: &[Tool] = &[
         ],
         look: Look::Program(&["cmake"]),
         get: "install it from cmake.org or with a package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "Make",
@@ -113,7 +113,7 @@ const TOOLS: &[Tool] = &[
         uses: &[(Part::Vst3, "validate's first run")],
         look: Look::Program(&["make", "gmake"]),
         get: "install make with the system's package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "Git",
@@ -124,7 +124,7 @@ const TOOLS: &[Tool] = &[
         ],
         look: Look::Program(&["git"]),
         get: "install it from git-scm.com or with a package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "curl",
@@ -135,7 +135,7 @@ const TOOLS: &[Tool] = &[
         ],
         look: Look::Program(&["curl"]),
         get: "install it with a package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "unzip",
@@ -143,7 +143,7 @@ const TOOLS: &[Tool] = &[
         uses: &[(Part::Vst3, "validate's first run")],
         look: Look::Program(&["unzip"]),
         get: "install it with the system's package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "auval",
@@ -151,7 +151,7 @@ const TOOLS: &[Tool] = &[
         uses: &[(Part::Au, "validate-au")],
         look: Look::Program(&["auval"]),
         get: "macOS has it in /usr/bin: put that folder on PATH",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "the AAX SDK",
@@ -159,7 +159,7 @@ const TOOLS: &[Tool] = &[
         uses: &[(Part::Aax, "aax")],
         look: Look::AaxSdk,
         get: "download it from Avid's developer site and name its folder with --aax-sdk or in AAX_SDK_DIR",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "an AAX validator",
@@ -219,7 +219,7 @@ fn parts(package: &Package, system: &str) -> Result<Vec<Part>, ManifestError> {
 }
 
 /// Prints each tool `package` needs here, what for, whether it is there and how to get it where it is not; an error
-/// where one that is not optional is missing. The AAX SDK is looked for in `aax_sdk`, or where `AAX_SDK_DIR` names it.
+/// where one that every build needs is missing. The AAX SDK is looked for in `aax_sdk`, or where `AAX_SDK_DIR` names it.
 pub(crate) fn run(package: &Package, aax_sdk: Option<&Path>) -> Result<(), Error> {
     let system = env::consts::OS;
     let found = look(system, &parts(package, system)?, &|look| {
@@ -243,7 +243,7 @@ fn line(found: &Found) -> String {
     match (found.there, found.tool.optional) {
         (true, _) => format!("found: {name}, for {uses}"),
         (false, false) => format!("missing: {name}, for {uses}: {get}"),
-        (false, true) => format!("not there, optional: {name}, for {uses}: {get}"),
+        (false, true) => format!("not there: {name}, needed for {uses} alone: {get}"),
     }
 }
 
@@ -391,17 +391,28 @@ mod tests {
 
     #[test]
     fn a_missing_tool_is_a_failure_unless_it_is_optional() {
-        let but = |missing: &'static [Look]| {
-            super::missing(&look(MACOS, &[Part::Vst3, Part::Aax], &|look| {
-                !missing.contains(&look)
-            }))
-        };
-        assert!(but(&[]).is_ok());
-        assert!(but(&[Look::AaxValidator]).is_ok());
-        assert!(matches!(
-            but(&[Look::Xcode, Look::AaxSdk, Look::AaxValidator]),
-            Err(Error::ToolsMissing(missing)) if missing == ["Xcode", "the AAX SDK"]
-        ));
+        let every = [Part::Vst3, Part::Clap, Part::Au, Part::Aax];
+        for (system, name) in [
+            (MACOS, "Xcode's command line tools"),
+            (WINDOWS, "Visual Studio's C++ tools"),
+            (LINUX, "a C++ compiler"),
+        ] {
+            let compiler = TOOLS
+                .iter()
+                .find(|tool| tool.name == name)
+                .expect("the tools list the compiler")
+                .look;
+            let with = |there: &dyn Fn(Look) -> bool| super::missing(&look(system, &every, there));
+            assert!(with(&|look| look != Look::AaxSdk).is_ok(), "{system}");
+            assert!(with(&|look| look == compiler).is_ok(), "{system}");
+            assert!(
+                matches!(
+                    with(&|look| look != compiler),
+                    Err(Error::ToolsMissing(missing)) if missing == [name]
+                ),
+                "{system}"
+            );
+        }
     }
 
     #[test]
