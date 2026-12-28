@@ -364,12 +364,84 @@ pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.
 #[cfg(target_os = "macos")]
 pub(crate) fn sign(bundle: &Path) -> Result<(), BuildError> {
+    decompose_names(&bundle.join("Contents").join("MacOS"))
+        .map_err(|error| BuildError::NotSigned(error.into()))?;
     command::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(bundle),
     )
     .map_err(BuildError::NotSigned)
+}
+
+/// Names the files in `folder`, a bundle's executables, by the decomposed characters macOS gives a path: codesign looks
+/// for the bundle's executable by them, and takes one whose name in the folder is of composed characters, as `é` and
+/// Hangul are typed, for a file beside it, by which the signature it makes is not valid.
+#[cfg(target_os = "macos")]
+fn decompose_names(folder: &Path) -> io::Result<()> {
+    let files: Vec<fs::DirEntry> = fs::read_dir(folder)?.collect::<Result<_, _>>()?;
+    for file in files {
+        let name = file.file_name();
+        let decomposed = name.to_str().and_then(apple::decomposed);
+        if let Some(decomposed) = decomposed.filter(|decomposed| name != decomposed.as_str()) {
+            fs::rename(file.path(), folder.join(decomposed))?;
+        }
+    }
+    Ok(())
+}
+
+/// Core Foundation's spelling of file names.
+#[cfg(target_os = "macos")]
+mod apple {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr::{self, NonNull};
+
+    /// `kCFStringEncodingUTF8`.
+    const UTF8: u32 = 0x0800_0100;
+    /// macOS' `PATH_MAX`, past the 255 bytes a file's name has at most, thrice as many decomposed.
+    const LONGEST: usize = 1024;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithBytes(
+            allocator: *const c_void,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            is_external: u8,
+        ) -> *mut c_void;
+        fn CFStringGetFileSystemRepresentation(
+            string: *const c_void,
+            buffer: *mut c_char,
+            length: isize,
+        ) -> u8;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// `name` as macOS spells it in a path; `None` for one too long for a file's.
+    pub(super) fn decomposed(name: &str) -> Option<String> {
+        let length = isize::try_from(name.len()).ok()?;
+        // SAFETY: the bytes are there for the call, which copies them, and a null allocator is the default one.
+        let string = NonNull::new(unsafe {
+            CFStringCreateWithBytes(ptr::null(), name.as_ptr(), length, UTF8, 0)
+        })?;
+        let mut buffer = [0_u8; LONGEST];
+        // SAFETY: the string is a live CFString, and the buffer is written up to its length alone.
+        let fits = unsafe {
+            CFStringGetFileSystemRepresentation(
+                string.as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                LONGEST as isize,
+            )
+        };
+        // SAFETY: the string was created above and is not used again.
+        unsafe { CFRelease(string.as_ptr()) };
+        if fits == 0 {
+            return None;
+        }
+        let spelled = CStr::from_bytes_until_nul(&buffer).ok()?;
+        spelled.to_str().ok().map(str::to_owned)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -507,6 +579,27 @@ mod tests {
         assert_eq!(fs::read(bundle.join("Contents/binary")).unwrap(), b"newer");
         build("newest").unwrap();
         assert_eq!(left(), [stopped]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_signature_of_a_bundle_named_beyond_ascii_is_valid() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut package = crate::package::tests::package(None, None);
+        // Composed, as they are typed.
+        package.bundle_name = "G\u{e9}n \u{d55c}\u{ae00}".to_owned();
+        let bundle = folder.path().join("bundle.vst3");
+        // Any program of this machine's stands for the library.
+        let program = std::env::current_exe().unwrap();
+        lay_out(&package, Format::Vst3, &bundle, &program).unwrap();
+        sign(&bundle).unwrap();
+        let verified = Command::new("codesign").arg("-v").arg(&bundle).output();
+        let verified = verified.unwrap();
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
     }
 
     #[test]
