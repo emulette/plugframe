@@ -49,6 +49,10 @@ public:
 	AAX_Result EffectInit() AAX_OVERRIDE;
 	AAX_Result UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,
 	                                          AAX_EUpdateSource iSource) AAX_OVERRIDE;
+	/// The parameter's default, and until the host first sets the parameter the value the plugin starts at. Pro Tools
+	/// starts an instance at the defaults: after EffectInit it asks for each parameter's, sets the parameter to it, and
+	/// asks for them all again, for its resets.
+	AAX_Result GetParameterDefaultNormalizedValue(AAX_CParamID iParameterID, double* oValue) const AAX_OVERRIDE;
 	AAX_Result GenerateCoefficients() AAX_OVERRIDE;
 	AAX_Result NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
 	                                uint32_t inNotificationDataSize) AAX_OVERRIDE;
@@ -132,6 +136,12 @@ private:
 	PfPlugin* mPlugin;
 	/// Each parameter's id, by index; empty for one the host does not have.
 	std::vector<std::string> mIds;
+	/// Whether the host has set each parameter, by index: atomic, as the SDK does not say which thread asks for a default.
+	std::vector<std::atomic<bool>> mHostSet;
+	/// The state the plugin starts at, and whether the instance is still in it as the host makes it: until the host sets
+	/// a chunk of plugframe's, opens a session with it or lets the timer run.
+	std::vector<uint8_t> mStart;
+	mutable std::atomic<bool> mNew{ true };
 	/// Each of the plugin's parameters' names as its host's parameter has them, by index, and the lock its renaming and
 	/// the host's reading of the names hold: recursive, as a rename tells Pro Tools, which may read the name as it is
 	/// told.

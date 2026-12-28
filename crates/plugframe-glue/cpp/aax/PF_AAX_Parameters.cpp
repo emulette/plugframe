@@ -336,6 +336,41 @@ bool OnTimerThread()
 	return std::this_thread::get_id() == timerThread;
 }
 
+/// The state of plugin, as a project's.
+std::vector<uint8_t> StateOf(const PfPlugin* plugin)
+{
+	const PfBytes bytes = plugframe_save(plugin, false);
+	std::vector<uint8_t> state(bytes.data, bytes.data + bytes.len);
+	plugframe_bytes_free(bytes);
+	return state;
+}
+
+/// The states Pro Tools took from new instances: the first of each kind it makes gives its "factory default", which it
+/// sets on every one it makes until it quits.
+class FactoryDefaults
+{
+public:
+	void Add(const std::vector<uint8_t>& state)
+	{
+		const std::lock_guard<std::mutex> held(mLock);
+		if (std::find(mStates.begin(), mStates.end(), state) == mStates.end())
+			mStates.push_back(state);
+	}
+
+	bool Has(const void* data, size_t size) const
+	{
+		const std::lock_guard<std::mutex> held(mLock);
+		return std::any_of(mStates.begin(), mStates.end(), [data, size](const std::vector<uint8_t>& state)
+		                   { return state.size() == size && std::memcmp(state.data(), data, size) == 0; });
+	}
+
+private:
+	std::vector<std::vector<uint8_t>> mStates;
+	mutable std::mutex mLock;
+};
+
+FactoryDefaults gFactoryDefaults;
+
 /// The group of instances the host runs as one that controller's is in, as a multi-mono insert's are; 0 for none, or in
 /// a host that does not tell.
 uint64_t InstanceGroup(const AAX_IController& controller)
@@ -396,6 +431,8 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 			plugframe_parameter_label(mPlugin, index, PF_LABEL_ID, id.data(), id.size());
 		mIds.emplace_back(id.data());
 	}
+	mHostSet = std::vector<std::atomic<bool>>(mIds.size());
+	mStart = StateOf(mPlugin);
 	PfCurve curve{};
 	for (const auto& [aax, kind] : cCurveKinds)
 		mCurves = mCurves || plugframe_curve(mPlugin, kind, &curve);
@@ -417,6 +454,7 @@ void PF_AAX_Parameters::Tick(void* context) noexcept
 
 void PF_AAX_Parameters::TellNotices()
 {
+	mNew = false;
 	if (mLatencyWait.Tick())
 		plugframe_restart(mPlugin);
 	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
@@ -735,6 +773,8 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 		return result;
 	const bool bypass = AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID);
 	const int index = bypass ? static_cast<int>(mIds.size()) : IndexOf(iParameterID);
+	if (index >= 0 && !bypass)
+		mHostSet[static_cast<size_t>(index)].store(true, std::memory_order_relaxed);
 	if (index >= 0)
 		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(index), iValue);
 	// The host's count of changes, which it draws the curves again by, went up before the curves had the value.
@@ -755,6 +795,15 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, mTellsLatency))
 		RequestLatency();
 	return result;
+}
+
+AAX_Result PF_AAX_Parameters::GetParameterDefaultNormalizedValue(AAX_CParamID iParameterID, double* oValue) const
+{
+	const int index = IndexOf(iParameterID);
+	if (!oValue || index < 0 || mHostSet[static_cast<size_t>(index)].load(std::memory_order_relaxed))
+		return AAX_CMonolithicParameters::GetParameterDefaultNormalizedValue(iParameterID, oValue);
+	*oValue = plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index));
+	return AAX_SUCCESS;
 }
 
 AAX_Result PF_AAX_Parameters::GenerateCoefficients()
@@ -855,7 +904,10 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	if (inNotificationType == AAX_eNotificationEvent_PresetOpened)
 		mPresetOpened = true;
 	else if (inNotificationType == AAX_eNotificationEvent_SessionBeingOpened)
+	{
 		mPresetOpened = false;
+		mNew = false;
+	}
 	return AAX_CMonolithicParameters::NotificationReceived(inNotificationType, inNotificationData,
 	                                                       inNotificationDataSize);
 }
@@ -1136,10 +1188,9 @@ AAX_Result PF_AAX_Parameters::GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize
 		return AAX_CMonolithicParameters::GetChunkSize(iChunkID, oSize);
 	if (oSize == nullptr)
 		return AAX_ERROR_NULL_ARGUMENT;
-	const PfBytes bytes = plugframe_save(mPlugin, false);
+	std::vector<uint8_t> state = StateOf(mPlugin);
 	const std::lock_guard<std::mutex> held(mStateChunkLock);
-	mStateChunk.assign(bytes.data, bytes.data + bytes.len);
-	plugframe_bytes_free(bytes);
+	mStateChunk = std::move(state);
 	*oSize = static_cast<uint32_t>(mStateChunk.size());
 	return AAX_SUCCESS;
 }
@@ -1161,6 +1212,8 @@ AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* o
 	oChunk->fVersion = cPF_ChunkVersion;
 	oChunk->fChunkID = iChunkID;
 	std::memcpy(oChunk->fData, mStateChunk.data(), mStateChunk.size());
+	if (mNew)
+		gFactoryDefaults.Add(mStateChunk);
 	return AAX_SUCCESS;
 }
 
@@ -1180,8 +1233,17 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 	const bool preset = own ? std::exchange(mPresetOpened, false) : mPresetOpened;
 	if (iChunk->fSize < 0)
 		return refused();
-	const uint32_t restored = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
-	                                            static_cast<size_t>(iChunk->fSize), preset);
+	const auto* data = reinterpret_cast<const uint8_t*>(iChunk->fData);
+	auto size = static_cast<size_t>(iChunk->fSize);
+	// A new instance given the factory default starts where the plugin does now, as the user may have saved another
+	// default since the host took it. The host then has a state to take that is not the one it gave.
+	if (own && mNew.exchange(false) && gFactoryDefaults.Has(data, size) && !mStart.empty())
+	{
+		data = mStart.data();
+		size = mStart.size();
+		mStateChanges.fetch_add(1, std::memory_order_relaxed);
+	}
+	const uint32_t restored = plugframe_restore(mPlugin, data, size, preset);
 	if (restored == PF_RESTORED_NOTHING)
 		return refused();
 	mPresetOpened = false;

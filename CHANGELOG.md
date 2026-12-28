@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, where it started at the parameters' defaults, and one made after the user saved another default starts at that one without a restart of Pro Tools.
+
 ## [0.4.0] - 2026-12-27
 
 Upgrading from 0.3:
