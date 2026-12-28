@@ -43,6 +43,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - Windows: hot reload loads the next build after one that could not be loaded (AAX), and after the host unloaded and loaded the plugin again (VST3 and CLAP), where the new copy met a locked file of the same name.
 - AAX on Windows: the plugin no longer contains the path of the AAX SDK on the machine that built it.
 - `cargo plugframe doctor` fails only where a tool every build needs is missing, and says of the others, as the AAX SDK, which commands need them.
+- `cargo plugframe bundle` and `presets` succeed where the new output is in place and the old one cannot be removed, as on Windows while a host has it open: a note names what is left, and the next build removes it.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.

@@ -706,6 +706,11 @@ pub(crate) enum BuildError {
     },
     /// What an earlier build left of the bundle stayed.
     OldBundleNotRemoved(io::Error),
+    /// The new output is in place, and the one it replaced stayed in `folder`: told in a note.
+    ReplacedNotRemoved {
+        folder: PathBuf,
+        error: io::Error,
+    },
     ResourceNotCopied {
         resource: PathBuf,
         error: io::Error,
@@ -770,6 +775,11 @@ impl fmt::Display for BuildError {
             Self::OldBundleNotRemoved(error) => {
                 write!(f, "the bundle could not be written: {error}")
             }
+            Self::ReplacedNotRemoved { folder, error } => write!(
+                f,
+                "what was built before could not be removed, as while a host has it open, and the next build removes it: {}: {error}",
+                folder.display()
+            ),
             Self::ResourceNotCopied { resource, error } => write!(
                 f,
                 "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {}",
@@ -810,6 +820,7 @@ impl StdError for BuildError {
             | Self::StaleBuildNotRemoved(error)
             | Self::BundleNotWritten { error, .. }
             | Self::OldBundleNotRemoved(error)
+            | Self::ReplacedNotRemoved { error, .. }
             | Self::ResourceNotCopied { error, .. }
             | Self::ModuleInfoNotWritten { error, .. } => Some(error),
             Self::NoLibrary(_) | Self::NoDynamicLibrary(_) | Self::NoGlue | Self::NoAdapter(_) => {

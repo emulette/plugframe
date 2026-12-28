@@ -42,19 +42,25 @@ pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, ManifestError> {
         .collect()
 }
 
+/// How the name of a folder an output is built in starts.
+const STAGING: &str = ".plugframe-";
+/// The file that says of such a folder that what it holds is of no more use. Without it, the folder may be of another
+/// command running, or hold the one copy of an output a stopped command was replacing.
+const DISCARDED: &str = "discarded";
+
 /// Builds a complete output beside its destination. A failed write cannot disturb the last build, and a rename
-/// within the same volume can put it back if the new output cannot take its place.
+/// within the same volume can put it back if the new output cannot take its place. Once the new output is in place, the
+/// old one that cannot be removed, as Windows refuses while a host has it open, is no failure: a note names it, and the
+/// next output built in the same folder removes it.
 pub(crate) fn replace<E>(
     destination: &Path,
     failed: impl Fn(&Path, io::Error) -> E,
     write: impl FnOnce(&Path) -> Result<(), E>,
 ) -> Result<(), E> {
-    // This command builds one output at a time. Create the directory exclusively so an interrupted run's
-    // backup can never be mistaken for ours.
-    let staging = destination.with_file_name(format!(".plugframe-{}", std::process::id()));
-    let parent = staging.parent().unwrap_or(Path::new("."));
+    let parent = destination.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| failed(parent, error))?;
-    fs::create_dir(&staging).map_err(|error| failed(&staging, error))?;
+    remove_discarded(parent);
+    let staging = staging(parent).map_err(|error| failed(parent, error))?;
     let next = staging.join(destination.file_name().unwrap_or_default());
     let previous = staging.join("previous");
     let mut keep_backup = false;
@@ -77,8 +83,49 @@ pub(crate) fn replace<E>(
     if keep_backup {
         return result;
     }
-    let removed = fs::remove_dir_all(&staging).map_err(|error| failed(&staging, error));
-    result.and(removed)
+    let removed = discard(&staging);
+    if let (Ok(()), Err(error)) = (&result, removed) {
+        let left = BuildError::ReplacedNotRemoved {
+            folder: staging,
+            error,
+        };
+        crate::note(&left.to_string());
+    }
+    result
+}
+
+/// Makes a folder of its own in `parent` to build an output in: made exclusively, so that what another command or an
+/// earlier output of this one left there is never mistaken for it.
+fn staging(parent: &Path) -> io::Result<PathBuf> {
+    let mut number = 0_u32;
+    loop {
+        let staging = parent.join(format!("{STAGING}{}-{number}", std::process::id()));
+        match fs::create_dir(&staging) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            made => return made.map(|()| staging),
+        }
+    }
+}
+
+/// Removes `folder`, or marks it for `remove_discarded` where it cannot be.
+fn discard(folder: &Path) -> io::Result<()> {
+    fs::remove_dir_all(folder).inspect_err(|_| {
+        // A folder that takes no mark stays, as the error says of it already.
+        let _ = fs::write(folder.join(DISCARDED), "");
+    })
+}
+
+/// Removes the folders in `parent` that `discard` could not remove before.
+fn remove_discarded(parent: &Path) {
+    let folders = fs::read_dir(parent).into_iter().flatten().flatten();
+    for folder in folders {
+        if folder.file_name().to_string_lossy().starts_with(STAGING)
+            && folder.path().join(DISCARDED).exists()
+        {
+            // One still open stays for the next time: the note as it was left told of it.
+            let _ = discard(&folder.path());
+        }
+    }
 }
 
 /// Fail if two resources, or a resource and a generated file, would have the same name on the destination volume.
@@ -412,6 +459,54 @@ mod tests {
         let error = replace(&bundle, |_, error| error, |_| Ok(())).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert_eq!(fs::read(bundle.join("old")).unwrap(), b"complete");
+    }
+
+    /// A folder that lets nothing in it be removed stands for one Windows keeps while a host has a file in it open.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_bundle_that_cannot_be_removed_is_left_for_the_next_build() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let bundle = folder.path().join("Plugin.vst3");
+        let build = |text: &str| {
+            replace(
+                &bundle,
+                |_, error| error,
+                |next| {
+                    fs::create_dir_all(next.join("Contents"))?;
+                    fs::write(next.join("Contents/binary"), text)
+                },
+            )
+        };
+        let let_remove = |contents: &Path, mode| {
+            fs::set_permissions(contents, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let left = || -> Vec<PathBuf> {
+            fs::read_dir(folder.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| *path != bundle)
+                .collect()
+        };
+        build("old").unwrap();
+        assert!(left().is_empty());
+        let_remove(&bundle.join("Contents"), 0o555);
+        let built = build("new");
+        let after = left();
+        // As a stopped command leaves it, with the one copy of what it was replacing.
+        let stopped = folder.path().join(".plugframe-0-0");
+        fs::create_dir_all(stopped.join("previous")).unwrap();
+        // The command builds its next bundle beside the folder left.
+        let next = build("newer");
+        for folder in &after {
+            let_remove(&folder.join("previous/Contents"), 0o755);
+        }
+        assert!(built.is_ok() && next.is_ok(), "{built:?} {next:?}");
+        assert_eq!(after.len(), 1);
+        assert_eq!(fs::read(bundle.join("Contents/binary")).unwrap(), b"newer");
+        build("newest").unwrap();
+        assert_eq!(left(), [stopped]);
     }
 
     #[test]

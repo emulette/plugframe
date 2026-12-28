@@ -57,8 +57,9 @@ What the bundles hold of the build:
   load the plugin to know it. A hot reload shell has none either, as its library changes.
 
 `bundle` and `au` write each bundle beside the old one and replace it only after the files are ready and, on macOS,
-signed. A resource that would overwrite another resource or a generated file such as `moduleinfo.json`
-stops the build.
+signed. Where the old one cannot be removed then, as on Windows while a host has it open, a note names the hidden folder
+in `target/bundles` that keeps it, and the next build removes it. A resource that would overwrite another resource or a
+generated file such as `moduleinfo.json` stops the build.
 
 ## Factory presets as files
 
