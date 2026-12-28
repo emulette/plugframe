@@ -28,9 +28,9 @@
 //! passes on instead the host's that came in bypassed, delayed by the latency; one that takes events and sends none
 //! ignores them, as its output is its input. The events waiting to pass on share the room of a block's output, past
 //! which they are dropped and counted. As the bypass switches, and after a reset, the output first ends each note it
-//! left playing; a note that does not fit ends in a later part. A block that starts over as the transport starts or
+//! left playing; a note that does not fit ends in a later part. A part that starts over as the transport starts or
 //! jumps ends none, as a note held through a MIDI effect plays on as the user starts playback, but those whose note off
-//! was waiting to pass on: the events waiting are dropped, and those notes end at the block's first frame.
+//! was waiting to pass on: the events waiting are dropped, and those notes end at the part's first frame.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -324,10 +324,10 @@ pub struct Bypassable<T: Processor> {
     progress: Progress,
 }
 
-/// Ends in `output`, at a block's first frame, each note of `playing` whose note off is in `waiting`, the events that
-/// were to pass on, through the first output as `playing` does, and now do not. A note with an id that starts and ends
-/// in `waiting` never played.
-fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuffer) {
+/// Ends in `output`, at `offset`, each note of `playing` whose note off is in `waiting`, the events that were to pass
+/// on, through the first output as `playing` does, and now do not. A note with an id that starts and ends in `waiting`
+/// never played.
+fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuffer, offset: usize) {
     let mut unplayed = [0u128; CHANNELS];
     for (index, event) in waiting.iter().enumerate() {
         match event.message {
@@ -357,7 +357,7 @@ fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuff
                         articulation: None,
                         ..note
                     };
-                    output.push(Event::new(0, Message::NoteOff(off)));
+                    output.push(Event::new(offset, Message::NoteOff(off)));
                 }
             }
             Message::ControlChange {
@@ -365,7 +365,7 @@ fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuff
                 controller: 120 | 123,
                 ..
             } if playing.end_channel(channel) => {
-                output.push(Event { offset: 0, ..event });
+                output.push(Event { offset, ..event });
             }
             _ => {}
         }
@@ -944,6 +944,7 @@ impl<T: Processor> Bypassable<T> {
                 next += 1;
             }
             // And every transport, the last of them the part's.
+            let mut jumped = false;
             while let Some((frame, transport)) = self
                 .transports
                 .get(next_transport)
@@ -956,9 +957,13 @@ impl<T: Processor> Bypassable<T> {
                     start: None,
                     next: self.advanced(block_transport, at - transport_from).position,
                 };
-                starts_over |= jumps(left, &transport);
+                jumped |= jumps(left, &transport);
                 (block_transport, transport_from) = (transport, at);
                 next_transport += 1;
+            }
+            if jumped {
+                starts_over = true;
+                self.start_over(start);
             }
             let mut end = (start + self.max_frames).min(stop);
             let next_change = self.changes.get(next).map(|change| change.frame);
@@ -1200,20 +1205,9 @@ impl<T: Processor> Bypassable<T> {
         if let Some(output) = &mut self.output {
             output.clear();
         }
+        self.tracked = 0;
         if starts_over {
-            // What the delay lines hold is of audio this block does not follow on from: the bypass's output and the
-            // processor's delayed input start over with the block, from silence.
-            for line in &mut self.lines {
-                line.fill(0.0);
-            }
-            self.position = 0;
-            if let (Some(pending), Some(output), Some(&playing)) =
-                (&mut self.pending, &mut self.output, self.notes.first())
-            {
-                // The notes playing whose note off was waiting to pass on end as the block starts.
-                end_waiting(pending.held(), playing, output);
-                pending.clear();
-            }
+            self.start_over(0);
         }
         if frames > 0 {
             self.moves |= self.left.is_some_and(|left| moves_on(left, transport));
@@ -1225,7 +1219,6 @@ impl<T: Processor> Bypassable<T> {
                     .map(|at| at.saturating_add_unsigned(frames as u64)),
             });
         }
-        self.tracked = 0;
         if let Some(events) = &mut self.events {
             events.sort_from(0);
         }
@@ -1240,6 +1233,25 @@ impl<T: Processor> Bypassable<T> {
             next_transport: first,
             ..Progress::default()
         };
+    }
+
+    /// Starts over at `offset` of the block, whose part from there does not follow on from the audio before it.
+    fn start_over(&mut self, offset: usize) {
+        // What the delay lines hold is of that audio: the bypass's output and the processor's delayed input start over
+        // with the part, from silence.
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+        self.position = 0;
+        // With those the block's parts before this one started and ended.
+        self.track_notes();
+        if let (Some(pending), Some(output), Some(&playing)) =
+            (&mut self.pending, &mut self.output, self.notes.first())
+        {
+            // The notes playing whose note off was waiting to pass on end as the part starts.
+            end_waiting(pending.held(), playing, output, offset);
+            pending.clear();
+        }
     }
 
     /// Ends a block of `frames` frames, after its last span.
@@ -1392,14 +1404,25 @@ impl<T: Processor> Bypassable<T> {
         self.given = 0;
     }
 
-    /// `transport` as it is `frames` into its block: its position, in samples and in seconds, its steady position, its
-    /// system time and its musical position moved on. Its musical position moves at its tempo; without a tempo, it
-    /// stays.
+    /// `transport` as it is `frames` into its block: its steady position and its system time moved on, and, while it
+    /// plays, its position, in samples and in seconds, and its musical position. Its musical position moves at its
+    /// tempo; without a tempo, it stays.
     fn advanced(&self, transport: Transport, frames: usize) -> Transport {
         if frames == 0 {
             return transport;
         }
         let mut transport = transport;
+        let seconds = frames as f64 / self.sample_rate;
+        transport.steady_position = transport
+            .steady_position
+            .map(|at| at.saturating_add_unsigned(frames as u64));
+        let nanoseconds = (seconds * 1e9).round() as i64;
+        transport.system_time = transport
+            .system_time
+            .map(|at| at.saturating_add(nanoseconds));
+        if !transport.playing {
+            return transport;
+        }
         transport.position = transport
             .position
             .map(|at| at.saturating_add_unsigned(frames as u64));
@@ -1425,15 +1448,7 @@ impl<T: Processor> Bypassable<T> {
                 }
             }
         }
-        let seconds = frames as f64 / self.sample_rate;
         transport.seconds = transport.seconds.map(|at| at + seconds);
-        transport.steady_position = transport
-            .steady_position
-            .map(|at| at.saturating_add_unsigned(frames as u64));
-        let nanoseconds = (seconds * 1e9).round() as i64;
-        transport.system_time = transport
-            .system_time
-            .map(|at| at.saturating_add(nanoseconds));
         transport
     }
 
@@ -2362,6 +2377,19 @@ mod tests {
         let next = processor.processor.0.last().unwrap();
         assert_eq!(next.bar_start(), Some(11.0));
         assert_eq!(next.bar_number(), Some(3));
+        // Stopped, the timeline stands still, while the host's own counts go on.
+        let stopped = given.with_playing(false);
+        processor.process(
+            &mut [&mut [0.0; 48]],
+            &parameters,
+            stopped,
+            ProcessMode::Realtime,
+        );
+        let next = processor.processor.0.last();
+        let expected = stopped
+            .with_steady_position(Some(i64::MAX))
+            .with_system_time(Some(501_000));
+        assert_eq!(next, Some(&expected));
     }
 
     #[test]
@@ -2519,6 +2547,20 @@ mod tests {
         assert_eq!(play(&mut processor, 0), [0.0, 0.0, 1.0]);
         assert_eq!(play(&mut processor, 3), [2.0, 3.0, 1.0], "follows on");
         assert_eq!(play(&mut processor, 100), [0.0, 0.0, 1.0], "a locate");
+        let playing = Transport::new().with_playing(true);
+        processor.transport_at(1, playing.with_position(Some(200)));
+        assert_eq!(
+            play(&mut processor, 103),
+            [2.0, 0.0, 0.0],
+            "one within the block"
+        );
+        assert_eq!(play(&mut processor, 202), [2.0, 3.0, 1.0], "follows on");
+        processor.transport_at(1, playing.with_position(Some(206)));
+        assert_eq!(
+            play(&mut processor, 205),
+            [2.0, 3.0, 1.0],
+            "one within the block that follows on"
+        );
     }
 
     #[test]
@@ -3302,6 +3344,24 @@ mod tests {
             processor.output_events().iter().collect::<Vec<_>>(),
             [Event::new(0, end)]
         );
+        // A jump within a block, as a note the block's part before it played waits for its note off.
+        processor.transport_at(5, at(100));
+        let sent = play_events_with(
+            &mut processor,
+            &parameters,
+            8,
+            &[note_on(0, 64), note_off(2, 64), note_on(3, 65)],
+            at(8),
+        );
+        assert_eq!(
+            sent,
+            [
+                (4, Message::NoteOn(Note::new(0, 64, 1.0))),
+                (5, Message::NoteOff(Note::new(0, 64, 0.0))),
+            ]
+        );
+        let sent = play_events_with(&mut processor, &parameters, 8, &[], at(103));
+        assert!(sent.is_empty(), "nothing waits, and the note ended once");
     }
 
     #[test]
@@ -3452,6 +3512,7 @@ mod tests {
         assert!(processor.push_event(note_on(5, 60)));
         assert!(processor.push_event(note_off(10, 60)));
         let transport = Transport {
+            playing: true,
             position: Some(100),
             ..Transport::default()
         };
@@ -3496,6 +3557,7 @@ mod tests {
             &mut [first, second],
             &parameters,
             Transport {
+                playing: true,
                 position: Some(112),
                 ..Transport::default()
             },

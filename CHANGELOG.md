@@ -10,7 +10,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, where it started at the parameters' defaults, and one made after the user saved another default starts at that one without a restart of Pro Tools.
+- CLAP: where the host moves its position within a block, the bypassed output and `Block::delayed_input` start over from silence there, and the notes and events waiting to pass on end, where up to the latency of the audio before the jump was heard after it.
 - `Smoothed::one_pole` reaches its target and settles with common time constants, as 10 ms at 48 kHz, where it could stop just short of it for good.
+- While the transport is stopped, the later parts of a split block keep its position, seconds, beats and bar, where they moved on as if it played.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.
