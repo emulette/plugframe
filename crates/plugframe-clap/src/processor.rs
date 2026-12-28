@@ -69,7 +69,6 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             return Err(ProcessingRefused.into());
         }
         let mode = shared.mode();
-        let before = shared.instance.latency();
         shared.instance.set_up(Processing {
             sample_rate: config.sample_rate,
             max_frames: config.max_frames_count as usize,
@@ -86,7 +85,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             .map_err(|error| PluginError::Error(error))?;
         // A swap's activation does not tell the host the latency: the host has the plugin active, and CLAP lets a
         // plugin tell it only as it activates the plugin.
-        if latency != before
+        if main_thread.told_latency.replace(latency) != latency
             && !swap
             && let Some(host_latency) = &main_thread.latency
         {
@@ -656,9 +655,9 @@ mod tests {
     use super::*;
     use crate::edits::Edit;
     use crate::testing::{
-        Arpeggiator, Effect, GAIN, Heard, LEVELED, Metering, Modulated, Part, Ramping, Recorded,
-        Synth, Vocoder, Widening, activates, process, process_at, process_in_place, process_marked,
-        with_processor,
+        Arpeggiator, BARE_HOST, Effect, GAIN, Heard, LEVELED, Metering, Modulated, Part, Passing,
+        Ramping, Recorded, Synth, Vocoder, Widening, activates, process, process_at,
+        process_in_place, process_marked, with_initialized, with_processor,
     };
     use clack_plugin::events::{EventFlags, EventHeader};
     use clack_plugin::utils::{BeatTime, SecondsTime};
@@ -796,6 +795,110 @@ mod tests {
                     [false, false, false, true]
                 );
             }
+        });
+    }
+
+    thread_local! {
+        /// How often the host was told that the latency changed.
+        static LATENCY_CHANGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// Whether `Refusing` makes a processor.
+        static MAKES: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    /// As many samples late as a tenth of the sample rate; it makes a processor while `MAKES` says so.
+    struct Refusing;
+
+    impl plugframe::Plugin for Refusing {
+        const NAME: &'static str = "Refusing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Refusing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            if MAKES.get() {
+                Ok(Passing)
+            } else {
+                Err("the test refuses".into())
+            }
+        }
+
+        fn latency(&self, setup: &Setup, _parameters: &plugframe::Parameters) -> u32 {
+            (setup.sample_rate / 10.0) as u32
+        }
+    }
+
+    impl ClapPlugin for Refusing {
+        const ID: &'static str = "dev.plugframe.test.refusing-processor";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static std::ffi::CStr] = &[];
+    }
+
+    #[test]
+    fn a_latency_an_activation_that_failed_brought_is_told_with_the_next_that_succeeds() {
+        use std::ffi::{CStr, c_char, c_void};
+
+        use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
+        use clap_sys::host::clap_host;
+
+        extern "C" fn changed(_host: *const clap_host) {
+            LATENCY_CHANGES.set(LATENCY_CHANGES.get() + 1);
+        }
+
+        static HOST_LATENCY: clap_host_latency = clap_host_latency {
+            changed: Some(changed),
+        };
+
+        /// The host's latency extension, and no other.
+        ///
+        /// # Safety
+        ///
+        /// `id` is a nul-terminated string, as CLAP gives an extension's id.
+        unsafe extern "C" fn extension(
+            _host: *const clap_host,
+            id: *const c_char,
+        ) -> *const c_void {
+            // SAFETY: clack passes an extension's nul-terminated id.
+            if unsafe { CStr::from_ptr(id) } == CLAP_EXT_LATENCY {
+                ptr::from_ref(&HOST_LATENCY).cast()
+            } else {
+                ptr::null()
+            }
+        }
+
+        static HOST: clap_host = clap_host {
+            get_extension: Some(extension),
+            ..BARE_HOST
+        };
+
+        with_initialized::<Refusing, _>(&HOST, |plugin| {
+            // Whether the plugin activates at `rate` where it makes a processor if `makes`, and how often the host was
+            // told of a latency by then.
+            let activate = |rate: f64, makes: bool| {
+                MAKES.set(makes);
+                // SAFETY: clack's functions of the plugin it made, on the test's thread, its main thread, the plugin
+                // deactivated after each activation that succeeds.
+                let active = unsafe {
+                    let active = (*plugin).activate.expect("the test panics")(plugin, rate, 1, 64);
+                    if active {
+                        (*plugin).deactivate.expect("the test panics")(plugin);
+                    }
+                    active
+                };
+                (active, LATENCY_CHANGES.get())
+            };
+            assert_eq!(activate(48_000.0, true), (true, 1));
+            assert_eq!(activate(96_000.0, false), (false, 1), "it is not active");
+            assert_eq!(activate(96_000.0, true), (true, 2));
+            assert_eq!(activate(96_000.0, true), (true, 2), "told once");
         });
     }
 

@@ -333,6 +333,7 @@ pub(crate) mod tests {
             lives: std::rc::Rc::default(),
             told: std::cell::RefCell::default(),
             told_aux_names: Default::default(),
+            told_latency: Default::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();

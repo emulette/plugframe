@@ -626,6 +626,7 @@ mod tests {
             lives: Rc::default(),
             told: std::cell::RefCell::default(),
             told_aux_names: Default::default(),
+            told_latency: Default::default(),
         };
         let configuration = GuiConfiguration {
             api_type: API,

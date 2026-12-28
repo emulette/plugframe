@@ -5,7 +5,7 @@
 //! The render mode arrives from the host on the main thread, before activation or while active; processing set up
 //! offline renders offline, and from then on each block is taken as offline or not as the mode is when it arrives.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -205,6 +205,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             lives: Rc::new(()),
             told: RefCell::default(),
             told_aux_names: ToldAuxNames::default(),
+            told_latency: Cell::default(),
         };
         let info = host.info();
         main_thread.tell_host(|told| {
@@ -316,6 +317,9 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) told: RefCell<Host>,
     /// The auxiliary ports' names the host has.
     pub(crate) told_aux_names: ToldAuxNames,
+    /// The latency of the last activation that succeeded, which the host has; none before the first. One that fails
+    /// leaves it, where the instance notes the latency as processing is set up.
+    pub(crate) told_latency: Cell<u32>,
 }
 
 impl<P: ClapPlugin> Drop for MainThread<'_, P> {
