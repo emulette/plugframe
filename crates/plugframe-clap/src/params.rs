@@ -205,13 +205,19 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     /// change of a parameter that changes the latency, the main thread's call asks the host to restart the plugin if
     /// the latency changed.
     pub(crate) fn take_changes(&mut self, input: &InputEvents) {
+        self.take_changes_from(input, |frame| frame);
+    }
+
+    /// Takes the changes as `take_changes` does, each from the frame of the block to come that `from` gives for its
+    /// event's.
+    fn take_changes_from(&mut self, input: &InputEvents, from: impl Fn(usize) -> usize) {
         let shared = self.shared;
         let active = &mut self.active;
         if take_changes(input, shared, |index, frame, taken| match taken {
             Taken::Value(normalized) => {
-                active.change_at(&shared.instance.parameters, index, frame, normalized);
+                active.change_at(&shared.instance.parameters, index, from(frame), normalized);
             }
-            Taken::Modulation(amount) => active.modulate_at(index, frame, amount),
+            Taken::Modulation(amount) => active.modulate_at(index, from(frame), amount),
         }) {
             shared.host.request_callback();
         }
@@ -237,8 +243,10 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
 }
 
 impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
+    /// The changes take effect at once, in their order: a flush is no block their times would be frames of, and at a
+    /// frame of the next block they would come after that block's own.
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
-        self.take_changes(input);
+        self.take_changes_from(input, |_| 0);
         self.shared.edits.send(output, self.shared.host);
         self.shared.ask_to_tell_curves();
     }
@@ -252,8 +260,41 @@ mod tests {
         clap_plugin_params,
     };
 
+    use clack_extensions::params::PluginAudioProcessorParams;
+    use clack_plugin::events::Pckn;
+    use clack_plugin::events::event_types::{ParamModEvent, ParamValueEvent};
+    use clack_plugin::events::io::EventBuffer;
+    use clack_plugin::utils::ClapId;
+
     use crate::ClapPlugin;
-    use crate::testing::{BARE_HOST, Metering, with_initialized};
+    use crate::testing::{
+        BARE_HOST, GAIN, Metering, Modulated, Recorded, process_in_place, with_initialized,
+        with_processor,
+    };
+
+    #[test]
+    fn a_flush_on_the_audio_thread_leaves_nothing_for_the_next_block_to_take_later() {
+        let id = ClapId::new(GAIN[0].numeric_id());
+        with_processor::<Modulated, _>(|processor, main_thread| {
+            let mut flushed = EventBuffer::new();
+            flushed.push(&ParamValueEvent::new(16, id, Pckn::match_all(), 0.5));
+            flushed.push(&ParamValueEvent::new(32, id, Pckn::match_all(), 0.25));
+            flushed.push(&ParamModEvent::new(32, id, Pckn::match_all(), 0.125));
+            let mut sent = EventBuffer::new();
+            processor.flush(&flushed.as_input(), &mut sent.as_output());
+            let parameters = &main_thread.shared.instance.parameters;
+            assert_eq!(parameters.plain(0usize), 0.25, "the last one, at once");
+            let mut input = EventBuffer::new();
+            input.push(&ParamValueEvent::new(0, id, Pckn::match_all(), 0.75));
+            let mut channels = [vec![vec![0.0; 64]; 2]];
+            let (status, _) = process_in_place(processor, 64, &mut channels, &input);
+            assert!(status.is_ok());
+            let parts = main_thread.shared.instance.plugin.parts();
+            let read: Vec<_> = parts.iter().map(|part| (part.frames, part.gain)).collect();
+            assert_eq!(read, [(64, 0.875)], "the block's own value, modulated");
+            assert_eq!(parameters.plain(0usize), 0.75);
+        });
+    }
 
     /// The flags a host reads of `P`'s parameters, in order, the bypass's not among them.
     fn flags<P: ClapPlugin>() -> Vec<clap_param_info_flags> {
