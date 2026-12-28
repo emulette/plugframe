@@ -472,6 +472,9 @@ struct EditorWindow<S> {
     raw_keys: RefCell<Vec<RawKey>>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
+    /// The window has the keyboard, as each frame's input says: the system tells only as it changes, and egui's own
+    /// `RawInput` takes it as had.
+    focused: Cell<bool>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
     hovered: RefCell<Vec<HoveredFile>>,
     /// The press on a parameter's control the host took, which egui is not given.
@@ -614,6 +617,7 @@ impl<S: 'static> EditorWindow<S> {
             retry_at: Cell::new(None),
             raw_keys: RefCell::new(Vec::new()),
             input,
+            focused: Cell::new(true),
             hovered: RefCell::new(Vec::new()),
             host_press: HostPress::default(),
             pointer: Cell::new(None),
@@ -764,7 +768,7 @@ impl<S: 'static> EditorWindow<S> {
         }
         let size = self.window.size();
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
-        let mut input = self.input.take();
+        let mut input = taken(&self.input, self.focused.get());
         let raw_keys = self.raw_keys.take();
         let wheel = self.wheel.take();
         // egui gives its input to the first pass of a frame alone, and so does the frame its keys and its wheel.
@@ -1859,19 +1863,17 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 EventStatus::Captured
             }
             Event::Window(WindowEvent::Focused) => {
-                self.input.borrow_mut().focused = true;
+                self.focused.set(true);
                 if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
                     accessibility.focus(true);
                 }
-                // A frame gives the keyboard back to the host's window if nothing of the editor takes the keys.
-                #[cfg(not(target_os = "macos"))]
-                if matches!(self.kind, Kind::Hosted { .. }) {
-                    self.window.request_redraw();
-                }
+                // A frame shows the focus, and on Windows and Linux gives the keyboard back to the host's window if
+                // nothing of the editor takes the keys.
+                self.window.request_redraw();
                 EventStatus::Captured
             }
             Event::Window(WindowEvent::Unfocused) => {
-                self.input.borrow_mut().focused = false;
+                self.focused.set(false);
                 if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
                     accessibility.focus(false);
                 }
@@ -1890,6 +1892,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                     self.egui.memory_mut(|memory| memory.stop_text_input());
                     self.window.request_redraw();
                 }
+                self.window.request_redraw();
                 EventStatus::Captured
             }
             Event::Window(_) => EventStatus::Captured,
@@ -1970,6 +1973,15 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
     }
 }
 
+/// The input a window's frame starts with: what came since the frame before, which `input` is empty of from then on,
+/// and whether the window is `focused`, which stays so between the system's words of it.
+fn taken(input: &RefCell<RawInput>, focused: bool) -> RawInput {
+    RawInput {
+        focused,
+        ..input.take()
+    }
+}
+
 /// How long after the last of `failures` frames that failed in a row the next is drawn: 50 ms after the first, twice
 /// as long after each more, up to a second.
 fn retry_after(failures: u32) -> Duration {
@@ -1996,5 +2008,17 @@ mod tests {
             last = delay;
         }
         assert_eq!(last, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn every_frame_of_a_window_without_the_keyboard_says_so_until_it_has_it_again() {
+        let egui = Context::default();
+        let input = RefCell::new(RawInput::default());
+        for focused in [true, false, false, true] {
+            let mut output = egui.run_ui(taken(&input, focused), |_| {});
+            // No renderer takes the font atlas.
+            output.textures_delta.clear();
+            assert_eq!(egui.input(|input| input.focused), focused);
+        }
     }
 }

@@ -31,6 +31,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on macOS, ⌘C, ⌘X, ⌘V and ⌘A act on the editor's text field on a Korean and any other keyboard of no Latin letters, and a shortcut pressed as text is composed no longer loses that text.
 - plugframe-ui: on macOS, a text field composes the accents typed with the keyboard's own dead keys.
 - plugframe-ui: on macOS, the wheel turns the control under the pointer while another of the host's windows is the active one.
+- plugframe-ui: an editor without the keyboard no longer draws its text field as focused.
 - Windows: a log that several processes or formats write to stays within its size after one of them moves it aside, where the others went on filling `<name>.old.log`.
 - Windows: hot reload loads the next build after one that could not be loaded (AAX), and after the host unloaded and loaded the plugin again (VST3 and CLAP), where the new copy met a locked file of the same name.
 - AAX on Windows: the plugin no longer contains the path of the AAX SDK on the machine that built it.
