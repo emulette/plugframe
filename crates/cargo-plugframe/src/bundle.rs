@@ -439,10 +439,10 @@ mod tests {
 
         let other = folder.path().join("Other");
         package.resources.push(resources.join("moduleinfo.json"));
-        assert!(matches!(
-            copy_resources(&package, &other),
-            Err(BuildError::ResourceNotCopied { .. })
-        ));
+        let error = copy_resources(&package, &other).unwrap_err();
+        assert!(matches!(error, BuildError::ResourceNotCopied { .. }));
+        // The system says only that the file exists, which names no cause.
+        assert!(error.to_string().contains("same name"), "{error}");
     }
 
     #[test]

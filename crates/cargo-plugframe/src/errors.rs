@@ -723,6 +723,16 @@ pub(crate) enum BuildError {
     NotSigned(StepError),
 }
 
+/// Why a file was not added to a bundle's resources. Each is made anew, so one that exists is another file of the same
+/// name, which the system's message does not say.
+fn not_added(error: &io::Error) -> String {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        "another file in the bundle has the same name: rename one of them".to_owned()
+    } else {
+        error.to_string()
+    }
+}
+
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -762,13 +772,15 @@ impl fmt::Display for BuildError {
             }
             Self::ResourceNotCopied { resource, error } => write!(
                 f,
-                "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {error}",
-                resource.display()
+                "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {}",
+                resource.display(),
+                not_added(error)
             ),
             Self::ModuleInfoNotWritten { file, error } => write!(
                 f,
-                "what hosts read of the VST3 bundle without loading it could not be written: {}: {error}",
-                file.display()
+                "what hosts read of the VST3 bundle without loading it could not be written: {}: {}",
+                file.display(),
+                not_added(error)
             ),
             #[cfg(target_os = "macos")]
             Self::LibraryNotNamed(error) => write!(
@@ -895,8 +907,9 @@ impl fmt::Display for AuError {
             ),
             Self::IconNotCopied { icon, error } => write!(
                 f,
-                "the file [package.metadata.plugframe.au] icon names could not be copied into the bundle: {}: {error}",
-                icon.display()
+                "the file [package.metadata.plugframe.au] icon names could not be copied into the bundle: {}: {}",
+                icon.display(),
+                not_added(error)
             ),
         }
     }

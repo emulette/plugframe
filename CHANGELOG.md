@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
 - `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.
+- `cargo plugframe` says that two files have the same name where one of `resources` has that of another file in the bundle, in place of the system's `File exists`.
 
 ## [0.4.0] - 2026-12-27
 
