@@ -4,6 +4,7 @@
 //! the system asks before deleting a file are modal to its active window and wait for the user as menus do; showing a
 //! folder or a file and opening an address ask the user nothing.
 
+use std::ffi::OsString;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
@@ -200,7 +201,7 @@ unsafe fn open_on(dialog: &IFileDialog, folder: Option<&Path>) {
     // SAFETY: the caller made the dialog on this thread, and the string outlives the call, which copies it.
     unsafe {
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
-            &HSTRING::from(folder.as_os_str()),
+            &HSTRING::from(for_shell(folder).as_os_str()),
             None,
         ) {
             // A folder the dialog refuses leaves it where it would open without one.
@@ -315,20 +316,31 @@ pub(crate) fn open_url(url: &str) -> bool {
 
 /// Shows the file at `path` in an Explorer window, selected.
 pub fn reveal(path: &Path) {
-    let mut select = std::ffi::OsString::from("/select,\"");
-    select.push(path.as_os_str());
-    select.push("\"");
     // SAFETY: the strings outlive the call, which copies them.
     unsafe {
         ShellExecuteW(
             Some(owner()),
             w!("open"),
             w!("explorer.exe"),
-            &HSTRING::from(select.as_os_str()),
+            &HSTRING::from(selecting(path)),
             None,
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// What has Explorer show the file at `path` selected, as its arguments.
+fn selecting(path: &Path) -> OsString {
+    let mut select = OsString::from("/select,\"");
+    select.push(for_shell(path));
+    select.push("\"");
+    select
+}
+
+/// `path` as the shell takes one: whole, its parts separated by `\` alone, where Rust's paths have `/` too. One Windows
+/// cannot make whole, as an empty one, stays as it is, for the shell to refuse.
+fn for_shell(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// Tells the user `message`, with `detail` under it, and waits until they close the message box, which the system
@@ -355,6 +367,19 @@ fn owner() -> HWND {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shell_gets_a_path_of_backslashes() {
+        // Compared as text: paths that differ in their separators alone are equal.
+        assert_eq!(
+            for_shell(Path::new("C:/Takes/My songs\\a.wav")).as_os_str(),
+            r"C:\Takes\My songs\a.wav"
+        );
+        assert_eq!(
+            selecting(Path::new("C:/Takes/My songs/a.wav")),
+            r#"/select,"C:\Takes\My songs\a.wav""#
+        );
+    }
 
     #[test]
     fn only_the_shell_s_codes_for_a_cancelled_operation_are_the_user_s_no() {
