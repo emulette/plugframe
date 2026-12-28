@@ -1231,7 +1231,7 @@ impl<S: 'static> EditorWindow<S> {
         self.point_at(view::pointer_in_view(&self.window));
     }
 
-    /// Gives this popup the pointer at `at`, in logical pixels from its top left; `None` outside it.
+    /// Gives this window the pointer at `at`, in logical pixels from its top left; `None` outside it.
     fn point_at(&self, at: Option<Pos2>) {
         let at = at.map(|at| (at.to_vec2() / self.egui.zoom_factor()).to_pos2());
         if at == self.pointer.get() {
@@ -1417,6 +1417,15 @@ impl<S: 'static> EditorWindow<S> {
             }
             MouseEvent::WheelScrolled { delta, modifiers } => {
                 self.set_modifiers(&modifiers);
+                // baseview gives moves only while the window is key on macOS, and a wheel turns what is under the
+                // pointer whether or not it is.
+                #[cfg(target_os = "macos")]
+                if self.lock.borrow().is_none()
+                    && let Some(at) = view::pointer_in_view(&self.window)
+                {
+                    self.point_at(Some(at));
+                    self.tell_hover();
+                }
                 let scrolled = view::scrolled();
                 let notches = input::notches(delta, &scrolled, self.modifiers.get().shift);
                 self.wheel.set(self.wheel.get() + notches);
