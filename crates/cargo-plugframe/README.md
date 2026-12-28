@@ -56,8 +56,8 @@ in a configuration file makes rustc refuse the two). The
   `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
   load the plugin to know it. A hot reload shell has none either, as its library changes.
 
-`bundle` writes each VST3 or CLAP bundle beside the old one and replaces it only after the files are ready and,
-on macOS, signed. A resource that would overwrite another resource or a generated file such as `moduleinfo.json`
+`bundle` and `au` write each bundle beside the old one and replace it only after the files are ready and, on macOS,
+signed. A resource that would overwrite another resource or a generated file such as `moduleinfo.json`
 stops the build.
 
 ## Factory presets as files

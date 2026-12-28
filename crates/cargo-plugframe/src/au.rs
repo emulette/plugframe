@@ -62,15 +62,14 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
         .target_directory
         .join("au-build")
         .join(&package.name);
-    let bundles = package.target_directory.join("bundles");
-    let bundle = path(package);
-    if bundle.exists() {
-        fs::remove_dir_all(&bundle).map_err(BuildError::OldBundleNotRemoved)?;
-    }
     let source = glue.join("cpp/au");
     glue::clear_stale_build(&cmake_build, &source)?;
     let define = |name: &str, value: &str| format!("-D{name}={value}");
-    command::run(
+    write(
+        package,
+        build,
+        icon,
+        &cmake_build,
         Command::new("cmake")
             .arg("-S")
             .arg(&source)
@@ -101,31 +100,55 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
             ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
             .arg(define("PF_RELOAD_DYLIB", &reload))
-            .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
             .arg(define("CMAKE_OSX_ARCHITECTURES", ARCHITECTURES))
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
     )
-    .map_err(AuError::CMake)?;
-    command::run(
-        Command::new("cmake")
-            .arg("--build")
-            .arg(&cmake_build)
-            .args(["--config", "Release", "--parallel"]),
-    )
-    .map_err(AuError::CMake)?;
-    bundle::strip_locals(&bundle::binary(package, &bundle), build)?;
-    let resources = bundle.join("Contents").join("Resources");
-    bundle::copy_resources(package, &resources)?;
-    if let (Some(icon), Some(name)) = (&au.icon, icon) {
-        fs::create_dir_all(&resources)
-            .and_then(|()| bundle::copy_resource(icon, &resources.join(name)))
-            .map_err(|error| AuError::IconNotCopied {
-                icon: icon.clone(),
-                error,
-            })?;
-    }
-    bundle::sign(&bundle)?;
-    Ok(())
+}
+
+/// Configures `cmake_build` with `configure`, which this gives the folder to put the bundle in, builds the bundle there
+/// and completes it, with the manifest's icon under the name `icon`, before it takes the place of the one built before.
+fn write(
+    package: &Package,
+    build: &cargo::Build,
+    icon: Option<&OsStr>,
+    cmake_build: &Path,
+    configure: &mut Command,
+) -> Result<(), Error> {
+    let au = au(package)?;
+    let failed = |path: &Path, error| {
+        BuildError::BundleNotWritten {
+            bundle: path.to_owned(),
+            error,
+        }
+        .into()
+    };
+    bundle::replace(&path(package), failed, |next| {
+        let folder = next.parent().unwrap_or(Path::new("."));
+        command::run(configure.arg(format!(
+            "-DPF_BUNDLE_DIRECTORY={}",
+            folder.to_string_lossy()
+        )))
+        .map_err(AuError::CMake)?;
+        command::run(Command::new("cmake").arg("--build").arg(cmake_build).args([
+            "--config",
+            "Release",
+            "--parallel",
+        ]))
+        .map_err(AuError::CMake)?;
+        bundle::strip_locals(&bundle::binary(package, next), build)?;
+        let resources = next.join("Contents").join("Resources");
+        bundle::copy_resources(package, &resources)?;
+        if let (Some(icon), Some(name)) = (&au.icon, icon) {
+            fs::create_dir_all(&resources)
+                .and_then(|()| bundle::copy_resource(icon, &resources.join(name)))
+                .map_err(|error| AuError::IconNotCopied {
+                    icon: icon.clone(),
+                    error,
+                })?;
+        }
+        bundle::sign(next)?;
+        Ok(())
+    })
 }
 
 /// The name of the file `icon`, which the bundle has it under; an error where it cannot be read or is not an icon file.
@@ -407,9 +430,9 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
-    #[test]
-    fn auval_checks_the_unit_of_the_plugin_s_kind_or_the_manifest_s() {
-        let au = |kind| Au {
+    /// A unit of the subtype `Prob` and the manufacturer `Plgf`, of `kind` where the manifest gives one.
+    fn unit(kind: Option<AuKind>) -> Au {
+        Au {
             kind,
             subtype: "Prob".to_owned(),
             manufacturer: "Plgf".to_owned(),
@@ -417,7 +440,32 @@ mod tests {
             description: "Probe".to_owned(),
             replaces: Vec::new(),
             icon: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_failed_cmake_run_keeps_the_previous_bundle() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let mut package = crate::package::tests::package(Some(unit(None)), None);
+        package.target_directory = folder.path().to_owned();
+        let old = path(&package).join("old");
+        fs::create_dir_all(path(&package)).expect("the test's temporary folder can be written");
+        fs::write(&old, "complete").expect("the test's temporary folder can be written");
+        assert!(matches!(
+            write(
+                &package,
+                &cargo::Build::default(),
+                None,
+                &folder.path().join("au-build"),
+                &mut Command::new("false"),
+            ),
+            Err(Error::Au(AuError::CMake(_)))
+        ));
+        assert_eq!(fs::read(&old).ok().as_deref(), Some(&b"complete"[..]));
+    }
+
+    #[test]
+    fn auval_checks_the_unit_of_the_plugin_s_kind_or_the_manifest_s() {
         for (kind, au_kind, unit_type) in [
             (Kind::Effect, None, "aufx"),
             (Kind::MidiControlledEffect, None, "aumf"),
@@ -426,7 +474,7 @@ mod tests {
             (Kind::Instrument, Some(AuKind::Generator), "augn"),
             (Kind::MidiEffect, None, "aumi"),
         ] {
-            assert_eq!(codes(&au(au_kind), kind), [unit_type, "Prob", "PfVd"]);
+            assert_eq!(codes(&unit(au_kind), kind), [unit_type, "Prob", "PfVd"]);
         }
     }
 
@@ -445,13 +493,8 @@ mod tests {
             ..older(Some("aufx"), "Prob")
         };
         let au = |replaces| Au {
-            kind: None,
-            subtype: "Prob".to_owned(),
-            manufacturer: "Plgf".to_owned(),
-            vendor: "plugframe".to_owned(),
-            description: "Probe".to_owned(),
             replaces,
-            icon: None,
+            ..unit(None)
         };
         // A VST2 plugin's codes may be the unit's own, and so may an older unit's but for its type.
         let listed = au(vec![
