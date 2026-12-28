@@ -372,6 +372,10 @@ constexpr std::array<uint8_t, 16> cPF_StartMark{ 0x9e, 0x1c, 0xd3, 0x47, 0xf8, 0
 /// the host: past what a float loses in any usual range, and less than a hand moves a control.
 constexpr double cPF_SameValue = 1e-4;
 
+/// How far apart two normalized values of a continuous parameter may be and be one value the host gave back in a float,
+/// as plugframe's own state is compared.
+constexpr double cPF_SameInAFloat = 1e-5;
+
 /// Whether the size bytes of plugframe's chunk at data end in cPF_StartMark.
 bool HasStartMark(const uint8_t* data, size_t size)
 {
@@ -1327,6 +1331,34 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 	return restored == PF_RESTORED_ALL ? AAX_SUCCESS : AAX_ERROR_INCORRECT_CHUNK_SIZE;
 }
 
+bool PF_AAX_Parameters::HasValuesOf(const AAX_SPlugInChunk& controls) const
+{
+	mChunkParser.LoadChunk(&controls);
+	for (size_t index = 0; index < mIds.size(); index++)
+	{
+		const AAX_CParamID id = mIds[index].c_str();
+		const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(id);
+		if (!parameter || mFilteredParameters.count(id) != 0)
+			continue;
+		const std::optional<double> now = PlainOf(*parameter);
+		const auto number = static_cast<uint32_t>(index);
+		float continuous = 0;
+		if (parameter->GetValueAsFloat(&continuous))
+		{
+			double saved = 0;
+			if (!mChunkParser.FindDouble(id, &saved) ||
+			    std::abs(plugframe_parameter_to_normalized(mPlugin, number, saved) -
+			             plugframe_parameter_to_normalized(mPlugin, number, continuous)) > cPF_SameInAFloat)
+				return false;
+			continue;
+		}
+		int32_t step = 0;
+		if (!mChunkParser.FindInt32(id, &step) || now != static_cast<double>(step))
+			return false;
+	}
+	return true;
+}
+
 AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const
 {
 	// The SDK's chunk compares the parameters presets hold; plugframe's, a project's state, those as a preset's and the
@@ -1335,7 +1367,13 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 	if (!iChunkP || !oIsEqual)
 		return AAX_ERROR_NULL_ARGUMENT;
 	if (iChunkP->fChunkID != cPF_StateChunkID)
-		return AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
+	{
+		// The SDK compares floats bit by bit, and takes a chunk it does not know for equal.
+		const AAX_Result compared = AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
+		if (compared == AAX_SUCCESS && !*oIsEqual)
+			*oIsEqual = HasValuesOf(*iChunkP);
+		return compared;
+	}
 	if (iChunkP->fSize < 0)
 	{
 		*oIsEqual = false;

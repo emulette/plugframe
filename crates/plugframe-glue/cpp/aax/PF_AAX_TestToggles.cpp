@@ -18,7 +18,9 @@ PfBytes SaveOrFail(const PfPlugin* plugin, bool preset)
 #include "PF_AAX_Parameters.cpp"
 #undef plugframe_save
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 
 namespace
@@ -32,33 +34,34 @@ public:
 	using PF_AAX_Parameters::Synchronize;
 };
 
-/// A new instance as Pro Tools makes one, with the switch at index, which it calls id, and the bypass: each set to the
-/// default the instance gives, and the switch's changes kept for the audio, as an insert's are.
+/// A new instance as Pro Tools makes one, with the parameter at index, which it calls id, and the bypass: each set to
+/// the default the instance gives, and the parameter's changes kept for the audio, as an insert's are, unless told.
 class NewInsert : public HostlessParameters
 {
 public:
-	NewInsert(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
+	NewInsert(const PfPlugin* plugin, uint32_t index, AAX_CParamID id, bool withAudio = true)
 		: mIndex(index)
 		, mId(id)
 	{
 		AAX_IParameter* const parameter = MakeParameter(plugin, index, id);
 		Add(parameter);
 		Add(MakeBypass(true));
-		Synchronize(index, *parameter);
+		if (withAudio)
+			Synchronize(index, *parameter);
 		double start = 0;
 		GetParameterDefaultNormalizedValue(id, &start);
 		Set(start);
 		Bypass(false);
 	}
 
-	/// The host sets the switch, or its bypass.
+	/// The host sets the parameter, or its bypass.
 	void Set(double normalized) { UpdateParameterNormalizedValue(mId, normalized, AAX_eUpdateSource_Unspecified); }
 	void Bypass(bool bypassed)
 	{
 		UpdateParameterNormalizedValue(cDefaultMasterBypassID, bypassed ? 1.0 : 0.0, AAX_eUpdateSource_Unspecified);
 	}
 
-	/// The switch, as the host shows it and as the processing has it.
+	/// The parameter, as the host shows it and as the processing has it.
 	double Shown() const { return Normalized(mId); }
 	double Processed() const { return plugframe_parameter_normalized(PF_AAX_PluginOf(this), mIndex); }
 	/// Whether the host shows the bypass on, and whether the processing is bypassed.
@@ -69,16 +72,18 @@ public:
 		return plugframe_parameter_value(plugin, plugframe_parameter_count(plugin)) != 0.0;
 	}
 
-	/// plugframe's chunk as the host takes it, header and all; empty where it is given none.
-	std::vector<uint8_t> Take() const
+	/// The chunk called chunkID, plugframe's unless told, as the host takes it, header and all; empty where it is given
+	/// none.
+	std::vector<uint8_t> Take(AAX_CTypeID chunkID = cPF_StateChunkID) const
 	{
 		uint32_t size = 0;
-		if (GetChunkSize(cPF_StateChunkID, &size) != AAX_SUCCESS)
+		if (GetChunkSize(chunkID, &size) != AAX_SUCCESS)
 			return {};
 		std::vector<uint8_t> bytes(offsetof(AAX_SPlugInChunk, fData) + size);
 		auto* const chunk = reinterpret_cast<AAX_SPlugInChunk*>(bytes.data());
 		chunk->fSize = static_cast<int32_t>(size);
-		return GetChunk(cPF_StateChunkID, chunk) == AAX_SUCCESS ? bytes : std::vector<uint8_t>{};
+		chunk->fChunkID = chunkID;
+		return GetChunk(chunkID, chunk) == AAX_SUCCESS ? bytes : std::vector<uint8_t>{};
 	}
 
 	void Give(const std::vector<uint8_t>& chunk)
@@ -254,6 +259,32 @@ bool KeepsTheHostsBypass(const PfPlugin* plugin, uint32_t index, AAX_CParamID id
 	return right;
 }
 
+/// Whether neither chunk of an insert whose continuous parameter at index the host gives back as the float beside its
+/// own, as Pro Tools does with a value about halfway between two, compares as changed, and both do once it is moved.
+bool ComparesPastWhatAFloatLoses(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
+{
+	AAX_CTypeID controls = 0;
+	NewInsert insert(plugin, index, id, false);
+	bool right = insert.GetChunkIDFromIndex(0, &controls) == AAX_SUCCESS;
+	for (const double value : { 0.3, 0.45, 0.7 })
+	{
+		insert.Set(value);
+		const std::vector<uint8_t> state = insert.Take();
+		const std::vector<uint8_t> values = insert.Take(controls);
+		const auto own = static_cast<float>(plugframe_parameter_to_plain(plugin, index, value));
+		const float beside = std::nextafter(own, std::numeric_limits<float>::infinity());
+		insert.Set(plugframe_parameter_to_normalized(plugin, index, beside));
+		right = Check(insert.Equals(state), "a state compares as changed by what a float loses") && right;
+		right = Check(insert.Equals(values), "the values compare as changed by what a float loses") && right;
+		insert.Set(value - 0.25);
+		right = Check(!insert.Equals(state), "a state misses a parameter moved") && right;
+		right = Check(!insert.Equals(values), "the values miss a parameter moved") && right;
+	}
+	if (!right)
+		std::fprintf(stderr, "%s\n", id);
+	return right;
+}
+
 /// Whether a save that fails is an error to the host, which then keeps no empty chunk.
 bool TellsOfAFailedSave(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
 {
@@ -281,10 +312,16 @@ int main()
 	bool insertsTested = false;
 	for (uint32_t index = 0; index < plugframe_parameter_count(plugin.get()); ++index)
 	{
-		if (!PF_AAX_HasParameter(plugin.get(), index) || !plugframe_parameter_info(plugin.get(), index).toggle)
+		if (!PF_AAX_HasParameter(plugin.get(), index))
 			continue;
 		std::array<char, cPF_TextBytes> id{};
 		plugframe_parameter_label(plugin.get(), index, PF_LABEL_ID, id.data(), id.size());
+		const PfParameterInfo info = plugframe_parameter_info(plugin.get(), index);
+		if (info.steps == 0 && !info.toggle && info.in_presets && (info.flags & PF_PARAMETER_READ_ONLY) == 0 &&
+		    !ComparesPastWhatAFloatLoses(plugin.get(), index, id.data()))
+			return 1;
+		if (!info.toggle)
+			continue;
 		std::unique_ptr<AAX_IParameter> parameter(MakeParameter(plugin.get(), index, id.data()));
 		// An insert's processing takes an automatable parameter's changes with the audio.
 		if (!insertsTested && parameter->Automatable())

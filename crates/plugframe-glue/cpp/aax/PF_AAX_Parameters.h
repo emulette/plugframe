@@ -64,6 +64,7 @@ public:
 	AAX_Result GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize) const AAX_OVERRIDE;
 	AAX_Result GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* oChunk) const AAX_OVERRIDE;
 	AAX_Result SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInChunk* iChunk) AAX_OVERRIDE;
+	/// Compares the values past what a float loses: the host gives a continuous parameter's back in one.
 	AAX_Result CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const AAX_OVERRIDE;
 	AAX_Result GetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, void* oData,
 	                         uint32_t* oDataWritten) const AAX_OVERRIDE;
@@ -138,6 +139,8 @@ private:
 	void SettleBypass(bool session);
 	/// Whether the host has every parameter at the value the plugin starts at, and the bypass off.
 	bool AtStart() const;
+	/// Whether the parameters presets hold have the values of controls, the SDK's chunk, past what a float loses.
+	bool HasValuesOf(const AAX_SPlugInChunk& controls) const;
 	/// Sets each host parameter to the Rust instance's value.
 	void PushValues();
 	/// Gives the plugin the MIDI the host sent the block on input, a system exclusive message once whole.

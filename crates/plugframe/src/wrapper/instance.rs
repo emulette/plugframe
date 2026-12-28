@@ -837,7 +837,7 @@ impl<P: Plugin> Instance<P> {
     /// `matches_as_preset`, with each parameter at the plain value `plain` gives for its index.
     pub fn matches_as_preset_at(&self, bytes: &[u8], plain: impl Fn(usize) -> f64) -> bool {
         state::decode(bytes).is_ok_and(|saved| {
-            state::matches_at(&saved, &self.parameters, plain, StateKind::Preset)
+            state::matches_as_preset(&saved, &self.parameters, plain)
                 && self
                     .plugin_bytes(&saved, StateKind::Project)
                     .is_ok_and(|plugin| self.plugin.state_matches(&plugin, StateKind::Project))

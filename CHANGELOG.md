@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, or at the default the user saved last, where it started at the parameters' defaults.
 - AAX: settings pasted into an insert leave its bypass as Pro Tools shows it, where the plugin took the bypass of the insert they were copied from.
 - AAX: a value changed while Pro Tools does not run the insert is saved with the session.
+- AAX: Compare in Pro Tools no longer lights on an insert just made whose values Pro Tools gives back changed in a float's last digit.
 - AU and AAX: a plugin that fails to save its state gives the host an error, where the host was told that an empty state was saved.
 - VST3: the key input takes the main bus's surround layout where the track becomes surround, and goes back as it is mono or stereo again.
 - VST3: the hidden parameters that carry MIDI controllers are marked read-only too, as VST3 asks.

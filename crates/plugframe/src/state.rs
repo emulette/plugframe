@@ -236,20 +236,33 @@ pub fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>, StateError> {
 
 /// Whether `apply` would leave `parameters` as they are.
 pub fn matches(saved: &Saved, parameters: &Parameters, kind: StateKind) -> bool {
-    matches_at(saved, parameters, |index| parameters.plain(index), kind)
-}
-
-/// Whether `apply` would leave `parameters` at the plain value `plain` gives for each one's index.
-pub(crate) fn matches_at(
-    saved: &Saved,
-    parameters: &Parameters,
-    plain: impl Fn(usize) -> f64,
-    kind: StateKind,
-) -> bool {
     let values = parameters.values_by_index(&saved.values);
     kept(parameters, kind).all(|(index, parameter)| {
         let value = values[index].unwrap_or(parameter.default);
-        parameter.plain(parameter.normalized(value)) == plain(index)
+        parameter.plain(parameter.normalized(value)) == parameters.plain(index)
+    })
+}
+
+/// How far apart two normalized values of a continuous parameter may be and be one value that a host gave back in a
+/// `f32`: past what the `f32` loses, and less than the last digit a parameter shows.
+const SAME_IN_A_FLOAT: f64 = 1e-5;
+
+/// Whether `apply`, of a preset, would leave `parameters` at the plain value `plain` gives for each one's index, but
+/// for what a continuous one's loses in a host that keeps it in a `f32`.
+pub(crate) fn matches_as_preset(
+    saved: &Saved,
+    parameters: &Parameters,
+    plain: impl Fn(usize) -> f64,
+) -> bool {
+    let values = parameters.values_by_index(&saved.values);
+    kept(parameters, StateKind::Preset).all(|(index, parameter)| {
+        let value = parameter.normalized(values[index].unwrap_or(parameter.default));
+        let now = plain(index);
+        if parameter.step_count() > 0 {
+            parameter.plain(value) == now
+        } else {
+            (value - parameter.normalized(now)).abs() <= SAME_IN_A_FLOAT
+        }
     })
 }
 
@@ -319,6 +332,24 @@ mod tests {
         assert_eq!(restored.plain(0usize), -6.0);
         assert_eq!(restored.plain(1usize), 1.0);
         assert_eq!(saved.plugin, b"own");
+    }
+
+    #[test]
+    fn a_value_a_host_gave_back_in_a_float_is_the_preset_s_and_a_moved_one_or_another_step_is_not()
+    {
+        let parameters = Parameters::new(&LIST);
+        for position in 1..100 {
+            parameters.set_normalized(0usize, f64::from(position) / 100.0);
+            let gain = parameters.plain(0usize);
+            let saved = decode(&encode(&parameters, b"", StateKind::Project)).expect("a state");
+            let with = |gain: f64, mode: f64| {
+                let plain = |index: usize| [gain, mode][index];
+                matches_as_preset(&saved, &parameters, plain)
+            };
+            assert!(with(f64::from(gain as f32), 0.0), "{gain}");
+            assert!(!with(gain + 0.01, 0.0), "{gain}");
+            assert!(!with(gain, 1.0), "{gain}");
+        }
     }
 
     // Zeroed memory is mapped only as it is first written, so these bytes, which a state that leaves them out never
