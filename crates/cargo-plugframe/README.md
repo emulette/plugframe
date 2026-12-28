@@ -8,7 +8,7 @@ cargo install --locked cargo-plugframe --version 0.4.0
 
 ```text
 cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload]
-cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor> [-p <package>]
+cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor [--aax-sdk <folder>]> [-p <package>]
 ```
 
 | Command | Platform | Makes |
@@ -25,8 +25,8 @@ cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
 one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `presets`, `au` and `aax`, which pass them to the
 package's build, as does `--hot-reload` (see [Hot reload](#hot-reload)), which `presets` refuses; the validating
-commands and `doctor`, which build nothing, refuse them. Every command but `aax` refuses `--aax-sdk`, and every one but
-`validate-aax` `--aax-validator`. `cargo plugframe --help` prints the usage.
+commands and `doctor`, which build nothing, refuse them. Every command but `aax` and `doctor` refuses `--aax-sdk`, and
+every one but `validate-aax` `--aax-validator`. `cargo plugframe --help` prints the usage.
 
 What the bundles hold of the build:
 
@@ -242,8 +242,9 @@ where the program does. Avid gives its validator to its developers, and plugfram
 own command around it.
 
 `cargo plugframe doctor` lists what the package's commands need on the machine, as CMake, Xcode, Visual Studio's C++
-tools or the AAX SDK, whether each is there and how to get it, and fails where one is missing. An AAX validator is
-listed too, and its absence is no failure.
+tools or the AAX SDK, whether each is there and how to get it, and fails where one is missing. It looks for the AAX SDK
+where `aax` does, in `--aax-sdk <folder>` or `AAX_SDK_DIR`. An AAX validator is listed too, and its absence is no
+failure.
 
 The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
 Developer ID, Authenticode, PACE signing and notarization are up to you.

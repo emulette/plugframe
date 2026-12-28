@@ -158,7 +158,7 @@ const TOOLS: &[Tool] = &[
         systems: &[MACOS, WINDOWS],
         uses: &[(Part::Aax, "aax")],
         look: Look::AaxSdk,
-        get: "download it from Avid's developer site and name its folder in AAX_SDK_DIR",
+        get: "download it from Avid's developer site and name its folder with --aax-sdk or in AAX_SDK_DIR",
         optional: false,
     },
     Tool {
@@ -219,10 +219,12 @@ fn parts(package: &Package, system: &str) -> Result<Vec<Part>, ManifestError> {
 }
 
 /// Prints each tool `package` needs here, what for, whether it is there and how to get it where it is not; an error
-/// where one that is not optional is missing.
-pub(crate) fn run(package: &Package) -> Result<(), Error> {
+/// where one that is not optional is missing. The AAX SDK is looked for in `aax_sdk`, or where `AAX_SDK_DIR` names it.
+pub(crate) fn run(package: &Package, aax_sdk: Option<&Path>) -> Result<(), Error> {
     let system = env::consts::OS;
-    let found = look(system, &parts(package, system)?, &is_there);
+    let found = look(system, &parts(package, system)?, &|look| {
+        is_there(look, aax_sdk)
+    });
     #[expect(
         clippy::disallowed_methods,
         reason = "what the machine has is the command's output"
@@ -259,8 +261,8 @@ fn missing(found: &[Found]) -> Result<(), Error> {
     }
 }
 
-/// Whether this machine has what `look` looks for.
-fn is_there(look: Look) -> bool {
+/// Whether this machine has what `look` looks for, the AAX SDK in `aax_sdk` where it is given.
+fn is_there(look: Look, aax_sdk: Option<&Path>) -> bool {
     let path = env::var_os("PATH").unwrap_or_default();
     match look {
         Look::Program(names) => names.iter().any(|name| is_program(Path::new(name), &path)),
@@ -286,9 +288,7 @@ fn is_there(look: Look) -> bool {
                 })
                 .is_some_and(|said| !said.trim_ascii().is_empty())
         }
-        Look::AaxSdk => {
-            env::var_os(aax::SDK_VARIABLE).is_some_and(|sdk| aax::is_sdk(Path::new(&sdk)))
-        }
+        Look::AaxSdk => aax::sdk_folder(aax_sdk).is_some_and(|sdk| aax::is_sdk(&sdk)),
         Look::AaxValidator => env::var_os(AAX_VALIDATOR_VARIABLE)
             .is_some_and(|program| is_program(Path::new(&program), &path)),
     }
@@ -402,6 +402,18 @@ mod tests {
             but(&[Look::Xcode, Look::AaxSdk, Look::AaxValidator]),
             Err(Error::ToolsMissing(missing)) if missing == ["Xcode", "the AAX SDK"]
         ));
+    }
+
+    #[test]
+    fn the_aax_sdk_is_looked_for_in_the_folder_given() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let there = || is_there(Look::AaxSdk, Some(folder.path()));
+        assert!(!there());
+        let cmake = folder.path().join("cmake");
+        fs::create_dir(&cmake).expect("the test's temporary folder can be written");
+        fs::write(cmake.join("AAX_SDKFunctions.cmake"), "")
+            .expect("the test's temporary folder can be written");
+        assert!(there());
     }
 
     #[test]

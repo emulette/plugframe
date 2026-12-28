@@ -18,7 +18,7 @@ use crate::errors::{AaxError, AaxManifestError, BuildError, Error, ManifestError
 use crate::glue;
 use crate::package::{Aax, AaxLayout, AaxReplaced, Kind, Package};
 
-pub(crate) const SDK_VARIABLE: &str = "AAX_SDK_DIR";
+const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
 #[cfg(target_os = "macos")]
 const ARCHITECTURE: [&str; 1] = ["-DCMAKE_OSX_ARCHITECTURES=arm64"];
@@ -401,10 +401,7 @@ pub(crate) fn build(
     if cfg!(target_os = "linux") {
         return Err(AaxError::OnLinux.into());
     }
-    let sdk = match sdk {
-        Some(sdk) => sdk.to_path_buf(),
-        None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(AaxError::NoSdk)?),
-    };
+    let sdk = sdk_folder(sdk).ok_or(AaxError::NoSdk)?;
     // CMake runs in its build folder: the SDK's path is made absolute first, without the `\\?\` prefix Windows'
     // canonical paths carry, which MSVC cannot open the SDK's sources through.
     let sdk = std::path::absolute(&sdk)
@@ -559,6 +556,13 @@ pub(crate) fn path(package: &Package) -> PathBuf {
         .target_directory
         .join("bundles")
         .join(format!("{}.aaxplugin", package.bundle_name))
+}
+
+/// The folder the SDK is looked for in: `given`, `--aax-sdk`'s, or else the one `AAX_SDK_DIR` names.
+pub(crate) fn sdk_folder(given: Option<&Path>) -> Option<PathBuf> {
+    given
+        .map(Path::to_path_buf)
+        .or_else(|| env::var_os(SDK_VARIABLE).map(PathBuf::from))
 }
 
 /// Whether `folder` holds the SDK, by the file the glue's CMake build reads of it.

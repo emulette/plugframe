@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use bundle::Format;
 use errors::{Error, ValidationError};
 
-const USAGE: &str = "usage: cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor> [-p <package>]";
+const USAGE: &str = "usage: cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor [--aax-sdk <folder>]> [-p <package>]";
 
 /// What the arguments ask for.
 struct Arguments {
@@ -123,7 +123,7 @@ fn run() -> Result<(), Error> {
             arguments.aax_validator.as_deref(),
             env::var_os(doctor::AAX_VALIDATOR_VARIABLE),
         )?,
-        "doctor" => doctor::run(&package)?,
+        "doctor" => doctor::run(&package, arguments.aax_sdk.as_deref())?,
         _ => return Err(Error::Arguments),
     }
     Ok(())
@@ -157,7 +157,7 @@ const BUILD_NOTHING: [&str; 4] = ["validate", "validate-au", "validate-aax", "do
 
 /// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. `None` for
 /// `--help` or `-h`, which asks for the usage. A command not known, any argument not known, `--aax-sdk` for a command
-/// other than `aax`, `--aax-validator` for one other than `validate-aax`, or a build's flag for a command that builds
+/// other than `aax` and `doctor`, `--aax-validator` for one other than `validate-aax`, or a build's flag for a command that builds
 /// nothing, is refused, not ignored: `--relase` would build for debug. The command is checked before the package is
 /// looked for, so that its error is the usage.
 fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
@@ -199,7 +199,7 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
     }
     let builds = !BUILD_NOTHING.contains(&parsed.command.as_str());
     let build = &parsed.build;
-    if (parsed.aax_sdk.is_some() && parsed.command != "aax")
+    if (parsed.aax_sdk.is_some() && !matches!(parsed.command.as_str(), "aax" | "doctor"))
         || (parsed.aax_validator.is_some() && parsed.command != "validate-aax")
         || (!builds
             && (build.release || build.locked || build.features.is_some() || build.hot_reload))
@@ -286,8 +286,13 @@ mod tests {
     }
 
     #[test]
-    fn only_aax_takes_the_sdk_s_folder() {
-        assert!(matches!(parsed(&["aax", "--aax-sdk", "sdk"]), Ok(Some(_))));
+    fn only_aax_and_doctor_take_the_sdk_s_folder() {
+        for command in ["aax", "doctor"] {
+            assert!(
+                matches!(parsed(&[command, "--aax-sdk", "sdk"]), Ok(Some(_))),
+                "{command}"
+            );
+        }
         assert!(matches!(
             parsed(&["bundle", "--aax-sdk", "sdk"]),
             Err(Error::Arguments)

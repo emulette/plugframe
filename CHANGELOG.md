@@ -12,6 +12,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a new instance in Pro Tools starts at the values `Plugin::initial_values` sets, where it started at the parameters' defaults, and one made after the user saved another default starts at that one without a restart of Pro Tools.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.
+- `cargo plugframe doctor` takes `--aax-sdk <folder>`, as `aax` does, where it found the AAX SDK by `AAX_SDK_DIR` alone.
 
 ## [0.4.0] - 2026-12-27
 
