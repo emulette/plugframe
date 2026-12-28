@@ -43,8 +43,14 @@ pub(crate) fn text() -> Option<String> {
             .count();
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(units, length));
         let _ = GlobalUnlock(data);
-        Some(text)
+        Some(with_line_feeds(&text))
     }
+}
+
+/// `text` with its lines ended as egui's fields have them, by a line feed alone: Windows ends a line on the clipboard by
+/// a carriage return and a line feed, which a field would show or keep.
+fn with_line_feeds(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 /// Puts `text` on the clipboard in place of what it held.
@@ -71,5 +77,15 @@ pub(crate) fn set_text(text: &str) {
         if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_err() {
             let _ = GlobalFree(Some(memory));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_lines_end_by_a_line_feed_alone() {
+        assert_eq!(with_line_feeds("a\r\n\r\nb\nc\r\n"), "a\n\nb\nc\n");
     }
 }
