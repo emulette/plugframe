@@ -2,12 +2,12 @@
 //! folder the first time it is needed, then run on the bundle.
 
 use std::env::consts::EXE_SUFFIX;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::command;
 use crate::errors::ValidationError;
+use crate::fetched;
 use crate::package::Package;
 
 const SDK_REPOSITORY: &str = "https://github.com/steinbergmedia/vst3sdk.git";
@@ -50,30 +50,12 @@ fn build(package: &Package) -> Result<PathBuf, ValidationError> {
         return Ok(validator);
     }
     let source = sdk.join("src");
-    if !checked_out(&source) {
-        // A checkout stopped part-way, as by a failed fetch, starts over.
-        if source.exists() {
-            fs::remove_dir_all(&source).map_err(ValidationError::CheckoutNotRemoved)?;
-        }
-        command::run(Command::new("git").args(["init", "--quiet"]).arg(&source))
-            .map_err(ValidationError::ValidatorNotBuilt)?;
-        // The SDK's submodules are named relative to its own remote, so the remote is the repository's origin.
-        for arguments in [
-            &["remote", "add", "origin", SDK_REPOSITORY][..],
-            &["fetch", "--quiet", "--depth", "1", "origin", SDK_COMMIT],
-            &["checkout", "--quiet", "FETCH_HEAD"],
-        ] {
-            command::run(Command::new("git").current_dir(&source).args(arguments))
-                .map_err(ValidationError::ValidatorNotBuilt)?;
-        }
-        command::run(
-            Command::new("git")
-                .current_dir(&source)
-                .args(["submodule", "update", "--init", "--depth", "1"])
-                .args(SDK_PARTS),
-        )
-        .map_err(ValidationError::ValidatorNotBuilt)?;
-    }
+    fetched::once(
+        &source,
+        "CMakeLists.txt",
+        ValidationError::CheckoutNotMade,
+        || check_out(&source),
+    )?;
     command::run(
         Command::new("cmake")
             .arg("-S")
@@ -99,10 +81,24 @@ fn build(package: &Package) -> Result<PathBuf, ValidationError> {
     Ok(validator)
 }
 
-/// Whether the SDK's checkout in `source` finished: each part the validator is built from holds its files, which
-/// only the last step, the submodules' update, puts there.
-fn checked_out(source: &Path) -> bool {
-    SDK_PARTS.iter().all(|part| {
-        fs::read_dir(source.join(part)).is_ok_and(|mut entries| entries.next().is_some())
-    })
+/// Checks the SDK out in `source`, with the parts the validator is built from.
+fn check_out(source: &Path) -> Result<(), ValidationError> {
+    command::run(Command::new("git").args(["init", "--quiet"]).arg(source))
+        .map_err(ValidationError::ValidatorNotBuilt)?;
+    // The SDK's submodules are named relative to its own remote, so the remote is the repository's origin.
+    for arguments in [
+        &["remote", "add", "origin", SDK_REPOSITORY][..],
+        &["fetch", "--quiet", "--depth", "1", "origin", SDK_COMMIT],
+        &["checkout", "--quiet", "FETCH_HEAD"],
+    ] {
+        command::run(Command::new("git").current_dir(source).args(arguments))
+            .map_err(ValidationError::ValidatorNotBuilt)?;
+    }
+    command::run(
+        Command::new("git")
+            .current_dir(source)
+            .args(["submodule", "update", "--init", "--depth", "1"])
+            .args(SDK_PARTS),
+    )
+    .map_err(ValidationError::ValidatorNotBuilt)
 }

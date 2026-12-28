@@ -6,12 +6,14 @@
 //! the changes.
 
 use std::env::consts::EXE_SUFFIX;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::cargo;
 use crate::command;
 use crate::errors::ValidationError;
+use crate::fetched;
 use crate::package::Package;
 
 const REPOSITORY: &str = "https://github.com/free-audio/clap-validator.git";
@@ -29,29 +31,44 @@ pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), Validatio
 fn build(package: &Package) -> Result<PathBuf, ValidationError> {
     let folder = package.target_directory.join("clap-validator").join(COMMIT);
     let target = folder.join("build");
-    let validator = target
-        .join("release")
-        .join(format!("clap-validator{EXE_SUFFIX}"));
+    let validator = target.join("release").join(executable());
     if validator.exists() {
         return Ok(validator);
     }
     let source = folder.join("src");
-    if !source.join("Cargo.toml").exists() {
-        command::run(Command::new("git").args(["init", "--quiet"]).arg(&source))
+    fetched::once(
+        &source,
+        "Cargo.toml",
+        ValidationError::CheckoutNotMade,
+        || check_out(&source),
+    )?;
+    compile(&source, &target, &validator)?;
+    Ok(validator)
+}
+
+fn executable() -> String {
+    format!("clap-validator{EXE_SUFFIX}")
+}
+
+/// Checks the validator's sources out in `source`.
+fn check_out(source: &Path) -> Result<(), ValidationError> {
+    command::run(Command::new("git").args(["init", "--quiet"]).arg(source))
+        .map_err(ValidationError::ValidatorNotBuilt)?;
+    for arguments in [
+        &["fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT][..],
+        &["checkout", "--quiet", "FETCH_HEAD"],
+    ] {
+        command::run(Command::new("git").current_dir(source).args(arguments))
             .map_err(ValidationError::ValidatorNotBuilt)?;
-        command::run(
-            Command::new("git")
-                .current_dir(&source)
-                .args(["fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT]),
-        )
-        .map_err(ValidationError::ValidatorNotBuilt)?;
-        command::run(Command::new("git").current_dir(&source).args([
-            "checkout",
-            "--quiet",
-            "FETCH_HEAD",
-        ]))
-        .map_err(ValidationError::ValidatorNotBuilt)?;
     }
+    Ok(())
+}
+
+/// Builds the validator of `source` in the folder `target` and puts it at `validator`. It runs on this machine, so it is
+/// built for this machine by name, whatever target the environment or a cargo configuration sets: the plugin may be
+/// built for another.
+fn compile(source: &Path, target: &Path, validator: &Path) -> Result<(), ValidationError> {
+    let host = cargo::host(source).map_err(ValidationError::ValidatorNotBuilt)?;
     command::run(
         Command::new(cargo::program())
             .args([
@@ -60,13 +77,58 @@ fn build(package: &Package) -> Result<PathBuf, ValidationError> {
                 "--locked",
                 "--package",
                 "clap-validator",
+                "--target",
+                &host,
             ])
             .arg("--manifest-path")
             .arg(source.join("Cargo.toml"))
             .arg("--target-dir")
-            .arg(&target)
-            .current_dir(&source),
+            .arg(target)
+            .current_dir(source),
     )
     .map_err(ValidationError::ValidatorNotBuilt)?;
-    Ok(validator)
+    validator
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| {
+            let built = target.join(&host).join("release").join(executable());
+            fs::rename(built, validator)
+        })
+        .map_err(|error| ValidationError::ValidatorNotBuilt(error.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_validator_is_built_for_this_machine_where_cargo_is_configured_for_another() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let source = folder.path().join("src");
+        let write = |file: &str, text: &str| {
+            let file = source.join(file);
+            file.parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&file, text))
+                .expect("the test's temporary folder can be written");
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"clap-validator\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        write(
+            "Cargo.lock",
+            "version = 3\n\n[[package]]\nname = \"clap-validator\"\nversion = \"0.1.0\"\n",
+        );
+        write("src/main.rs", "fn main() {}\n");
+        // As `CARGO_BUILD_TARGET` does, it has cargo build for that target, into a folder of its name.
+        write(
+            ".cargo/config.toml",
+            "[build]\ntarget = \"wasm32-unknown-unknown\"\n",
+        );
+        let target = folder.path().join("build");
+        let validator = target.join("release").join(executable());
+        compile(&source, &target, &validator).expect("the validator builds");
+        assert!(validator.exists());
+    }
 }

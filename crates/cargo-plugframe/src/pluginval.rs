@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::command;
 use crate::errors::ValidationError;
+use crate::fetched;
 use crate::package::Package;
 
 const VERSION: &str = "1.0.4";
@@ -54,14 +55,21 @@ pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), Validatio
 /// pluginval, downloaded and checked if it is not yet.
 fn fetch(package: &Package) -> Result<PathBuf, ValidationError> {
     let folder = package.target_directory.join("pluginval").join(VERSION);
-    let pluginval = folder.join(EXECUTABLE);
-    if pluginval.exists() {
-        return Ok(pluginval);
-    }
+    fetched::once(
+        &folder,
+        EXECUTABLE,
+        |error| ValidationError::PluginvalNotFetched(error.into()),
+        || download(&folder),
+    )?;
+    Ok(folder.join(EXECUTABLE))
+}
+
+/// Downloads pluginval's archive, checks it and unpacks it into `folder`.
+fn download(folder: &Path) -> Result<(), ValidationError> {
     let written = |result: std::io::Result<()>| {
         result.map_err(|error| ValidationError::PluginvalNotFetched(error.into()))
     };
-    written(fs::create_dir_all(&folder))?;
+    written(fs::create_dir_all(folder))?;
     let archive = folder.join(ARCHIVE);
     command::run(
         Command::new("curl")
@@ -88,9 +96,8 @@ fn fetch(package: &Package) -> Result<PathBuf, ValidationError> {
         written(fs::remove_file(&archive))?;
         return Err(ValidationError::PluginvalChanged(digest));
     }
-    command::run(&mut unzip(&archive, &folder)).map_err(ValidationError::PluginvalNotFetched)?;
-    written(fs::remove_file(&archive))?;
-    Ok(pluginval)
+    command::run(&mut unzip(&archive, folder)).map_err(ValidationError::PluginvalNotFetched)?;
+    written(fs::remove_file(&archive))
 }
 
 /// The command that unpacks the zip `archive` into `folder`, keeping the app's bundle as it is signed.

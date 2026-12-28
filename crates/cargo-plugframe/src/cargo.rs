@@ -25,6 +25,22 @@ pub(crate) fn program() -> OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+/// The target triple of this machine, as the cargo that builds in `folder` names it.
+pub(crate) fn host(folder: &Path) -> Result<String, StepError> {
+    let output = Command::new(program())
+        .arg("-vV")
+        .current_dir(folder)
+        .output()?;
+    if !output.status.success() {
+        return Err(StepError::Status(output.status));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .map(str::to_owned)
+        .ok_or(StepError::NoHost)
+}
+
 /// How cargo builds the library, as the command line asks.
 #[derive(Default)]
 pub(crate) struct Build {

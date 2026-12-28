@@ -16,6 +16,7 @@ mod command;
 mod describe;
 mod doctor;
 mod errors;
+mod fetched;
 mod glue;
 mod hot_reload;
 mod library;

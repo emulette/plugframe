@@ -143,6 +143,8 @@ pub(crate) enum StepError {
     System(io::Error),
     /// The command ran and did not succeed.
     Status(ExitStatus),
+    /// Cargo ran and did not name the target it runs on.
+    NoHost,
 }
 
 impl fmt::Display for StepError {
@@ -150,6 +152,7 @@ impl fmt::Display for StepError {
         match self {
             Self::System(error) => error.fmt(f),
             Self::Status(status) => status.fmt(f),
+            Self::NoHost => f.write_str("cargo -vV names no host"),
         }
     }
 }
@@ -159,7 +162,7 @@ impl StdError for StepError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
             Self::System(error) => error.source(),
-            Self::Status(_) => None,
+            Self::Status(_) | Self::NoHost => None,
         }
     }
 }
@@ -1069,7 +1072,8 @@ pub(crate) enum ValidationError {
     HotReloadShell(PathBuf),
     /// A command that builds a validator failed.
     ValidatorNotBuilt(StepError),
-    CheckoutNotRemoved(io::Error),
+    /// The checkout of a validator's sources could not be started over, or marked as finished.
+    CheckoutNotMade(io::Error),
     PluginvalNotFetched(StepError),
     /// The SHA-256 of the archive downloaded, which is not the one plugframe checked.
     PluginvalChanged(String),
@@ -1095,9 +1099,9 @@ impl fmt::Display for ValidationError {
                 binary.display()
             ),
             Self::ValidatorNotBuilt(error) => write!(f, "a command failed: {error}"),
-            Self::CheckoutNotRemoved(error) => write!(
+            Self::CheckoutNotMade(error) => write!(
                 f,
-                "the VST3 SDK's unfinished checkout in the target folder could not be removed: {error}"
+                "a validator's sources could not be checked out anew in the target folder: {error}"
             ),
             Self::PluginvalNotFetched(error) => write!(
                 f,
@@ -1121,7 +1125,7 @@ impl fmt::Display for ValidationError {
 impl StdError for ValidationError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
-            Self::BinaryUnread { error, .. } | Self::CheckoutNotRemoved(error) => Some(error),
+            Self::BinaryUnread { error, .. } | Self::CheckoutNotMade(error) => Some(error),
             Self::ValidatorNotBuilt(error)
             | Self::PluginvalNotFetched(error)
             | Self::ClapValidator(error)
