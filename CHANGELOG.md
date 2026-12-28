@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a plugin no longer asks the host for a call while the host stops, deactivates or destroys it, which crashed REAPER as another project was opened, but once it runs again.
 - VST3: the key input takes the main bus's surround layout where the track becomes surround, and goes back as it is mono or stereo again.
 - VST3: the hidden parameters that carry MIDI controllers are marked read-only too, as VST3 asks.
+- VST3: a preset's state says that it is one: a host that gives it back without saying so leaves the parameters kept out of presets as they are.
 - CLAP: a plugin that takes notes and gives a tail with `Tail::Samples` is no longer put to sleep in the silence between its echoes.
 - CLAP: parameter changes the host flushes on the audio thread take effect at once, where they could overwrite newer values of the next block.
 - CLAP: the host is told of a changed latency also where the activation that brought it failed and a later one succeeds.

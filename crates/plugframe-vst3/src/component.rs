@@ -1071,8 +1071,11 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kResultFalse;
             };
             // The host learns the values the state set, though the plugin did not take back its own part of it.
-            let kind = stream::kind(state).unwrap_or_else(|| self.reaper_restored_kind());
-            let plugin = match self.shared.instance.take_back(&bytes, kind) {
+            let (bytes, marked) = stream::unmarked(&bytes);
+            let kind = stream::kind(state)
+                .or(marked)
+                .unwrap_or_else(|| self.reaper_restored_kind());
+            let plugin = match self.shared.instance.take_back(bytes, kind) {
                 Restored::Nothing(_) => return kResultFalse,
                 Restored::Parameters(plugin) => plugin,
             };
@@ -1098,7 +1101,10 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kInvalidArgument;
             };
             let kind = stream::kind(state).unwrap_or(StateKind::Project);
-            stream::write_all(state, &self.shared.instance.save(kind))
+            stream::write_all(
+                state,
+                &stream::marked(self.shared.instance.save(kind), kind),
+            )
         })
     }
 }
