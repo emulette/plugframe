@@ -276,9 +276,23 @@ pub(crate) fn validate(package: &Package) -> Result<(), Error> {
     let result = run_auval(au, package.kind)
         .map_err(Error::from)
         .and_then(|()| pluginval::validate(package, &installed).map_err(Error::from));
-    let removed =
-        fs::remove_dir_all(&installed).map_err(|error| AuError::NotInstalled(error.into()).into());
-    result.and(removed)
+    concluded(result, &installed)
+}
+
+/// `result`, what the validators say of the plugin by its copy `copy`, once the copy is removed. It stands where the copy
+/// cannot be, which a note then names.
+fn concluded(result: Result<(), Error>, copy: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(copy) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            let left = AuError::ValidatedLeft {
+                copy: copy.to_path_buf(),
+                error,
+            };
+            crate::note(&left.to_string());
+        }
+        _ => {}
+    }
+    result
 }
 
 /// Installs a copy of `bundle` with the validation codes in the user's AU folder, in place of one an earlier
@@ -550,6 +564,27 @@ mod tests {
                 "{unread:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_leaves_what_the_validators_say() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let copy = component(folder.path());
+        let contents = copy.join("Contents");
+        let set_mode = |mode| {
+            fs::set_permissions(&contents, fs::Permissions::from_mode(mode))
+                .expect("the test's folder is its own");
+        };
+        set_mode(0o555);
+        let passed = concluded(Ok(()), &copy);
+        let failed = concluded(Err(AuError::Auval.into()), &copy);
+        set_mode(0o755);
+        assert!(copy.exists() && passed.is_ok());
+        assert!(matches!(failed, Err(Error::Au(AuError::Auval))));
+        assert!(concluded(Ok(()), &copy).is_ok());
+        assert!(!copy.exists());
     }
 
     #[test]

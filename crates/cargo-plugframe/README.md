@@ -236,7 +236,7 @@ they compare it with the value where nothing was played.
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named
 `<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
-checked in its place.
+checked in its place. Where the copy cannot be removed afterwards, a note says where it is.
 
 `validate-aax` gives the program named the path of `target/bundles/<name>.aaxplugin` as its one argument, and fails
 where the program does. Avid gives its validator to its developers, and plugframe has nothing of it: the program is your

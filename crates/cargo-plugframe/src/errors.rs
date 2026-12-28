@@ -850,6 +850,11 @@ pub(crate) enum AuError {
         copy: PathBuf,
         removal: io::Error,
     },
+    /// The copy the validators ran on stayed: told in a note.
+    ValidatedLeft {
+        copy: PathBuf,
+        error: io::Error,
+    },
     AuvalNotRun(StepError),
     /// auval ran to its end and did not pass the AU.
     Auval,
@@ -903,6 +908,11 @@ impl fmt::Display for AuError {
                 "{error}; the copy validated could not be removed, and hosts may find it in place of the release: remove it: {}: {removal}",
                 copy.display()
             ),
+            Self::ValidatedLeft { copy, error } => write!(
+                f,
+                "the copy of the AU validated could not be removed, and hosts list it beside the plugin: remove it: {}: {error}",
+                copy.display()
+            ),
             Self::AuvalNotRun(error) => write!(f, "the AU failed auval: {error}"),
             Self::Auval => f.write_str("the AU failed auval"),
             Self::NotPrinted(error) => error.fmt(f),
@@ -936,6 +946,7 @@ impl StdError for AuError {
             | Self::AuvalNotRun(error) => Some(error),
             Self::CopyLeft { error, .. } => Some(error),
             Self::NotPrinted(error) => error.source(),
+            Self::ValidatedLeft { error, .. } => Some(error),
             Self::IconNotRead { error, .. } | Self::IconNotCopied { error, .. } => Some(error),
             Self::ReplacesItself(_)
             | Self::ReplacedTwice(_)
