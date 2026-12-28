@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use plugframe::{Editor, EditorContext, NoHost, OpenEditor, Parameters, ParentWindow};
 use plugframe_ui::EguiEditor;
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, GetWindowRect, MSG,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
@@ -63,6 +64,12 @@ impl Host {
     pub fn editor_window(&self) -> HWND {
         // SAFETY: only looks the host's window's child up.
         unsafe { GetWindow(self.window, GW_CHILD) }.expect("the editor opened a window")
+    }
+
+    /// Takes the mouse from the window that has it, as a dialog of the host's does.
+    pub fn take_mouse(&self) {
+        // SAFETY: the window is this thread's own.
+        unsafe { SetCapture(self.window) };
     }
 
     /// Takes the thread's messages until `done`, the queue emptying each time.

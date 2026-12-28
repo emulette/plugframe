@@ -9,7 +9,10 @@ use std::rc::Rc;
 
 use plugframe_ui::editor;
 use plugframe_ui::egui::vec2;
-use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_DPICHANGED_AFTERPARENT};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, WM_DPICHANGED_AFTERPARENT, WM_LBUTTONDOWN, WM_MOUSEMOVE,
+};
 
 use host::{Host, place};
 
@@ -44,5 +47,28 @@ fn an_editor_told_of_its_host_s_dpi_keeps_its_place_and_size_at_the_same_one() {
     // SAFETY: the window is this thread's, and the message has no arguments.
     unsafe { SendMessageW(window, WM_DPICHANGED_AFTERPARENT, None, None) };
     assert_eq!((shown.get(), place(window)), before);
+    drop(open);
+}
+
+#[test]
+fn a_press_ends_as_the_host_takes_the_mouse() {
+    let host = Host::new((400, 300));
+    let held = Rc::new(Cell::new(false));
+    let holds = Rc::clone(&held);
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |ui, (), _| {
+        holds.set(ui.input(|input| input.pointer.primary_down()));
+    }));
+    let window = host.editor_window();
+    // 20 pixels from the left and from the top.
+    let at = Some(LPARAM(20 | 20 << 16));
+    // SAFETY: the window is this thread's, and the messages carry no pointers.
+    unsafe {
+        SendMessageW(window, WM_MOUSEMOVE, None, at);
+        // The left button held, `MK_LBUTTON`.
+        SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), at);
+    }
+    host.until(|| held.get());
+    host.take_mouse();
+    host.until(|| !held.get());
     drop(open);
 }

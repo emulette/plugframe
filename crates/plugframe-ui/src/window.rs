@@ -1088,6 +1088,19 @@ impl<S: 'static> EditorWindow<S> {
         }
     }
 
+    /// Ends the press of a button held in the window where another took the mouse from it, as a host's dialog does: its
+    /// release goes there, and the window never hears of it. One the host took is the host's to end.
+    #[cfg(windows)]
+    fn check_capture(&self) {
+        // egui holds a button only once a frame gave it the press: looked at again after it.
+        if button_waits(&self.input.borrow().events) || !subclass::take_capture_lost(&self.window) {
+            return;
+        }
+        if !self.host_press.is_held() && self.egui.input(|input| input.pointer.any_down()) {
+            self.end_press();
+        }
+    }
+
     /// Shows `cursor` over the view, if it is another than the one shown.
     fn show_cursor(&self, cursor: MouseCursor) {
         if self.cursor.replace(cursor) == cursor {
@@ -1383,6 +1396,8 @@ impl<S: 'static> EditorWindow<S> {
     fn on_mouse(&self, event: MouseEvent) -> EventStatus {
         #[cfg(target_os = "macos")]
         self.last_event.follow();
+        #[cfg(windows)]
+        self.check_capture();
         if self.ended_press.takes(&event) {
             return EventStatus::Captured;
         }
@@ -1929,6 +1944,8 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.context.resize_limits_changed();
             }
             self.check_pointer_lock();
+            #[cfg(windows)]
+            self.check_capture();
             // The window that opened this one asked it to close.
             if let Kind::Beside { tracked, .. } = &self.kind
                 && tracked.close.get()
@@ -2002,6 +2019,14 @@ fn taken(input: &RefCell<RawInput>, focused: bool) -> RawInput {
         focused,
         ..input.take()
     }
+}
+
+/// Whether a press or a release waits among `events` for the frame that gives it to egui.
+#[cfg(windows)]
+fn button_waits(events: &[egui::Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, egui::Event::PointerButton { .. }))
 }
 
 /// How long after the last of `failures` frames that failed in a row the next is drawn: 50 ms after the first, twice
