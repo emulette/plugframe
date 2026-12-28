@@ -11,10 +11,15 @@ use std::iter;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// The fewest frames blocks are taken to hold on average: the header ring has room for a header for every this many
-/// frames the sample ring holds.
+/// frames the sample ring holds. A header may be far larger than a frame, so that one for each frame, which blocks of
+/// any length would need, could take many times the samples' memory.
 const MIN_AVERAGE_FRAMES: usize = 32;
 
-/// A ring of `channels` channels holding at least `frames` frames, and two blocks of `max_frames`.
+/// A ring of `channels` channels holding at least two blocks of `max_frames`, and at least `frames` frames in blocks
+/// of 32 frames or more on average.
+///
+/// It has room for one block for every 32 frames it holds, so that shorter blocks fill it sooner: of 16 frames each,
+/// with half of `frames`. For a plugin that must hold as long in such blocks, ask for as many times the frames.
 ///
 /// # Panics
 ///
@@ -26,7 +31,9 @@ pub fn ring<H: Copy + Default>(
     max_frames: usize,
 ) -> (Writer<H>, Reader<H>) {
     let frames = frames.max(max_frames.saturating_mul(2)).max(1);
-    let (mut headers_in, mut headers_out) = RingBuffer::new(frames / MIN_AVERAGE_FRAMES + 1);
+    // Two at least, for the two blocks of `max_frames`, however short.
+    let headers = (frames / MIN_AVERAGE_FRAMES + 1).max(2);
+    let (mut headers_in, mut headers_out) = RingBuffer::new(headers);
     let (mut samples_in, mut samples_out) = RingBuffer::new(frames.saturating_mul(channels.max(1)));
     write_through(&mut headers_in, &mut headers_out, (H::default(), 0));
     write_through(&mut samples_in, &mut samples_out, 0.0);
@@ -70,7 +77,7 @@ impl<H: Copy> Writer<H> {
         self.channels
     }
 
-    /// Whether a block of `frames` frames fits now.
+    /// Whether a block of `frames` frames fits now: there is room for its samples, and for one more block.
     pub fn fits(&self, frames: usize) -> bool {
         self.headers.slots() >= 1 && self.samples.slots() >= frames * self.channels
     }
@@ -207,5 +214,20 @@ mod tests {
         assert_eq!(reader.read(&mut samples), Some((7, 2)));
         assert_eq!(samples, [1.0, -1.0, 2.0, -2.0]);
         assert!(reader.pending() > 0);
+    }
+
+    #[test]
+    fn a_new_ring_holds_its_frames_in_blocks_of_32_and_two_of_the_most_however_short() {
+        for (frames, max_frames, block, blocks) in [(320, 64, 32, 10), (0, 8, 8, 2), (0, 1, 1, 2)] {
+            let (mut writer, mut reader) = ring::<u32>(1, frames, max_frames);
+            let samples = vec![0.5; block];
+            for at in 0..blocks {
+                assert!(writer.write(at, &[&samples]), "{at} of {block} frames");
+            }
+            let mut read = Vec::new();
+            for at in 0..blocks {
+                assert_eq!(reader.read(&mut read), Some((at, block)));
+            }
+        }
     }
 }
