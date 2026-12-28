@@ -90,6 +90,13 @@ get_filename_component(AAX_SDK_DIR "${AAX_SDK_DIR}" ABSOLUTE)
 get_filename_component(PF_GLUE_DIR "${PF_GLUE_DIR}" ABSOLUTE)
 if(APPLE)
 	add_compile_options("-fmacro-prefix-map=${AAX_SDK_DIR}=AAX_SDK" "-fmacro-prefix-map=${PF_GLUE_DIR}=plugframe-glue")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+	# MSVC only cuts a path's start off, which it compares as the compiler is given it: with backslashes. Not for the
+	# resource compiler, which takes /d for a macro's definition.
+	foreach(folder "${AAX_SDK_DIR}" "${PF_GLUE_DIR}")
+		string(REPLACE "/" "\\" folder "${folder}/")
+		add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${folder}>")
+	endforeach()
 endif()
 set(AAX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${AAX_SDK_DIR} aax_sdk EXCLUDE_FROM_ALL)
