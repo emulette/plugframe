@@ -38,6 +38,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Windows, `dialogs::reveal` selects the file, and the open and save dialogs open on the folder, where the path has `/` in it.
 - plugframe-ui: on Windows, text of several lines pasted into a field no longer keeps carriage returns, or gets two spaces for each line break in a field of one line.
 - plugframe-ui: a drag of a slider or an `xy_pad` ends for the host as its popup closes or it is no longer drawn, where the host was not told and the parameter's next drag was no edit of its own.
+- plugframe-ui: on macOS, `Waker::wake` called within the editor's own frame has the next frame drawn.
 - Windows: a log that several processes or formats write to stays within its size after one of them moves it aside, where the others went on filling `<name>.old.log`.
 - Windows: hot reload loads the next build after one that could not be loaded (AAX), and after the host unloaded and loaded the plugin again (VST3 and CLAP), where the new copy met a locked file of the same name.
 - AAX on Windows: the plugin no longer contains the path of the AAX SDK on the machine that built it.

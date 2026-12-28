@@ -623,6 +623,11 @@ impl<S: 'static> EditorWindow<S> {
             let waker = content.borrow().waker.clone();
             let window_waker = window.waker();
             let connection = waker.connect(move || window_waker.request_redraw());
+            #[cfg(target_os = "macos")]
+            waker.redraw_here(connection, {
+                let window = window.clone();
+                move || window.request_redraw()
+            });
             (waker, connection)
         });
         let editor_window = Self {
