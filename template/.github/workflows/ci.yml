@@ -36,7 +36,7 @@ jobs:
         run: |
           cargo install cargo-plugframe --version "~0.4" --locked
           cargo install plughost-cli --version 0.7.0 --locked
-      - name: Build the VST3 and CLAP bundles
+      - name: Build the bundles of the manifest's formats
         run: cargo plugframe bundle --release
       # cargo plugframe validate builds or downloads the format validators its version pins into the target folder the
       # first time each is needed, outside what rust-cache keeps.
@@ -53,15 +53,20 @@ jobs:
           key: validators-${{ runner.os }}-${{ steps.cargo-plugframe.outputs.version }}
       - name: Validate the bundles
         run: cargo plugframe validate
+      # A format the manifest's `formats` leaves out has no bundle.
       - name: Check the bundles with plughost
         run: |
+          shopt -s nullglob
           for bundle in target/bundles/*.vst3 target/bundles/*.clap; do
             plughost check "$bundle"
           done
-      - name: Build and check the Audio Unit
+      - name: Build and check the Audio Unit, where the manifest has an au table
         if: runner.os == 'macOS'
         run: |
-          cargo plugframe au --release
-          for component in target/bundles/*.component; do
-            plughost check "$component"
-          done
+          units=$(cargo metadata --no-deps --format-version 1 | jq '[.packages[].metadata.plugframe.au // empty] | length')
+          if [ "$units" -gt 0 ]; then
+            cargo plugframe au --release
+            for component in target/bundles/*.component; do
+              plughost check "$component"
+            done
+          fi

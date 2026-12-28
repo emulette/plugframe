@@ -142,7 +142,8 @@ parameters or buses needs the bundles built again. The cargo-plugframe README's 
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners on each push to
 `main` and each pull request, runs `cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit
-included on macOS. It leaves AAX out, as its SDK is yours to download. The instrument template uses it too.
+included on macOS. It builds the formats the manifest names: those of `formats`, and the Audio Unit where the manifest
+has an `au` table. It leaves AAX out, as its SDK is yours to download. The instrument template uses it too.
 
 ## Next
 
