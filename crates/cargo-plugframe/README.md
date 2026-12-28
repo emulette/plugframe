@@ -1,9 +1,9 @@
 # cargo-plugframe
 
-`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.0/README.md) plugin's bundles and runs the format validators on them.
+`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.1/README.md) plugin's bundles and runs the format validators on them.
 
 ```sh
-cargo install --locked cargo-plugframe --version 0.4.0
+cargo install --locked cargo-plugframe --version 0.4.1
 ```
 
 ```text
@@ -53,7 +53,7 @@ What the bundles hold of the build:
   its vendor and the classes it takes the place of, and beside it the pictures of `vst3.snapshots`. For it, `bundle`
   runs the plugin's code on the machine that builds: it opens the library cargo built and asks its VST3 factory, making
   no instance of the plugin. Where the library does not open there, as one built for another processor, or its
-  `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
+  `plugframe-vst3` is older than 0.4.1, the bundle is made without the file and the pictures, as a note says, and hosts
   load the plugin to know it. A hot reload shell has none either, as its library changes.
 
 `bundle` and `au` write each bundle beside the old one and replace it only after the files are ready and, on macOS,
@@ -85,7 +85,7 @@ A `.vstpreset` says what the preset says of itself, its creator, its description
 the first style of several. An `.aupreset` has the name alone. For the presets' states, `presets` runs the plugin's code
 on the machine that builds: it opens the library cargo built, and there makes an instance of the plugin for each preset
 and applies it. A plugin without factory presets, one that refuses one of its own, two presets whose files would have
-one name, and a library that does not open there or whose `plugframe-vst3` or `plugframe-glue` is older than 0.4.0 are
+one name, and a library that does not open there or whose `plugframe-vst3` or `plugframe-glue` is older than 0.4.1 are
 errors.
 
 ## Hot reload
@@ -251,7 +251,7 @@ commands need it, and those fail without it. It looks for the AAX SDK where `aax
 The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
 Developer ID, Authenticode, PACE signing and notarization are up to you.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.4.0/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.0/template/README.md)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.4.1/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.1/template/README.md)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.0/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.0/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.1/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.1/LICENSE-MIT),
 at your option.

@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
 ### Fixed
 
 - CLAP: a plugin no longer asks the host for a call while the host stops, deactivates or destroys it, which crashed REAPER as another project was opened, but once it runs again.
@@ -843,7 +845,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/emulette/plugframe/releases/tag/v0.4.1
 [0.4.0]: https://github.com/emulette/plugframe/releases/tag/v0.4.0
 [0.3.9]: https://github.com/emulette/plugframe/releases/tag/v0.3.9
 [0.3.8]: https://github.com/emulette/plugframe/releases/tag/v0.3.8
