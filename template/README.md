@@ -25,7 +25,7 @@ Install the two commands the rest of this guide uses: `cargo plugframe`, which b
 `plughost`, which loads them as a host does:
 
 ```sh
-cargo install --locked cargo-plugframe --version ~0.4
+cargo install --locked cargo-plugframe --version "~0.4"
 cargo install --locked plughost-cli --version 0.7.0
 ```
 
