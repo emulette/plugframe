@@ -49,6 +49,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe bundle --hot-reload` finds `plugframe-vst3` and `plugframe-clap` where a feature given with `--features` brings them in.
 - `cargo plugframe au` and `aax` build after the project's folder was moved with its `target`.
 - `cargo plugframe aax` leaves no code of a feature turned off since the last build in the bundle.
+- `cargo plugframe aax` builds with a `copyright` or `vendor` with `&`, `<` or `;` on macOS and shows it whole.
 - macOS: the ad hoc signature of a bundle whose name has Hangul or accented letters is valid.
 - The command that installs `cargo-plugframe`, in the template's start guide and in the error of a `cargo-plugframe` too old for the glue, runs in zsh, macOS' shell, as it is pasted.
 - `cargo plugframe au` keeps the last `.component` where the build fails, where it removed it before it built.

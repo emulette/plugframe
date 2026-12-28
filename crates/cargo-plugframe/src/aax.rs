@@ -528,7 +528,10 @@ pub(crate) fn build(
     #[cfg(target_os = "macos")]
     {
         bundle::strip_locals(&binary, build)?;
-        set_minimum_macos(&binary, &bundle.join("Contents/Info.plist"))?;
+        let plist = bundle.join("Contents/Info.plist");
+        let copyright = package.copyright.as_deref().unwrap_or(&aax.vendor);
+        set_information(&plist, &format!("{version}, {copyright}"))?;
+        set_minimum_macos(&binary, &plist)?;
     }
     let notice = fs::read_to_string(sdk.join("LICENSE.txt")).map_err(AaxError::NoticeNotCopied)?;
     fs::create_dir_all(&resources)
@@ -600,6 +603,25 @@ pub(crate) fn sdk_folder(given: Option<&Path>) -> Option<PathBuf> {
 /// Whether `folder` holds the SDK, by the file the glue's CMake build reads of it.
 pub(crate) fn is_sdk(folder: &Path) -> bool {
     folder.join("cmake/AAX_SDKFunctions.cmake").exists()
+}
+
+/// Gives the property list `plist` the text `information`, the version and the copyright, as XML: the SDK's CMake
+/// functions put the copyright there as it is, by which an `&` or a `<` breaks the list, and cut it at a semicolon. A
+/// list without the entry stays as it is.
+#[cfg(target_os = "macos")]
+fn set_information(plist: &Path, information: &str) -> Result<(), AaxError> {
+    let list = fs::read_to_string(plist).map_err(AaxError::InformationNotSet)?;
+    let entry = list
+        .split_once("<key>CFBundleGetInfoString</key>")
+        .and_then(|(before, after)| Some((before, after.split_once("</string>")?.1)));
+    let Some((before, after)) = entry else {
+        return Ok(());
+    };
+    let list = format!(
+        "{before}<key>CFBundleGetInfoString</key>\n\t<string>{}</string>{after}",
+        bundle::xml(information)
+    );
+    fs::write(plist, list).map_err(AaxError::InformationNotSet)
 }
 
 /// The SDK's property list gives a fixed minimum macOS. Use the deployment target of the linked arm64 binary,
@@ -723,6 +745,34 @@ mod tests {
             for linked in [&binary, &page_table] {
                 assert_eq!(fs::read_to_string(linked).ok().as_deref(), Some(text));
             }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copyright_with_markup_is_in_the_property_list_as_the_manifest_has_it() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let plist = folder.path().join("Info.plist");
+        // As the SDK's functions write it, cut at the semicolon.
+        fs::write(
+            &plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\
+             \t<key>CFBundleGetInfoString</key>\n\t<string>1.2.3, A & B <C></string>\n\
+             \t<key>CFBundleName</key>\n\t<string>Plugin</string>\n</dict>\n</plist>\n",
+        )
+        .expect("the test's temporary folder can be written");
+        let information = "1.2.3, A & B <C>; D";
+        set_information(&plist, information).expect("the test's temporary folder can be written");
+        for (key, expected) in [
+            ("CFBundleGetInfoString", information),
+            ("CFBundleName", "Plugin"),
+        ] {
+            let output = Command::new("plutil")
+                .args(["-extract", key, "raw", "-o", "-"])
+                .arg(&plist)
+                .output()
+                .expect("plutil runs");
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
         }
     }
 

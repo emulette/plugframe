@@ -970,6 +970,9 @@ pub(crate) enum AaxError {
     /// The folder named, which does not hold the SDK.
     NotSdk(PathBuf),
     CMake(StepError),
+    /// The property list's text of the version and the copyright could not be written.
+    #[cfg(target_os = "macos")]
+    InformationNotSet(io::Error),
     #[cfg(target_os = "macos")]
     VtoolNotRun(io::Error),
     /// What vtool says of the binary it does not read.
@@ -1010,6 +1013,11 @@ impl fmt::Display for AaxError {
             Self::NotSdk(folder) => write!(f, "{NO_SDK}: {}", folder.display()),
             Self::CMake(error) => write!(f, "CMake did not build the AAX plugin: {error}"),
             #[cfg(target_os = "macos")]
+            Self::InformationNotSet(error) => write!(
+                f,
+                "the copyright could not be written in the AAX bundle's Info.plist: {error}"
+            ),
+            #[cfg(target_os = "macos")]
             Self::VtoolNotRun(error) => minimum_unknown(f, error),
             #[cfg(target_os = "macos")]
             Self::Vtool(said) => minimum_unknown(f, said),
@@ -1047,7 +1055,7 @@ impl StdError for AaxError {
             #[cfg(target_os = "macos")]
             Self::MinimumNotSet(error) => Some(error),
             #[cfg(target_os = "macos")]
-            Self::VtoolNotRun(error) => Some(error),
+            Self::VtoolNotRun(error) | Self::InformationNotSet(error) => Some(error),
             Self::NoticeNotCopied(error) => Some(error),
             #[cfg(not(target_os = "linux"))]
             Self::Validator(error) => Some(error),
