@@ -52,8 +52,8 @@ impl Smoothed {
     /// A value at `value` that moves toward each target as a one-pole low-pass filter does, of time constant `seconds`
     /// at `sample_rate`: each sample keeps α = e^(−1 / (`seconds` · `sample_rate`)) of what is left, so that it is 63 %
     /// of the way after `seconds`, and 99 % after 4.6 times that. It slows as it nears the target, which it takes once
-    /// within 10^-5 of it, relative to the target where the target's size is above 1. A new target moves from where the
-    /// value is. Where `seconds` · `sample_rate` is not above 0, as with a time constant or a sample rate of 0, each
+    /// within 10^-5 of it, relative to the target where the target's size is above 1, or once what is left moves it by
+    /// less than an `f32` can hold. A new target moves from where the value is. Where `seconds` · `sample_rate` is not above 0, as with a time constant or a sample rate of 0, each
     /// target is taken at once.
     pub fn one_pole(value: f32, seconds: f64, sample_rate: f64) -> Self {
         let samples = seconds * sample_rate;
@@ -113,8 +113,9 @@ impl Smoothed {
             return self.current;
         }
         if let Kind::OnePole { kept } = self.kind {
+            let before = self.current;
             self.current = self.target + (self.current - self.target) * kept;
-            self.settle();
+            self.settle(before);
             return self.current;
         }
         self.left -= 1;
@@ -150,8 +151,9 @@ impl Smoothed {
         if let Kind::OnePole { kept } = self.kind {
             let target = f64::from(self.target);
             let kept = f64::from(kept).powf(samples as f64);
+            let before = self.current;
             self.current = (target + (current - target) * kept) as f32;
-            self.settle();
+            self.settle(before);
             return self.current;
         }
         let samples = u32::try_from(samples).map_or(self.left, |samples| samples.min(self.left));
@@ -166,9 +168,12 @@ impl Smoothed {
         self.current
     }
 
-    /// Takes a one-pole value to its target once it is within `SETTLED` of it.
-    fn settle(&mut self) {
-        if (self.current - self.target).abs() <= SETTLED * self.target.abs().max(1.0) {
+    /// Takes a one-pole value to its target once it is within `SETTLED` of it, or once it did not move from `before`:
+    /// a step smaller than half the spacing of `f32`s at the value rounds to none, as every step after it would. At
+    /// 48 kHz a time constant of 10 ms stops so, a little farther from a target of 1 than `SETTLED`.
+    fn settle(&mut self, before: f32) {
+        let near = (self.current - self.target).abs() <= SETTLED * self.target.abs().max(1.0);
+        if near || self.current == before {
             self.current = self.target;
             self.left = 0;
         }
@@ -258,6 +263,33 @@ mod tests {
         at_once.set_target(0.5);
         assert_eq!(at_once.advance(), 0.5);
         assert!(at_once.settled());
+    }
+
+    #[test]
+    fn a_one_pole_value_whose_steps_round_to_none_settles_at_its_target() {
+        // A second at 48 kHz, 100 time constants, by `advance`, by `fill` and by `skip` a sample at a time.
+        let run: [fn(&mut Smoothed); 3] = [
+            |value| {
+                for _ in 0..48_000 {
+                    value.advance();
+                }
+            },
+            |value| value.fill(&mut [0.0; 48_000]),
+            |value| {
+                for _ in 0..48_000 {
+                    value.skip(1);
+                }
+            },
+        ];
+        for run in run {
+            for (from, target) in [(0.0, 1.0), (1.0, 0.7), (100.0, 1_000.0)] {
+                let mut value = Smoothed::one_pole(from, 0.01, 48_000.0);
+                value.set_target(target);
+                run(&mut value);
+                assert!(value.settled(), "{from} to {target}");
+                assert_eq!(value.current(), target);
+            }
+        }
     }
 
     #[test]
