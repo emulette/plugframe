@@ -350,8 +350,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const BUSES: &'static [Buses] = &[];
     /// The pair of main input and output layouts the plugin starts in where the host does not choose one, as REAPER
     /// does not for a CLAP plugin added to a stereo track: one of `BUSES`, or for a plugin that lists none, one of
-    /// `LAYOUTS` the same in and out (`Buses::effect`). `None`, the default, leaves it to `LAYOUTS` and `BUSES`: stereo, or else the first. A pair the
-    /// plugin does not take does not build.
+    /// `LAYOUTS` the same in and out (`Buses::effect`). `None`, the default, leaves it to `LAYOUTS` and `BUSES`: stereo,
+    /// or else the first. A pair the plugin does not take does not build.
     const DEFAULT_BUSES: Option<Buses> = None;
     /// Whether an AU of the plugin may process a stream of more channels than it has a layout for with a processor for
     /// each channel, each made for mono. Not by default.
