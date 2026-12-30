@@ -227,6 +227,11 @@ private:
 	/// up any processing.
 	bool mAnalysis = false;
 	ChunkFrom mNextChunk = ChunkFrom::Unsaid;
+	/// The data of the SDK's chunk set last, until plugframe's is set after it; and of the one set before the factory
+	/// default's, which is the factory default's too: it holds the values of an older default without a mark of its own.
+	/// It stays as other chunks are set, as the host goes on comparing with it.
+	std::vector<uint8_t> mLastControls;
+	std::vector<uint8_t> mFactoryControls;
 	/// The instance renders clips through the host processor, which sets the processing up for each and aligns it by
 	/// the latency itself: the analysis AudioSuite plugin's from the start, and a processing AudioSuite plugin's from
 	/// the first clip its host processor renders. Until then a processing AudioSuite plugin's instance processes as an

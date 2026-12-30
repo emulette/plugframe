@@ -383,6 +383,13 @@ bool HasStartMark(const uint8_t* data, size_t size)
 	       std::memcmp(data + (size - cPF_StartMark.size()), cPF_StartMark.data(), cPF_StartMark.size()) == 0;
 }
 
+/// The data of chunk; empty for a size below 0.
+std::vector<uint8_t> DataOf(const AAX_SPlugInChunk& chunk)
+{
+	const auto* const data = reinterpret_cast<const uint8_t*>(chunk.fData);
+	return { data, data + std::max(chunk.fSize, 0) };
+}
+
 /// The group of instances the host runs as one that controller's is in, as a multi-mono insert's are; 0 for none, or in
 /// a host that does not tell.
 uint64_t InstanceGroup(const AAX_IController& controller)
@@ -1286,7 +1293,11 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_ERROR_NULL_ARGUMENT;
 	AAX_CTypeID controls = 0;
 	if (AAX_CMonolithicParameters::GetChunkIDFromIndex(0, &controls) == AAX_SUCCESS && iChunkID == controls)
+	{
+		mLastControls = DataOf(*iChunk);
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
+	}
+	std::vector<uint8_t> controlsBefore = std::exchange(mLastControls, {});
 	// A chunk of another id is an older plugin's, whose place this one takes, for the plugin to adopt.
 	const bool own = iChunkID == cPF_StateChunkID;
 	const auto refused = [&] {
@@ -1314,6 +1325,8 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		data = mStart.data();
 		size = mStart.size();
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
+		if (!controlsBefore.empty())
+			mFactoryControls = std::move(controlsBefore);
 	}
 	// What the host changed before comes before the chunk, whose values take its place; what a preset leaves out stays.
 	TakeChanges(mNextState);
@@ -1372,6 +1385,11 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 		const AAX_Result compared = AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
 		if (compared == AAX_SUCCESS && !*oIsEqual)
 			*oIsEqual = HasValuesOf(*iChunkP);
+		// The factory default's is also what setting it gives, as its state below. An insert made at that older default
+		// has a chunk of the same bytes, so its own values stay equal too: the state's chunk tells the two apart, which
+		// Pro Tools compares after this one, where this one is equal.
+		if (compared == AAX_SUCCESS && !*oIsEqual && !mFactoryControls.empty() && DataOf(*iChunkP) == mFactoryControls)
+			*oIsEqual = plugframe_matches_as_preset(mPlugin, mStart.data(), mStart.size());
 		return compared;
 	}
 	if (iChunkP->fSize < 0)

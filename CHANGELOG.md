@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- AAX: Compare in Pro Tools no longer lights on a new insert after the user saved another default, where Pro Tools compared it with the default before.
+
 ## [0.4.1] - 2026-12-29
 
 ### Fixed

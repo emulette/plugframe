@@ -88,7 +88,8 @@ public:
 
 	void Give(const std::vector<uint8_t>& chunk)
 	{
-		SetChunk(cPF_StateChunkID, reinterpret_cast<const AAX_SPlugInChunk*>(chunk.data()));
+		const auto* const given = reinterpret_cast<const AAX_SPlugInChunk*>(chunk.data());
+		SetChunk(given->fChunkID, given);
 	}
 
 	bool Equals(const std::vector<uint8_t>& chunk) const
@@ -189,6 +190,50 @@ bool StartsPastFactoryDefault(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	right = Check(second.Equals(old), "the factory default just set compares as changed") && right;
 	second.Give(own);
 	right = Check(second.Shown() == other && second.Processed() == other, "a chunk's own values are not taken") && right;
+	return right;
+}
+
+/// Whether an instance given both chunks the host took from an earlier new one, the SDK's and then plugframe's, compares
+/// equal to each, also once it is given a copied insert's after them, and not to both once a parameter is moved.
+bool ComparesWithBothFactoryDefaults(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
+{
+	const double start = plugframe_parameter_normalized(plugin, index);
+	NewInsert changed(plugin, index, id);
+	AAX_CTypeID controls = 0;
+	bool right = changed.GetChunkIDFromIndex(0, &controls) == AAX_SUCCESS;
+	const std::vector<uint8_t> startValues = changed.Take(controls);
+	changed.Take();
+	const std::vector<uint8_t> startState = changed.Take();
+	changed.Set(1.0 - start);
+	const std::vector<uint8_t> values = changed.Take(controls);
+	const std::vector<uint8_t> own = changed.Take();
+	const std::vector<uint8_t> state = AsFactoryDefault(own);
+
+	NewInsert insert(plugin, index, id);
+	insert.Give(values);
+	right = Check(insert.Equals(values), "values given alone compare as changed") && right;
+	insert.Give(state);
+	const auto equal = [&] { return insert.Equals(values) && insert.Equals(state); };
+	right = Check(equal(), "a new insert compares as changed from the factory default") && right;
+	insert.Give(startValues);
+	insert.Give(startState);
+	right = Check(equal(), "a copied insert's chunks have the factory default forgotten") && right;
+	insert.Set(1.0 - start);
+	right = Check(!equal(), "an insert moved to an older default compares as the factory default") && right;
+
+	// An insert made at the older default, whose values are the factory default's to the byte.
+	insert.Give(values);
+	insert.Give(own);
+	right = Check(insert.Equals(values) && insert.Equals(own), "a copy of an older insert compares as changed") && right;
+	insert.Set(start);
+	right = Check(!insert.Equals(own), "a copy of an older insert compares as itself once moved") && right;
+
+	// The values before a chunk of its own are a session's or a copy's.
+	NewInsert opened(plugin, index, id);
+	opened.Give(values);
+	opened.Give(own);
+	opened.Set(start);
+	right = Check(!opened.Equals(values), "a session's values stand for the start") && right;
 	return right;
 }
 
@@ -328,6 +373,7 @@ int main()
 		{
 			insertsTested = true;
 			bool right = StartsPastFactoryDefault(plugin.get(), index, id.data());
+			right = ComparesWithBothFactoryDefaults(plugin.get(), index, id.data()) && right;
 			right = SavesWhatTheAudioHasYetToTake(plugin.get(), index, id.data()) && right;
 			right = KeepsTheHostsBypass(plugin.get(), index, id.data()) && right;
 			right = TellsOfAFailedSave(plugin.get(), index, id.data()) && right;
