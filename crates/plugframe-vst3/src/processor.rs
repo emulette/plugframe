@@ -5,6 +5,7 @@
 //! events the plugin sent.
 
 use std::convert;
+use std::ptr;
 use std::slice;
 use std::sync::atomic::Ordering;
 use std::sync::{PoisonError, TryLockError};
@@ -305,14 +306,14 @@ unsafe fn given(bus: &AudioBusBuffers) -> usize {
         .count()
 }
 
-/// The pointers to the first `count` channels of the host's bus `bus`, which took `arrangement`: in plugframe's order
-/// where they are all of the layout's, and in the host's where they are fewer, so that the channels left out are the
-/// bus's last in both.
+/// The pointers to the first `count` channels of the host's bus `bus`, which took `arrangement`, null for one it gives no
+/// buffer for: in plugframe's order where they are all of the layout's, and in the host's where they are fewer, so that
+/// the channels left out are the bus's last in both.
 ///
 /// # Safety
 ///
-/// `bus` is a host's bus of 32-bit samples for the call under way, and gives buffers for `count` channels, as `given`
-/// counts them; its channel array is valid for as long as it is read from what this gives.
+/// `bus` is a host's bus of 32-bit samples for the call under way: its channel array, unless null, holds `numChannels`
+/// channel pointers, and is valid for as long as it is read from what this gives.
 unsafe fn channels(
     bus: &AudioBusBuffers,
     arrangement: SpeakerArrangement,
@@ -320,10 +321,18 @@ unsafe fn channels(
 ) -> impl Iterator<Item = *mut f32> {
     // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
     let buffers = unsafe { bus.__field0.channelBuffers32 };
+    let held = if buffers.is_null() {
+        0
+    } else {
+        bus.numChannels.max(0) as usize
+    };
     let pair = CenterPair::of(arrangement).filter(|pair| pair.channels <= count);
     (0..count).map(move |channel| {
         let channel = pair.map_or(channel, |pair| pair.host_channel(channel));
-        // SAFETY: the channel is below `count`, as many as the caller says the bus gives, which `host_channel` keeps.
+        if channel >= held {
+            return ptr::null_mut();
+        }
+        // SAFETY: the channel is below `held`, as many as the caller says the array, checked not null, holds.
         unsafe { *buffers.add(channel) }
     })
 }
@@ -745,9 +754,10 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let apart = self.apart.load(Ordering::Relaxed);
             let inputs_given = data.numInputs >= 1 && !data.inputs.is_null();
             let outputs_given = data.numOutputs >= 1 && !data.outputs.is_null();
-            // The buses a block of audio needs: the output, where there is one, and the input too where it is in the
-            // output's channels. A call that counts buses but gives no array of them has no audio.
-            let audio = (!shape.output || outputs_given) && (apart || !shape.input || inputs_given);
+            // A block of audio needs the output, where the plugin has one, and not the main input: a host that turned it
+            // off may leave it out or give no buffers for it, and the processor goes on with silence, for its tail. A
+            // call that counts buses but gives no array of them has no audio.
+            let audio = !shape.output || outputs_given;
             // The host's events reach the processor before its parameter changes are taken, which the controllers'
             // are among, and the call processes them whether or not it has audio.
             // SAFETY: the host passes valid process data for the call.
@@ -757,15 +767,6 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 parameters::take_changes(changes, parameters, |index, _, value| {
                     wrapper::set_by_host(parameters, index, value);
                 });
-                // Without an input the outputs hold whatever the host left in them: they are silence.
-                if frames > 0 && outputs_given {
-                    // SAFETY: the host passes `numOutputs` valid buses of `frames` samples, at least one, in an array
-                    // checked not null.
-                    unsafe {
-                        silence(&mut *data.outputs, 0, frames);
-                        Self::silence_aux(data, frames, &[]);
-                    }
-                }
                 return kResultOk;
             }
             parameters::take_changes(changes, parameters, |index, frame, value| {
@@ -795,15 +796,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 // SAFETY: the host passes valid buses.
                 let mut counts = unsafe { (input.map_or(0, |input| given(input)), given(output)) };
                 if !apart {
-                    // The channels end at the first either bus gives no buffer for.
-                    let paired = counts.0.min(counts.1);
-                    counts = (paired, paired);
+                    // An input channel for each of the output's, null where the host gives none, which starts silent.
+                    counts.0 = counts.1;
                 }
                 // The bus's `silenceFlags` are not read: a host may leave them out or set them wrong, and the samples are
                 // there in any case.
                 if let Some(input) = input {
                     let arrangement = self.arrangements.get(input_dir(), 0);
-                    // SAFETY: the bus gives as many channels.
+                    // SAFETY: the host passes a valid bus.
                     for channel in unsafe { channels(input, arrangement, counts.0) } {
                         inputs.push(channel.cast_const());
                     }
@@ -1174,6 +1174,104 @@ mod tests {
         assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
         assert!(outputs.iter().flatten().all(|&sample| sample == 0.0));
         assert_eq!(output_bus.silenceFlags, !0);
+    }
+
+    /// Stereo in and out. Each sample is the input's and half the one a block before.
+    struct Ringing;
+
+    struct Tail([[f32; 8]; 2]);
+
+    impl plugframe::Processor for Tail {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            for (channel, last) in block.channels().iter_mut().zip(&mut self.0) {
+                for (sample, last) in channel.iter_mut().zip(last) {
+                    *sample += *last / 2.0;
+                    *last = *sample;
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Ringing {
+        const NAME: &'static str = "Ringing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const LAYOUTS: &'static [Layout] = &[Layout::Stereo];
+        type Processor = Tail;
+
+        fn new() -> Self {
+            Ringing
+        }
+
+        fn processor(&self, _: &Setup, _: &Parameters) -> Result<Tail, PluginError> {
+            Ok(Tail([[0.0; 8]; 2]))
+        }
+    }
+
+    impl Vst3Plugin for Ringing {
+        const CLASS_ID: [u32; 4] = [21, 22, 23, 24];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn a_tail_goes_on_where_the_host_turns_the_main_input_off() {
+        let component = Component::<Ringing>::new();
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 8,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: plain calls on a component, the setup living for its call.
+        unsafe {
+            assert_eq!(component.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(component.setActive(1), kResultOk);
+        }
+        // The first sample of each output channel of a block given `input`, whose channels are null where it has none;
+        // no array of them where it is `None`, and no bus where `buses` is 0.
+        let play = |buses: i32, input: Option<[Option<f32>; 2]>| {
+            let mut samples = input
+                .unwrap_or_default()
+                .map(|level| level.map(|level| [level; 8]));
+            let mut inputs = samples.each_mut().map(|channel| {
+                channel
+                    .as_mut()
+                    .map_or(ptr::null_mut(), |channel| channel.as_mut_ptr())
+            });
+            let mut outputs = [[9.0f32; 8]; 2];
+            let mut pointers = outputs.each_mut().map(|channel| channel.as_mut_ptr());
+            // SAFETY: the buses and the data are plain C data, all of it null or zero.
+            let (mut input_bus, mut output_bus, mut data): (
+                AudioBusBuffers,
+                AudioBusBuffers,
+                ProcessData,
+            ) = unsafe { std::mem::zeroed() };
+            input_bus.numChannels = 2;
+            if input.is_some() {
+                input_bus.__field0.channelBuffers32 = inputs.as_mut_ptr();
+            }
+            output_bus.numChannels = 2;
+            output_bus.__field0.channelBuffers32 = pointers.as_mut_ptr();
+            data.numSamples = 8;
+            (data.numInputs, data.numOutputs) = (buses, 1);
+            (data.inputs, data.outputs) = (&mut input_bus, &mut output_bus);
+            // SAFETY: the data, its buses and their channels live for the call.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            outputs.map(|channel| channel[0])
+        };
+        assert_eq!(play(1, Some([Some(0.5), Some(1.0)])), [0.5, 1.0]);
+        assert_eq!(play(0, None), [0.25, 0.5], "no input bus");
+        assert_eq!(play(1, None), [0.125, 0.25], "no array of channels");
+        assert_eq!(
+            play(1, Some([None, None])),
+            [0.0625, 0.125],
+            "null channels"
+        );
+        let one = play(1, Some([None, Some(1.0)]));
+        assert_eq!(one, [0.03125, 1.0625], "one null channel");
     }
 
     /// Stereo in and out, with a mono auxiliary output, Low, which it leaves silent.
