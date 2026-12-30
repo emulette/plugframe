@@ -112,9 +112,11 @@ What the formats and hosts leave out:
 
 Hosts ask for surround layouts their own way:
 
-- REAPER asks a VST3 plugin for one layout after another up to its track's channels, and keeps the last it takes; it
-  keeps a CLAP plugin in the layout it starts in, the plugin's `Plugin::DEFAULT_BUSES`, or else stereo where the plugin
-  takes it: a CLAP plugin that is to run in surround in REAPER names that pair as its `DEFAULT_BUSES`.
+- REAPER asks a VST3 plugin for one layout after another up to its track's channels, and keeps the last it takes. Of a
+  CLAP plugin's layouts, REAPER 7.80 and later pick the one with the most channels the track has, the first the plugin
+  lists of as many, and pick again as the track's channels change. A CLAP plugin added to a stereo track stays in the
+  layout it starts in, its `Plugin::DEFAULT_BUSES`, or else stereo where it takes that, as on any track before 7.80: one
+  with a surround pair as its `DEFAULT_BUSES` runs in surround there too.
 - Logic offers a plugin's surround versions on a surround track only, in its project's surround format: quad, 5.1, 7.1
   and the Atmos formats up to 7.1.4.
 - Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
