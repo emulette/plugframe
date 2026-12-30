@@ -710,7 +710,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
             if state == 0 {
-                self.shared.playing.store(false, Ordering::Relaxed);
+                self.shared.processing.store(false, Ordering::Relaxed);
                 self.shared.audio.reset();
                 self.restart_incoming();
             }
@@ -732,12 +732,13 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes a valid process context for the call, or null.
             let transport = transport(unsafe { data.processContext.as_ref() });
-            // Noted before the block's changes are taken, which the controller's values would take effect ahead of.
-            self.shared
-                .playing
-                .store(transport.playing(), Ordering::Relaxed);
             let parameters = &self.shared.instance.parameters;
             let frames = data.numSamples.max(0) as usize;
+            // Noted before the block's changes are taken, which the controller's values would take effect ahead of. A
+            // host that does not process hands over its changes in calls without frames, which are no processing.
+            if frames > 0 {
+                self.shared.processing.store(true, Ordering::Relaxed);
+            }
             // SAFETY: the host passes valid parameter changes for the call, or null.
             let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
             let shape = Shape::of::<P>();

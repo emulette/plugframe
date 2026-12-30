@@ -2455,7 +2455,7 @@ mod tests {
     }
 
     #[test]
-    fn while_the_transport_plays_the_controller_s_values_leave_the_processor_s() {
+    fn while_the_host_processes_the_controller_s_values_leave_the_processor_s() {
         let component = active::<Synth>();
         let gain = GAIN[0].numeric_id();
         let parameters = &component.shared.instance.parameters;
@@ -2466,24 +2466,29 @@ mod tests {
             assert_eq!(result, kResultOk);
             parameters.normalized(0usize)
         };
+        let changes = changes(vec![(gain, vec![(0, 0.5)])]);
+        // A host that does not process hands its changes to the processor in calls without frames.
+        let mut flush = data(0);
+        flush.inputParameterChanges = changes.as_ptr();
+        // SAFETY: the data and its changes live for the call.
+        assert_eq!(unsafe { component.process(&mut flush) }, kResultOk);
         assert_eq!(told(0.25), 0.25, "before a block");
         let mut playing = playing(0);
-        let changes = changes(vec![(gain, vec![(0, 0.5)])]);
-        let mut block = data(8);
-        block.processContext = &raw mut playing;
-        block.inputParameterChanges = changes.as_ptr();
-        // SAFETY: the data, its context and its changes live for the call.
-        assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
-        assert_eq!(told(1.0), 0.5, "the value the host sent the processor");
-        // SAFETY: a plain call on the component.
-        assert_eq!(unsafe { component.setProcessing(0) }, kResultOk);
-        assert_eq!(told(1.0), 1.0, "once processing stops");
-        // SAFETY: as above.
-        assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
-        assert_eq!(told(1.0), 0.5);
-        // SAFETY: the data lives for the call.
-        assert_eq!(unsafe { component.process(&mut data(8)) }, kResultOk);
-        assert_eq!(told(1.0), 1.0, "once the transport stops");
+        // With the transport playing, and from a host that says nothing of it.
+        for context in [&raw mut playing, std::ptr::null_mut()] {
+            let mut block = data(8);
+            block.processContext = context;
+            block.inputParameterChanges = changes.as_ptr();
+            // SAFETY: the data, its context and its changes live for the call.
+            assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
+            assert_eq!(told(1.0), 0.5, "the value the host sent the processor");
+            // SAFETY: the data lives for the call.
+            assert_eq!(unsafe { component.process(&mut data(8)) }, kResultOk);
+            assert_eq!(told(1.0), 0.5, "after a block without changes");
+            // SAFETY: a plain call on the component.
+            assert_eq!(unsafe { component.setProcessing(0) }, kResultOk);
+            assert_eq!(told(1.0), 1.0, "once processing stops");
+        }
     }
 
     #[test]

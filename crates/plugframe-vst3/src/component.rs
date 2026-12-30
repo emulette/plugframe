@@ -87,9 +87,9 @@ pub(crate) struct Shared<P: Vst3Plugin> {
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
     program: AtomicUsize,
-    /// Whether the last block played the host's transport, when the host sends the processor its automation and tells
-    /// the controller the values besides, at a time of its own.
-    pub(crate) playing: AtomicBool,
+    /// Whether the host processes, from a block to the end of processing: it then sends the processor each change and
+    /// tells the controller the values besides, at a time of its own.
+    pub(crate) processing: AtomicBool,
     /// Whether the host set the I/O mode to offline processing, which the next set-up's `Setup::offline_edit` takes.
     pub(crate) offline_io: AtomicBool,
 }
@@ -321,7 +321,7 @@ impl<P: Vst3Plugin> Component<P> {
                 active: Mutex::new(false),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
-                playing: AtomicBool::new(false),
+                processing: AtomicBool::new(false),
                 offline_io: AtomicBool::new(false),
             }),
             key: KeyBus::default(),
@@ -553,7 +553,7 @@ impl<P: Vst3Plugin> Shared<P> {
     fn set_active(&self, active: bool) -> bool {
         let mut is_active = self.active_lock();
         *is_active = false;
-        self.playing.store(false, Ordering::Relaxed);
+        self.processing.store(false, Ordering::Relaxed);
         self.audio.set(None);
         if !active {
             return true;

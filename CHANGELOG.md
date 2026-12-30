@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - AAX: Compare in Pro Tools no longer lights on a new insert after the user saved another default, where Pro Tools compared it with the default before.
+- VST3: automation takes effect at its frame also where the host processes without playing its transport, whenever the host tells the plugin's controller the same values.
 
 ## [0.4.1] - 2026-12-29
 
