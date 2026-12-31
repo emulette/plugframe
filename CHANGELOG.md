@@ -23,6 +23,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Linux, the editor draws on after a panic while it painted a frame.
 - cargo-plugframe: on Linux, a VST3 bundle built for another architecture has its library in that architecture's folder.
 - cargo-plugframe: on Linux, `doctor` looks for the linker `cc`, which every build needs, and asks for a C++ compiler for the VST3 validator alone.
+- A MIDI 2.0 per-note pitch bend adds to the pitch its note started at, and reaches as far as the host or the plugin set with registered controller 0/7, where it was always 48 semitones from the key.
+- A MIDI 2.0 note's tuning stays within the 120 semitones a tuning expression reaches, and a pitch bend or tuning a plugin sends that is no number bends nothing, where it bent all the way down.
+- Reset All Controllers (121) forgets the registered or assignable parameter number chosen, so that a later data entry sets nothing.
 
 ## [0.4.1] - 2026-12-29
 

@@ -81,7 +81,8 @@ impl RpnReader {
 
     /// The number `message` sets, if it is a controller that sets one. The value's coarse half, controller 6, sets it
     /// with a fine half of 0, as many senders give no fine half; the fine half, controller 38, sets it again, whole.
-    /// None is set while none is chosen, or the null number, 127 and 127.
+    /// None is set while none is chosen, or the null number, 127 and 127, nor after Reset All Controllers, 121, until one
+    /// is chosen again.
     pub fn read(&mut self, message: &Message<'_>) -> Option<Rpn> {
         let &Message::ControlChange {
             channel,
@@ -116,6 +117,8 @@ pub(crate) const ASSIGNABLE_INDEX: u8 = 98;
 pub(crate) const ASSIGNABLE_BANK: u8 = 99;
 pub(crate) const REGISTERED_INDEX: u8 = 100;
 pub(crate) const REGISTERED_BANK: u8 = 101;
+/// The channel mode message that sets a channel's controllers back, by which it has no number chosen.
+pub(crate) const RESET_ALL_CONTROLLERS: u8 = 121;
 /// The bank and index that choose no number.
 const NONE_CHOSEN: u8 = 127;
 
@@ -183,6 +186,10 @@ impl Chosen {
                     index,
                     value: u16::from(self.coarse) << 7 | u16::from(fine),
                 }
+            }
+            RESET_ALL_CONTROLLERS => {
+                self.controller = (None, None);
+                Taken::Plain
             }
             _ => Taken::Plain,
         }
@@ -252,6 +259,8 @@ mod tests {
             &null,
             // Half a registered number and half an assignable one.
             &[(0, 101, 0), (0, 98, 0), (0, 6, 1)],
+            // Chosen before Reset All Controllers.
+            &[(0, 101, 0), (0, 100, 0), (0, 121, 0), (0, 6, 1), (0, 38, 1)],
             // Chosen on another channel, and on one there is not.
             &[(1, 101, 0), (1, 100, 0), (0, 6, 1)],
             &[(16, 101, 0), (16, 100, 0), (16, 6, 1)],

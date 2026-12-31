@@ -5,10 +5,12 @@
 //! 98, then 6 and 38, and a program change's bank controllers 0 and 32 before it, so that a plugin that reads them
 //! reads both; joined again as the plugin sends them. What a message has for a note, a per-note pitch bend, the pitch a
 //! note starts at and the per-note controllers of pan, expression and brightness, is the note's expression; how a note
-//! is to be played or ends, which its attribute says too, is the note's own (`Note::articulation`).
+//! is to be played or ends, which its attribute says too, is the note's own (`Note::articulation`). A note's tuning is
+//! its pitch and its bend together, as MIDI 2.0 bends a note from its own pitch.
 //!
 //! The packets are of group 0, the channels a plugin's messages have; those of other groups are left out. So are the
-//! relative controllers, whose step only their receiver knows, and per-note management.
+//! relative controllers, whose step only their receiver knows, and per-note management, but that it sets a key's
+//! registered pitch and its bend back.
 
 use crate::articulation::{Articulation, ArticulationClass};
 use crate::event::{Expression, MAX_BLOCK_SYSEX, Message, Note, NoteExpression};
@@ -35,6 +37,7 @@ const CONTROL_CHANGE: u8 = 0xB;
 const PROGRAM_CHANGE: u8 = 0xC;
 const CHANNEL_PRESSURE: u8 = 0xD;
 const PITCH_BEND: u8 = 0xE;
+const PER_NOTE_MANAGEMENT: u8 = 0xF;
 
 /// The system exclusive packets of a whole message, and of a longer one's start, middle and end.
 const SYSEX_COMPLETE: u8 = 0x0;
@@ -46,6 +49,8 @@ const SYSEX_PACKET_BYTES: usize = 6;
 
 /// The bit of a program change's options that says its bank is valid.
 const BANK_VALID: u8 = 1;
+/// The bit of per-note management's options that sets a key's controllers back.
+const RESET_PER_NOTE: u8 = 1;
 /// A note's attribute that is the pitch it starts at, in semitones of 1/512.
 const PITCH_ATTRIBUTE: u8 = 3;
 /// The attribute of a note on that is an articulation of the first class, those of the others following it, and that of
@@ -60,9 +65,11 @@ const PITCH_PER_NOTE: u8 = 3;
 const BANK: u8 = 0;
 const BANK_FINE: u8 = 32;
 
-/// How far a per-note pitch bend reaches each way, in semitones: what a registered controller sets it to until it is
-/// sent, which MPE's member channels have too.
+/// How far a per-note pitch bend reaches each way, in semitones, until `PER_NOTE_BEND_RANGE` is sent, which MPE's member
+/// channels have too.
 const BEND_SEMITONES: f64 = 48.0;
+/// The bank and the index of the registered controller that is how far a channel's per-note pitch bends reach.
+const PER_NOTE_BEND_RANGE: (u8, u8) = (0, 7);
 
 /// The registered per-note controllers that are a note's expressions, numbered as MIDI 1.0's controllers.
 const PER_NOTE_EXPRESSIONS: [(u8, Expression); 3] = [
@@ -89,14 +96,23 @@ fn bend(value: u32) -> f64 {
     (f64::from(value) - CENTRE) / CENTRE
 }
 
-/// `value`, -1 to 1, as a 32-bit pitch bend.
+/// `value`, -1 to 1, as a 32-bit pitch bend; one that is no number bends nothing, as `to_midi` has it.
 fn bend_bits(value: f64) -> u32 {
+    let value = if value.is_nan() { 0.0 } else { value };
     (CENTRE + value.clamp(-1.0, 1.0) * CENTRE).round() as u32
 }
 
-/// `key` tuned to `pitch`, in semitones as keys are.
+/// `value`, 7 bits of semitones and 25 of their fraction, in semitones: a pitch, or what `PER_NOTE_BEND_RANGE` says,
+/// where the range of a channel's pitch bend (`rpn::PITCH_BEND_RANGE`) has cents.
+fn semitones(value: u32) -> f64 {
+    f64::from(value) / f64::from(1u32 << 25)
+}
+
+/// `key` tuned to `pitch`, in semitones as keys are, as far as the tuning reaches (`Expression::range`).
 pub fn tuned(channel: u8, key: u8, pitch: f64) -> NoteExpression {
+    let range = Expression::Tuning.range();
     let off = (pitch - f64::from(key)) as f32;
+    let off = off.clamp(*range.start(), *range.end());
     NoteExpression::new(channel, key, Expression::Tuning, off)
 }
 
@@ -134,6 +150,35 @@ pub fn packet_words(first: u32) -> usize {
     }
 }
 
+/// What tunes a key's notes, in semitones off the key.
+#[derive(Debug, Clone, Copy, Default)]
+struct KeyTuning {
+    /// The registered per-note controller's pitch, which a note that says none of its own starts at.
+    registered: f32,
+    /// The pitch of the note last started, or as the registered controller moved it since.
+    pitch: f32,
+    /// The key's bend, which its next notes have too until it is set anew.
+    bend: f32,
+}
+
+/// What tunes the notes of a channel.
+#[derive(Debug, Clone, Copy)]
+struct ChannelTuning {
+    /// How far a per-note pitch bend reaches each way, in semitones.
+    bend_range: f64,
+    /// By key.
+    keys: [KeyTuning; 128],
+}
+
+impl ChannelTuning {
+    /// The tuning of `key`, one of MIDI's, on `channel`, as this one has it.
+    fn of(&self, channel: u8, key: u8) -> Message<'static> {
+        let KeyTuning { pitch, bend, .. } = self.keys[usize::from(key)];
+        let pitch = f64::from(key) + f64::from(pitch) + f64::from(bend);
+        Message::Expression(tuned(channel, key, pitch))
+    }
+}
+
 /// Reads the messages of the packets a host gives, a system exclusive message's over as many as it takes.
 #[derive(Debug)]
 pub struct PacketReader {
@@ -141,26 +186,39 @@ pub struct PacketReader {
     sysex: Vec<u8>,
     /// Whether a system exclusive message is under way.
     open: bool,
+    /// Each channel's tuning. On the heap, as the adapters move the reader for each packet.
+    tunings: Box<[ChannelTuning; 16]>,
 }
 
 impl PacketReader {
     /// A reader with room for a block's system exclusive data. Allocates; make it before processing starts.
     pub fn new() -> Self {
+        let tuning = ChannelTuning {
+            bend_range: BEND_SEMITONES,
+            keys: [KeyTuning::default(); 128],
+        };
         Self {
             sysex: Vec::with_capacity(MAX_BLOCK_SYSEX),
             open: false,
+            tunings: Box::new([tuning; 16]),
         }
     }
 
-    /// Forgets the system exclusive message under way.
+    /// Forgets the system exclusive message under way and the keys' bends. The bends' ranges and the keys' registered
+    /// pitches stay, as a host sends them once, not after each reset.
     pub fn clear(&mut self) {
         self.open = false;
+        for tuning in self.tunings.iter_mut() {
+            for key in &mut tuning.keys {
+                key.bend = 0.0;
+            }
+        }
     }
 
     /// Gives `give` the messages of the packet `words` hold, as many words as its type has and the rest unread: none
     /// for a packet that is nothing to a plugin, or that has a data byte out of MIDI's range, one for most, and for a
-    /// note started at a pitch of its own the note, then its tuning. A system exclusive message is given with its last
-    /// packet, and left out where it is longer than a block's room for them. Allocates nothing.
+    /// note started at another pitch than its key's the note, then its tuning. A system exclusive message is given with
+    /// its last packet, and left out where it is longer than a block's room for them. Allocates nothing.
     pub fn read(&mut self, words: [u32; 4], mut give: impl FnMut(Message<'_>)) {
         let [first, value, ..] = words;
         let [head, status, index, extra] = first.to_be_bytes();
@@ -180,7 +238,9 @@ impl PacketReader {
                 self.system_exclusive(status >> 4, &bytes[..count], give);
             }
             MIDI2 if index < 128 || matches!(status >> 4, PROGRAM_CHANGE..=PITCH_BEND) => {
-                voice(status >> 4, status & 0x0F, index, extra, value, &mut give);
+                let channel = status & 0x0F;
+                let tuning = &mut self.tunings[usize::from(channel)];
+                voice(tuning, status >> 4, channel, index, extra, value, &mut give);
             }
             _ => {}
         }
@@ -217,8 +277,9 @@ impl Default for PacketReader {
     }
 }
 
-/// Gives `give` the messages of a MIDI 2.0 channel message.
+/// Gives `give` the messages of a MIDI 2.0 channel message of `channel`, whose notes `tuning` tunes and which may set it.
 fn voice(
+    tuning: &mut ChannelTuning,
     opcode: u8,
     channel: u8,
     index: u8,
@@ -243,19 +304,32 @@ fn voice(
                 return;
             }
             give(Message::NoteOn(note));
-            if extra == PITCH_ATTRIBUTE {
-                let pitch = f64::from(value & 0xFFFF) / 512.0;
-                give(Message::Expression(tuned(channel, index, pitch)));
+            let own = (extra == PITCH_ATTRIBUTE)
+                .then(|| (f64::from(value & 0xFFFF) / 512.0 - f64::from(index)) as f32);
+            let key = &mut tuning.keys[usize::from(index)];
+            key.pitch = own.unwrap_or(key.registered);
+            // Without one of its own, a note at its key's pitch starts so.
+            if own.is_some() || key.pitch != 0.0 || key.bend != 0.0 {
+                give(tuning.of(channel, index));
             }
         }
         POLY_PRESSURE => give(expression(Expression::Pressure, unit(value))),
-        PER_NOTE_PITCH_BEND => give(expression(
-            Expression::Tuning,
-            (bend(value) * BEND_SEMITONES) as f32,
-        )),
+        PER_NOTE_PITCH_BEND => {
+            tuning.keys[usize::from(index)].bend = (bend(value) * tuning.bend_range) as f32;
+            give(tuning.of(channel, index));
+        }
         REGISTERED_PER_NOTE if extra == PITCH_PER_NOTE => {
-            let pitch = f64::from(value) / f64::from(1u32 << 25);
-            give(Message::Expression(tuned(channel, index, pitch)));
+            let pitch = semitones(value) - f64::from(index);
+            let key = &mut tuning.keys[usize::from(index)];
+            key.registered = pitch as f32;
+            key.pitch = key.registered;
+            give(tuning.of(channel, index));
+        }
+        // What it does to a note that sounds is left out: the next starts at its key's pitch, unbent.
+        PER_NOTE_MANAGEMENT if extra & RESET_PER_NOTE != 0 => {
+            let key = &mut tuning.keys[usize::from(index)];
+            key.registered = 0.0;
+            key.bend = 0.0;
         }
         REGISTERED_PER_NOTE | ASSIGNABLE_PER_NOTE => {
             let assignable = opcode == ASSIGNABLE_PER_NOTE;
@@ -279,6 +353,9 @@ fn voice(
             } else {
                 (ASSIGNABLE_BANK, ASSIGNABLE_INDEX)
             };
+            if opcode == REGISTERED && (index, extra) == PER_NOTE_BEND_RANGE {
+                tuning.bend_range = semitones(value);
+            }
             give(control(bank, index));
             give(control(chosen, extra));
             give(control(DATA_ENTRY, (value >> 25) as u8));
@@ -313,12 +390,24 @@ fn voice(
 }
 
 /// What a channel's controllers chose, for the messages MIDI 2.0 joins with them.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct Joined {
     /// The registered or assignable controller.
     chosen: Chosen,
     /// The bank a program change selects, once it is given.
     bank: Option<(u8, u8)>,
+    /// How far the per-note pitch bends sent reach each way, in semitones, as the host has it of what was sent.
+    bend_range: f64,
+}
+
+impl Default for Joined {
+    fn default() -> Self {
+        Self {
+            chosen: Chosen::default(),
+            bank: None,
+            bend_range: BEND_SEMITONES,
+        }
+    }
 }
 
 /// Writes the packets of the messages a plugin sends, joining the controllers that MIDI 2.0 says with one message.
@@ -328,16 +417,22 @@ pub struct PacketWriter {
 }
 
 impl PacketWriter {
-    /// Forgets what the controllers sent before chose.
+    /// Forgets what the controllers sent before chose. The per-note bends' ranges stay, as the host keeps them.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        for joined in &mut self.channels {
+            *joined = Joined {
+                bend_range: joined.bend_range,
+                ..Joined::default()
+            };
+        }
     }
 
     /// Gives `give` the packets of `message`, of group 0, each of `packet_words` words with the rest 0. A controller
     /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0's messages of a channel cannot
     /// say: a scale, a chord, the expressions of volume and vibrato and the plugin's own, one of a single note's id,
-    /// and a channel, key, controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48. A
-    /// note's one attribute is its articulation: the pitch it starts at is the tuning sent after it. Allocates nothing.
+    /// and a channel, key, controller or program out of MIDI's range. A tuning past the range the plugin set its
+    /// per-note bends, 48 semitones until it does, is sent as that range. A note's one attribute is its articulation: the
+    /// pitch it starts at is the tuning sent after it. Allocates nothing.
     pub fn write(&mut self, message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
         let mut send = |opcode: u8, channel: u8, index: u8, extra: u8, value: u32| {
             let head = (MIDI2 as u8) << 4;
@@ -375,7 +470,11 @@ impl PacketWriter {
                     send(POLY_PRESSURE, channel, key, 0, thirty_two_bit(value));
                 }
                 Expression::Tuning => {
-                    let value = bend_bits(f64::from(value) / BEND_SEMITONES);
+                    let range = self
+                        .channels
+                        .get(usize::from(channel))
+                        .map_or(BEND_SEMITONES, |joined| joined.bend_range);
+                    let value = bend_bits(f64::from(value) / range);
                     send(PER_NOTE_PITCH_BEND, channel, key, 0, value);
                 }
                 _ => {
@@ -422,8 +521,12 @@ impl PacketWriter {
                         index,
                         value,
                     } => {
+                        let value = fourteen_up(value.into());
+                        if !assignable && (bank, index) == PER_NOTE_BEND_RANGE {
+                            joined.bend_range = semitones(value);
+                        }
                         let opcode = if assignable { ASSIGNABLE } else { REGISTERED };
-                        send(opcode, channel, bank, index, fourteen_up(value.into()));
+                        send(opcode, channel, bank, index, value);
                     }
                 }
             }
@@ -721,6 +824,77 @@ mod tests {
                 Event::new(1, tuning),
             ]
         );
+    }
+
+    #[test]
+    fn a_note_s_bend_adds_to_its_own_pitch_over_its_channel_s_range() {
+        let mut reader = PacketReader::new();
+        let mut tunings = |packets: &[[u32; 2]]| -> Vec<f32> {
+            let mut events = read(&mut reader, packets);
+            let tunings = events
+                .events()
+                .iter()
+                .filter_map(|event| match event.message {
+                    Message::Expression(NoteExpression {
+                        kind: Expression::Tuning,
+                        value,
+                        ..
+                    }) => Some(value),
+                    _ => None,
+                });
+            let tunings = tunings.collect();
+            reader.clear();
+            tunings
+        };
+        let half_up = [0x4060_3C00, 0xC000_0000];
+        let on = [0x4090_3C00, 0xFFFF_0000];
+        // Started at 60.5, then bent, on a channel whose bends reach 48 semitones and then 12.5.
+        let started = [0x4090_3C03, 0xFFFF_7900];
+        assert_eq!(tunings(&[started, half_up]), [0.5, 24.5]);
+        let range = [0x4020_0007, 25 << 24];
+        assert_eq!(tunings(&[range, half_up]), [6.75]);
+        // The registered pitch moves the note, and the key's next one starts there, bent as it was.
+        let registered = [0x4000_3C03, 61 << 25];
+        assert_eq!(tunings(&[registered, half_up, on]), [1.0, 7.25, 7.25]);
+        assert_eq!(tunings(&[started, on]), [0.5, 1.0]);
+        // Until per-note management sets both back.
+        assert_eq!(tunings(&[half_up, [0x40F0_3C01, 0], on]), [7.25]);
+        // Another channel has a range of its own, and no tuning is past what an expression reaches.
+        assert_eq!(tunings(&[[0x4061_3C00, 0xC000_0000]]), [24.0]);
+        assert_eq!(tunings(&[[0x4000_0003, 127 << 25]]), [120.0]);
+    }
+
+    #[test]
+    fn a_tuning_is_written_over_the_range_the_plugin_set() {
+        let mut writer = PacketWriter::default();
+        let mut last = |message| {
+            let mut last = None;
+            writer.write(&message, |[first, second, ..]| last = Some([first, second]));
+            writer.clear();
+            last
+        };
+        let tuning = |value| {
+            let tuning = NoteExpression::new(0, 60, Expression::Tuning, value);
+            Message::Expression(tuning)
+        };
+        assert_eq!(last(tuning(6.0)), Some([0x4060_3C00, 0x9000_0000]));
+        // One that is no number bends nothing.
+        let centre = 0x8000_0000;
+        assert_eq!(last(tuning(f32::NAN)), Some([0x4060_3C00, centre]));
+        let bend = Message::PitchBend {
+            channel: 0,
+            value: f32::NAN,
+        };
+        assert_eq!(last(bend), Some([0x40E0_0000, centre]));
+        for message in [control(0, 101, 0), control(0, 100, 7), control(0, 6, 12)] {
+            writer.write(&message, |_| {});
+        }
+        writer.clear();
+        let mut sent = Vec::new();
+        writer.write(&tuning(6.0), |[first, second, ..]| {
+            sent.push([first, second])
+        });
+        assert_eq!(sent, [[0x4060_3C00, 0xC000_0000]]);
     }
 
     #[test]

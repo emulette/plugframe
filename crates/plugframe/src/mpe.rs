@@ -23,7 +23,7 @@
 //! ```
 
 use crate::event::{Expression, Message, Note, NoteExpression};
-use crate::rpn::{self, RpnReader};
+use crate::rpn::{self, RESET_ALL_CONTROLLERS, RpnReader};
 
 const CHANNELS: u8 = 16;
 /// The most members a zone has: every channel but its manager's.
@@ -40,9 +40,8 @@ const BRIGHTNESS: u8 = 74;
 /// The controllers that set a parameter number, by its data entry or by steps, and those that choose one.
 const DATA_INCREMENT: u8 = 96;
 const DATA_DECREMENT: u8 = 97;
-/// The channel mode messages that change what a channel's notes have, or end them.
+/// The channel mode messages that end a channel's notes.
 const ALL_SOUND_OFF: u8 = 120;
-const RESET_ALL_CONTROLLERS: u8 = 121;
 const ALL_NOTES_OFF: u8 = 123;
 
 /// A part of the channels that MPE plays notes on: a manager channel, for what is every note's, and beside it member
