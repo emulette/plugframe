@@ -65,8 +65,9 @@ fn check_out(source: &Path) -> Result<(), ValidationError> {
 }
 
 /// Builds the validator of `source` in the folder `target` and puts it at `validator`. It runs on this machine, so it is
-/// built for this machine by name, whatever target the environment or a cargo configuration sets: the plugin may be
-/// built for another.
+/// built for this machine by name and without flags of rustc's, whatever target and flags the environment or a cargo
+/// configuration sets: the plugin may be built for another, and with flags the validator does not build with, as a
+/// sanitizer's.
 fn compile(source: &Path, target: &Path, validator: &Path) -> Result<(), ValidationError> {
     let host = cargo::host(source).map_err(ValidationError::ValidatorNotBuilt)?;
     command::run(
@@ -84,6 +85,8 @@ fn compile(source: &Path, target: &Path, validator: &Path) -> Result<(), Validat
             .arg(source.join("Cargo.toml"))
             .arg("--target-dir")
             .arg(target)
+            // Cargo reads it first, and no other flags where it is set, though empty.
+            .env("CARGO_ENCODED_RUSTFLAGS", "")
             .current_dir(source),
     )
     .map_err(ValidationError::ValidatorNotBuilt)?;
@@ -120,11 +123,15 @@ mod tests {
             "Cargo.lock",
             "version = 3\n\n[[package]]\nname = \"clap-validator\"\nversion = \"0.1.0\"\n",
         );
-        write("src/main.rs", "fn main() {}\n");
-        // As `CARGO_BUILD_TARGET` does, it has cargo build for that target, into a folder of its name.
+        write(
+            "src/main.rs",
+            "#![allow(unexpected_cfgs)]\n\n#[cfg(plugin_flag)]\ncompile_error!(\"built with the plugin's flags\");\n\nfn main() {}\n",
+        );
+        // As `CARGO_BUILD_TARGET` and `RUSTFLAGS` do, it has cargo build for that target, into a folder of its name, and
+        // with those flags.
         write(
             ".cargo/config.toml",
-            "[build]\ntarget = \"wasm32-unknown-unknown\"\n",
+            "[build]\ntarget = \"wasm32-unknown-unknown\"\nrustflags = [\"--cfg\", \"plugin_flag\"]\n",
         );
         let target = folder.path().join("build");
         let validator = target.join("release").join(executable());

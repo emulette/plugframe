@@ -12,6 +12,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: Compare in Pro Tools no longer lights on a new insert after the user saved another default, where Pro Tools compared it with the default before.
 - VST3: automation takes effect at its frame also where the host processes without playing its transport, whenever the host tells the plugin's controller the same values.
 - VST3: an effect whose main input the host turned off, or gives no buffers for, processes silence, so that its tail goes on, where it fell silent at once.
+- `cargo plugframe validate` builds clap-validator without the flags `RUSTFLAGS` or a cargo configuration sets for the plugin, as a sanitizer's, with which it could fail to build.
 
 ## [0.4.1] - 2026-12-29
 
