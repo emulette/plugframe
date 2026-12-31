@@ -41,6 +41,21 @@ impl fmt::Display for NoDisplay {
 
 impl std::error::Error for NoDisplay {}
 
+/// The X11 display lacks the extension named, or refused it: the editor goes on without what it tells.
+#[derive(Debug)]
+pub(super) struct ExtensionMissing(
+    pub(super) &'static str,
+    pub(super) x11rb::errors::ReplyError,
+);
+
+impl fmt::Display for ExtensionMissing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the X11 display has no {} extension: {}", self.0, self.1)
+    }
+}
+
+impl std::error::Error for ExtensionMissing {}
+
 /// The window's thread could not be asked for something.
 #[derive(Debug)]
 pub(super) struct WindowNotAnswering(pub(super) baseview::Error);

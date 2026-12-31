@@ -126,6 +126,35 @@ fn an_editor_opens_where_the_environment_names_another_egl_platform() {
     assert_eq!(env::var_os(VARIABLE).as_deref(), Some(PLATFORM.as_ref()));
 }
 
+/// As on some servers of remote desktops. The test runs itself again on a display of its own.
+#[test]
+fn an_editor_opens_on_a_display_that_tells_of_no_monitors() {
+    const NAME: &str = "an_editor_opens_on_a_display_that_tells_of_no_monitors";
+    const VARIABLE: &str = "PLUGFRAME_TEST_NO_RANDR";
+    if env::var_os(VARIABLE).is_none() {
+        let status = Command::new("xvfb-run")
+            .args([
+                "--auto-servernum",
+                "--server-args",
+                "-screen 0 1280x1024x24 -extension RANDR",
+            ])
+            .arg(env::current_exe().expect("the test knows its program"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(VARIABLE, "1")
+            .status()
+            .expect("xvfb-run runs");
+        assert!(status.success(), "{status}");
+        return;
+    }
+    let host = Host::new(&LIST);
+    let (editor, text) = field();
+    let open = host.open(editor);
+    click_field(&host, &*open);
+    host.strike(A);
+    host.until(&*open, || !text.borrow().is_empty());
+    assert_eq!(*text.borrow(), "a");
+}
+
 #[test]
 fn a_size_the_editor_asks_for_is_the_host_s_to_give() {
     for agrees in [true, false] {

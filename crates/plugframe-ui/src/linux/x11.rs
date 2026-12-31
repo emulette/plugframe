@@ -23,7 +23,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::errors::NoDisplay;
+use super::errors::{ExtensionMissing, NoDisplay};
 use super::keys;
 
 /// `Xft.dpi` on a desktop that is not scaled.
@@ -118,22 +118,37 @@ pub(super) struct Display {
     clipboard: RefCell<Option<arboard::Clipboard>>,
 }
 
+fn keyboard_extension(connection: &RustConnection) -> Result<(), ReplyError> {
+    connection.xkb_use_extension(1, 0)?.reply().map(drop)
+}
+
+/// Has the display tell `connection` as its monitors change.
+fn watch_monitors(connection: &RustConnection, root: Window) -> Result<(), ReplyError> {
+    connection
+        .randr_select_input(root, NotifyMask::SCREEN_CHANGE | NotifyMask::CRTC_CHANGE)?
+        .check()
+}
+
 impl Display {
     fn connect() -> Result<Self, HandlerError> {
         let (connection, screen) = RustConnection::connect(None).map_err(NoDisplay)?;
         let root = connection.setup().roots[screen].root;
         let atoms = Atoms::new(&connection)?.reply()?;
-        // The protocol has a client name the version of the extension it speaks before it asks anything of it.
-        connection.xkb_use_extension(1, 0)?.reply()?;
+        // The protocol has a client name the version of the extension it speaks before it asks anything of it. Without
+        // it, a key types what baseview says.
+        if let Err(error) = keyboard_extension(&connection) {
+            log::info!("{}", ExtensionMissing("XKEYBOARD", error));
+        }
         // What `work_area` hangs on.
         connection.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new()
                 .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
         )?;
-        connection
-            .randr_select_input(root, NotifyMask::SCREEN_CHANGE | NotifyMask::CRTC_CHANGE)?
-            .check()?;
+        // Without it, `work_area` knows of no monitors either, and takes the screen for one.
+        if let Err(error) = watch_monitors(&connection, root) {
+            log::info!("{}", ExtensionMissing("RANDR", error));
+        }
         Ok(Self {
             connection,
             root,
