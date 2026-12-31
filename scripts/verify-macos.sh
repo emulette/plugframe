@@ -4,6 +4,8 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
+# The folder the bundles are looked for in below and by their tests, whatever target folder is configured.
+export CARGO_TARGET_DIR="$root/target"
 run() {
     echo "> $*"
     "$@"

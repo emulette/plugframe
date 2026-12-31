@@ -21,6 +21,6 @@ body:
     id: reproduction
     attributes:
       label: Steps to reproduce
-      description: The plugin code or project, what you do in the host, and the plugin's log (~/Library/Logs/<NAME> on macOS, %LOCALAPPDATA%\<NAME>\Logs on Windows).
+      description: The plugin code or project, what you do in the host, and the plugin's log (~/Library/Logs/<NAME> on macOS, %LOCALAPPDATA%\<NAME>\Logs on Windows, $XDG_STATE_HOME/<NAME>/Logs or else ~/.local/state/<NAME>/Logs on Linux).
     validations:
       required: true

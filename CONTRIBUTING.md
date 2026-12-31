@@ -115,6 +115,7 @@ again unless the code changes after it.
    ```
 
 The Release workflow checks that the tag matches the workspace version, builds the templates from the packaged crates,
+compares the public API with the last release's on crates.io, which stops a change the new version does not allow,
 publishes the crates to crates.io and creates the GitHub release from the changelog section. If it fails before anything
 is published, the tag is deleted and the fixed commit goes through steps 3 and 4. A published version is never reused: a
 fix ships as the next patch.

@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The templates' CI checks the plugin on Linux too, on Ubuntu 26.04; copy `.github/workflows/ci.yml` again to have it.
 - `cargo plugframe` refuses a value of the wrong type in `[package.metadata.plugframe]`, as `formats = "clap"`, which it ignored before: write a text in quotes and a list as `["clap"]`.
 - A hot reload no longer swaps in a build that does not take the running instance's state, or, in CLAP, one whose layouts changed: the instance keeps the build it has, and the log and the editor's badge say why.
 - `cargo plugframe bundle` and `validate` refuse an empty `formats`, where they did nothing and reported success: name a format, or leave the key out for both.

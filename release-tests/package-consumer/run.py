@@ -95,11 +95,9 @@ def make_project(template: str, requirement: str, unpacked: Path) -> Path:
     return project
 
 
-def tools_env(tools: Path) -> dict[str, str]:
-    """The environment that finds the tools installed in `tools`."""
-    env = dict(os.environ, PATH=str(tools / "bin") + os.pathsep + os.environ["PATH"])
-    env.pop("CARGO_TARGET_DIR", None)
-    return env
+def target_env(folder: Path) -> dict[str, str]:
+    """The environment that has cargo build into `folder`'s `target`, whatever target folder is configured."""
+    return dict(os.environ, CARGO_TARGET_DIR=str(folder / "target"))
 
 
 def packaged() -> None:
@@ -112,7 +110,7 @@ def packaged() -> None:
     unpacked = WORK / "crates"
     unpacked.mkdir(parents=True)
     packages = [argument for name in CRATES for argument in ("-p", name)]
-    run(["cargo", "package", "--locked", "--no-verify", "--allow-dirty", *packages], ROOT)
+    run(["cargo", "package", "--locked", "--no-verify", "--allow-dirty", *packages], ROOT, target_env(ROOT))
     for name in CRATES:
         with tarfile.open(ROOT / "target" / "package" / f"{name}-{release}.crate") as archive:
             archive.extractall(unpacked, filter="data")
@@ -124,9 +122,10 @@ def packaged() -> None:
         for line in (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8").splitlines()
         if line.startswith("channel")
     )
-    env = dict(tools_env(tools), RUSTUP_TOOLCHAIN=toolchain)
+    path = str(tools / "bin") + os.pathsep + os.environ["PATH"]
     for template, name in templates():
         project = make_project(template, f"={release}", unpacked)
+        env = dict(target_env(project), PATH=path, RUSTUP_TOOLCHAIN=toolchain)
         run(["cargo", "plugframe", "bundle"], project, env)
         bundles = project / "target" / "bundles"
         run([str(plughost), "check", str(bundles / f"{name}.vst3")], project)

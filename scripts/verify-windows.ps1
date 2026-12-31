@@ -12,7 +12,10 @@ function Invoke-Step {
 }
 
 Push-Location $root
+$configuredTarget = $env:CARGO_TARGET_DIR
 try {
+    # The folder the bundles are looked for in below and by their tests, whatever target folder is configured.
+    $env:CARGO_TARGET_DIR = Join-Path $root 'target'
     # The packages and what is done with each, as scripts/packages.txt lists them.
     $packages = Get-Content 'scripts/packages.txt' | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object {
         $package, $null, $words = $_ -split ':', 3
@@ -56,5 +59,6 @@ try {
     Invoke-Step 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
 }
 finally {
+    $env:CARGO_TARGET_DIR = $configuredTarget
     Pop-Location
 }

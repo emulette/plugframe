@@ -28,8 +28,9 @@ perl -pi -e 's/^version = "\Q$ENV{OLD}\E"$/version = "$ENV{NEW}"/;
     s/(path = "[^"]*", version = "=)\Q$ENV{OLD}\E"/$1$ENV{NEW}"/' Cargo.toml
 cargo update --workspace --quiet
 
-# Every other version these files name is plugframe's: the tag in links, docs.rs's versions and `cargo install`'s.
-perl -pi -e 's/(?<![\d.])\Q$ENV{OLD}\E(?!\.?\d)/$ENV{NEW}/g' \
+# The release these files are of, by the forms they name it in: the tag in links, docs.rs's versions, `cargo install`'s
+# and the one llms.txt describes. Any other version stays, as one that says since when plugframe does something.
+perl -pi -e 's{(v|/|--version |describes plugframe )\Q$ENV{OLD}\E(?!\.?\d)}{$1$ENV{NEW}}g' \
     README.md crates/*/README.md crates/plugframe/src/lib.rs llms.txt
 
 if [ "$NEW_MINOR" != "$OLD_MINOR" ]; then
