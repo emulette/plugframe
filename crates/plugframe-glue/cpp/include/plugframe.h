@@ -787,17 +787,23 @@ static_assert(sizeof(PfEditorHost) == 32 && offsetof(PfEditorHost, resize) == 8 
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
 static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,
               "PfMidiSender as the Rust side lays it out");
+static_assert(sizeof(PfPacketSender) == 16 && offsetof(PfPacketSender, send) == 8,
+              "PfPacketSender as the Rust side lays it out");
 static_assert(sizeof(PfClipReader) == 24 && offsetof(PfClipReader, read) == 8 && offsetof(PfClipReader, length) == 16,
               "PfClipReader as the Rust side lays it out");
-static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, has_position) == 3 &&
+static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, recording) == 1 &&
+                  offsetof(PfTransport, looping) == 2 && offsetof(PfTransport, has_position) == 3 &&
                   offsetof(PfTransport, timecode_frames) == 4 && offsetof(PfTransport, position) == 8 &&
                   offsetof(PfTransport, tempo) == 16 && offsetof(PfTransport, timecode_start) == 24 &&
                   offsetof(PfTransport, timecode_pulled_down) == 32 && offsetof(PfTransport, timecode_drop) == 33 &&
-                  offsetof(PfTransport, has_beats) == 34 && offsetof(PfTransport, has_loop_range) == 36 &&
+                  offsetof(PfTransport, has_beats) == 34 && offsetof(PfTransport, has_bar_start) == 35 &&
+                  offsetof(PfTransport, has_loop_range) == 36 &&
                   offsetof(PfTransport, scrubbing) == 37 && offsetof(PfTransport, metronome) == 38 &&
                   offsetof(PfTransport, record_enabled) == 39 &&
-                  offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
-                  offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72 &&
+                  offsetof(PfTransport, time_signature_numerator) == 40 &&
+                  offsetof(PfTransport, time_signature_denominator) == 44 && offsetof(PfTransport, beats) == 48 &&
+                  offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_start) == 64 &&
+                  offsetof(PfTransport, loop_end) == 72 &&
                   offsetof(PfTransport, selection_start) == 80 && offsetof(PfTransport, selection_end) == 88 &&
                   offsetof(PfTransport, feet_frames_start) == 96 && offsetof(PfTransport, feet_frames) == 104 &&
                   offsetof(PfTransport, bar_number) == 108 && offsetof(PfTransport, has_selection) == 112 &&

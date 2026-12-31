@@ -347,7 +347,7 @@ macro_rules! __export_glue {
             unsafe { $crate::buses::<$plugin>(inputs, outputs, capacity) }
         }
 
-        /// The plugin's buses and MIDI, as bits: a main input 1, an audio output 2, notes and MIDI in 4 and out 8.
+        /// The plugin's buses and MIDI, as `PF_SHAPE_*` bits.
         #[unsafe(no_mangle)]
         pub extern "C" fn plugframe_shape() -> u32 {
             $crate::shape::<$plugin>()

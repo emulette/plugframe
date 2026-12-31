@@ -2930,8 +2930,7 @@ private:
 		AudioBufferList& buffers = AUSDK_UnwrapOrReturnError(this->Output(0).GetBufferListOrError());
 		if constexpr (!cPF_Audio)
 		{
-			for (UInt32 buffer = 0; buffer < buffers.mNumberBuffers; buffer++)
-				std::memset(buffers.mBuffers[buffer].mData, 0, buffers.mBuffers[buffer].mDataByteSize);
+			Silence(buffers);
 			ioActionFlags |= kAudioUnitRenderAction_OutputIsSilence;
 			this->Process(nullptr, 0, nullptr, 0, nFrames);
 			return noErr;

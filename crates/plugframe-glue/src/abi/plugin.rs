@@ -312,6 +312,8 @@ const _: () = assert!(
 );
 const _: () = assert!(
     size_of::<PfTransport>() == 120
+        && offset_of!(PfTransport, recording) == 1
+        && offset_of!(PfTransport, looping) == 2
         && offset_of!(PfTransport, has_position) == 3
         && offset_of!(PfTransport, timecode_frames) == 4
         && offset_of!(PfTransport, position) == 8
@@ -909,7 +911,7 @@ pub(super) unsafe extern "C" fn plugframe_process(
                     FrameRate::new(transport.timecode_frames)
                         .with_pulled_down(transport.timecode_pulled_down)
                         .with_drop_frame(transport.timecode_drop),
-                    transport.timecode_start * SUBFRAMES,
+                    transport.timecode_start.saturating_mul(SUBFRAMES),
                 )
             }))
             .with_bar_number(
@@ -1037,7 +1039,7 @@ unsafe fn aux_channels<T: Copy>(
 }
 
 /// Gives the next block the MIDI message of `len` bytes at `data`, at `offset` frames from the block's first: a channel
-/// message, or a whole system exclusive one, from 0xF0 to 0xF7; whether the plugin took it. Not a plugin that takes
+/// message, or a whole system exclusive one, from 0xF0 to 0xF7; whether the plugin took it. A plugin that takes no
 /// notes and MIDI, a system message other than system exclusive, and a block whose room for events is full take none.
 /// On the audio thread, before `plugframe_process`; allocates nothing.
 ///
@@ -2080,6 +2082,22 @@ pub(crate) mod tests {
                     FrameRate::new(24).with_pulled_down(true),
                     160,
                 ))),
+            ),
+            (
+                PfTransport {
+                    timecode_frames: 30,
+                    timecode_start: 108_000,
+                    ..transport()
+                },
+                plain.with_timecode(Some(Timecode::new(FrameRate::new(30), 8_640_000))),
+            ),
+            (
+                PfTransport {
+                    timecode_frames: 30,
+                    timecode_start: i64::MAX,
+                    ..transport()
+                },
+                plain.with_timecode(Some(Timecode::new(FrameRate::new(30), i64::MAX))),
             ),
         ] {
             assert_eq!(heard(None, &[given]), [expected]);
