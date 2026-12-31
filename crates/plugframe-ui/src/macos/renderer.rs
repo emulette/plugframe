@@ -29,6 +29,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use baseview::{HandlerError, WindowContext, WindowSize, WindowWaker};
 use block2::RcBlock;
@@ -103,6 +104,9 @@ const DRAWABLE_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 const TEXTURE_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
 /// The widest and tallest texture every Apple silicon GPU takes, of the Apple3 family on.
 const MAX_TEXTURE_SIDE: usize = 16384;
+/// How long after the layer gave no drawable the frame is drawn again: as long as the layer waits for one before it
+/// gives none, so that a layer that keeps giving none leaves the main thread half the time.
+const DRAWABLE_RETRY: Duration = Duration::from_secs(1);
 
 thread_local! {
     /// The process's Metal objects, made by the first editor that opens.
@@ -380,6 +384,29 @@ fn filter(filter: TextureFilter) -> MTLSamplerMinMagFilter {
     }
 }
 
+/// Whether the `width` × `height` texels at `at` lie within a texture of `size`.
+fn lies_within(size: [usize; 2], at: [usize; 2], width: usize, height: usize) -> bool {
+    let ends = [at[0].checked_add(width), at[1].checked_add(height)];
+    ends.iter()
+        .zip(size)
+        .all(|(end, side)| end.is_some_and(|end| end <= side))
+}
+
+/// Whether a frame is to be skipped, as every drawable is taken when `full` says so; `skipped` then has the next frame
+/// to show ask for it again.
+fn skips(skipped: &AtomicBool, full: impl Fn() -> bool) -> bool {
+    if !full() {
+        return false;
+    }
+    skipped.store(true, Ordering::SeqCst);
+    // The frames in flight may all have shown before the mark, and none is then left to see it.
+    if full() {
+        return true;
+    }
+    skipped.store(false, Ordering::SeqCst);
+    false
+}
+
 struct Texture {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
@@ -511,7 +538,8 @@ impl Renderer {
                     self.failed.note(id, delta);
                     return Ok(());
                 };
-                if x + width > texture.texture.width() || y + height > texture.texture.height() {
+                let size = [texture.texture.width(), texture.texture.height()];
+                if !lies_within(size, [x, y], width, height) {
                     return Err(NoMetal);
                 }
                 upload(
@@ -594,18 +622,27 @@ impl Renderer {
             return Ok(());
         }
         // The frames in flight and the one shown hold every drawable: the next would wait for one.
-        let in_flight = self.in_flight.load(Ordering::Acquire);
-        if in_flight + 1 >= self.layer.maximumDrawableCount() {
-            self.skipped.store(true, Ordering::Release);
+        let drawables = self.layer.maximumDrawableCount();
+        if skips(&self.skipped, || {
+            self.in_flight.load(Ordering::SeqCst) + 1 >= drawables
+        }) {
             return Ok(());
         }
         self.set_geometry(physical, size.scale_factor);
         self.layer.setPresentsWithTransaction(with_transaction);
         let Some(drawable) = self.layer.nextDrawable() else {
-            // No drawable came in time: this frame is skipped, and the next one draws.
+            // No drawable came in time: this frame is skipped, and drawn again later.
+            self.waker.request_redraw_after(DRAWABLE_RETRY);
             return Ok(());
         };
         let (vertices, indices, draws) = gather(primitives, pixels_per_point, physical);
+        // Made before the encoder: a buffer Metal does not make ends the frame, and Metal takes no command buffer let go
+        // with its encoder still open.
+        let buffers = if draws.is_empty() {
+            None
+        } else {
+            Some((self.gpu.buffer(&vertices)?, self.gpu.buffer(&indices)?))
+        };
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachment 0 always exists.
         let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
@@ -623,9 +660,7 @@ impl Renderer {
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or(NoMetal)?;
-        if !draws.is_empty() {
-            let vertex_buffer = self.gpu.buffer(&vertices)?;
-            let index_buffer = self.gpu.buffer(&indices)?;
+        if let Some((vertex_buffer, index_buffer)) = &buffers {
             let screen = [
                 physical[0] as f32 / pixels_per_point,
                 physical[1] as f32 / pixels_per_point,
@@ -635,7 +670,7 @@ impl Renderer {
             // SAFETY: the buffers and bytes outlive the encoding, and the indices bound below are the ones the
             // shaders read: the vertices at 0, the screen size at 1, the texture and sampler at 0.
             unsafe {
-                encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), 0, 0);
+                encoder.setVertexBuffer_offset_atIndex(Some(vertex_buffer), 0, 0);
                 encoder.setVertexBytes_length_atIndex(screen_pointer, size_of_val(&screen), 1);
                 for draw in &draws {
                     let Some(texture) = self.textures.get(&draw.texture) else {
@@ -657,22 +692,22 @@ impl Renderer {
                             MTLPrimitiveType::Triangle,
                             draw.index_count,
                             MTLIndexType::UInt32,
-                            &index_buffer,
+                            index_buffer,
                             draw.first_index * size_of::<u32>(),
                         );
                 }
             }
         }
         encoder.endEncoding();
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
         let (in_flight, skipped, waker) = (
             Arc::clone(&self.in_flight),
             Arc::clone(&self.skipped),
             self.waker.clone(),
         );
         let shown = RcBlock::new(move |_| {
-            in_flight.fetch_sub(1, Ordering::AcqRel);
-            if skipped.swap(false, Ordering::AcqRel) {
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            if skipped.swap(false, Ordering::SeqCst) {
                 waker.request_redraw();
             }
         });
@@ -728,5 +763,38 @@ mod tests {
     fn the_shaders_compile_at_their_language_version() {
         let device = MTLCreateSystemDefaultDevice().expect("the machine has a Metal device");
         assert!(library(&device).is_ok());
+    }
+
+    #[test]
+    fn a_patch_lies_within_a_texture_up_to_its_edges() {
+        for (at, width, height, within) in [
+            ([0, 0], 4, 2, true),
+            ([3, 1], 1, 1, true),
+            ([3, 0], 2, 1, false),
+            ([0, 1], 1, 2, false),
+            ([usize::MAX, 0], 1, 1, false),
+            ([0, usize::MAX], 1, 1, false),
+        ] {
+            assert_eq!(
+                lies_within([4, 2], at, width, height),
+                within,
+                "{width} × {height} at {at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_is_skipped_only_while_one_in_flight_is_left_to_ask_for_it_again() {
+        let skipped = AtomicBool::new(false);
+        assert!(!skips(&skipped, || false));
+        assert!(!skipped.load(Ordering::SeqCst));
+
+        // The frames in flight show just after the first look, before the frame is marked as skipped.
+        let looks = AtomicUsize::new(0);
+        assert!(!skips(&skipped, || looks.fetch_add(1, Ordering::SeqCst) == 0));
+        assert!(!skipped.load(Ordering::SeqCst));
+
+        assert!(skips(&skipped, || true));
+        assert!(skipped.load(Ordering::SeqCst));
     }
 }
