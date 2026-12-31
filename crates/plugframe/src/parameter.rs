@@ -475,6 +475,8 @@ pub struct Parameter {
 const SURFACE_STEPS: u32 = 2_048;
 const SURFACE_DECIMALS: usize = 4;
 /// How many units in the last place on each side `normalized` looks for the value that gives a plain value back.
+/// Measured on ranges between 1e-6 and 1e6, skews by a factor up to 8 need at most 14 and the other ranges 3; of a skew
+/// by 10 or more, a few values near the least need more, up to 25 by 20, and are not found.
 const ROUND_TRIP_STEPS: usize = 16;
 /// How far from a whole count, relative to it, a range's count of intervals is taken as whole: well above what the
 /// division of two rounded decimals is off, as 3.6 by 0.1, and well below any part of an interval meant.
@@ -918,12 +920,13 @@ impl Parameter {
     fn plain_along(&self, along: f64) -> f64 {
         let along = along.clamp(0.0, 1.0);
         let (min, max) = self.bounds();
+        // Rounding can take a sum or a product a few units in the last place past the most.
         match self.range {
-            Range::Logarithmic { .. } => self.spaced(min * (max / min).powf(along)),
+            Range::Logarithmic { .. } => self.spaced((min * (max / min).powf(along)).min(max)),
             Range::Skewed { factor, .. } => {
-                self.spaced(min + (max - min) * along.powf(factor.recip()))
+                self.spaced((min + (max - min) * along.powf(factor.recip())).min(max))
             }
-            Range::Linear { .. } => self.spaced(min + along * (max - min)),
+            Range::Linear { .. } => self.spaced((min + along * (max - min)).min(max)),
             Range::Tapered(taper) => self.spaced(taper.plain(along)),
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
                 (min + along * (max - min)).round()
@@ -1090,6 +1093,7 @@ impl Parameter {
         if let Some(parsed) = own {
             return self.taken(parsed);
         }
+        // A label is matched as typed first, as one may end in the unit's text itself.
         match self.range {
             Range::Tapered(taper) if taper.negative_infinity && reads_negative_infinity(number) => {
                 Some(f64::NEG_INFINITY)
@@ -1098,7 +1102,7 @@ impl Parameter {
                 top_label: Some(label),
                 max,
                 ..
-            }) if number.eq_ignore_ascii_case(label) => Some(max),
+            }) if is(text, label) || is(number, label) => Some(max),
             Range::Linear { .. }
             | Range::Logarithmic { .. }
             | Range::Skewed { .. }
@@ -1109,7 +1113,6 @@ impl Parameter {
                     .is_finite()
                     .then(|| self.plain(self.normalized(plain)))
             }
-            // A label is matched as typed first, as one may end in the unit's text itself.
             Range::Toggle if is(text, ON) || is(number, ON) => Some(1.0),
             Range::Toggle if is(text, OFF) || is(number, OFF) => Some(0.0),
             Range::Toggle => None,
@@ -1304,6 +1307,43 @@ mod tests {
                         plain.to_bits(),
                         "{parameter:?} at {plain}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_value_passes_the_most_and_one_a_state_holds_just_above_it_is_the_most() {
+        let ranges = [
+            Range::Linear {
+                min: -1.0,
+                max: 0.3,
+            },
+            Range::Logarithmic {
+                min: 30.0,
+                max: 16_000.0,
+            },
+            Range::Skewed {
+                min: -1.0,
+                max: 0.3,
+                factor: 0.5,
+            },
+        ];
+        for range in ranges {
+            let parameter = Parameter::new("p", "P", range, 0.0);
+            let (_, max) = parameter.bounds();
+            let above = max.next_up().next_up();
+            for (parameter, end) in [
+                (parameter, 1.0),
+                (parameter.reversed(), 0.0),
+                (parameter.with_interval(0.1), 1.0),
+                (parameter.with_interval(0.1).reversed(), 0.0),
+            ] {
+                assert_eq!(parameter.plain(end), max, "{parameter:?}");
+                for plain in [max, above] {
+                    let normalized = parameter.normalized(plain);
+                    assert_eq!(normalized, end, "{parameter:?}");
+                    assert_eq!(parameter.plain(normalized), max, "{parameter:?}");
                 }
             }
         }
@@ -1794,6 +1834,11 @@ mod tests {
         assert_eq!(THRESHOLD.text_with_unit(30.0), "30.0 ms");
         assert_eq!(THRESHOLD.parse("auto"), Some(60.0));
         assert_eq!(THRESHOLD.parse("Auto ms"), Some(60.0));
+        let endless = Taper::from_segments(&THRESHOLD_SEGMENTS).with_top_label("Endless");
+        let decay = Parameter::new("decay", "Decay", Range::Tapered(endless), 10.0).with_unit("s");
+        for text in ["Endless", "endless s"] {
+            assert_eq!(decay.parse(text), Some(60.0), "{text}");
+        }
         assert_eq!(THRESHOLD.text(30.0), "30.0");
         assert_eq!(THRESHOLD.bounds(), (1.0, 60.0));
         assert_eq!(THRESHOLD.normalized(f64::NEG_INFINITY), 0.0);
