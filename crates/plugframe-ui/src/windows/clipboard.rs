@@ -8,14 +8,17 @@ use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::core::{Error, Result};
+
+use super::errors::NotCopied;
 
 /// The clipboard, open while this lives.
 struct Open;
 
 impl Open {
-    fn new() -> Option<Self> {
+    fn new() -> Result<Self> {
         // SAFETY: opened for this thread, and closed when dropped.
-        unsafe { OpenClipboard(None) }.ok().map(|()| Self)
+        unsafe { OpenClipboard(None) }.map(|()| Self)
     }
 }
 
@@ -28,7 +31,7 @@ impl Drop for Open {
 
 /// The text on the clipboard, if it holds any.
 pub(crate) fn text() -> Option<String> {
-    let _open = Open::new()?;
+    let _open = Open::new().ok()?;
     // SAFETY: the clipboard is open; the data stays the clipboard's, read while it is locked and within its size.
     unsafe {
         let data = HGLOBAL(GetClipboardData(u32::from(CF_UNICODETEXT.0)).ok()?.0);
@@ -53,30 +56,33 @@ fn with_line_feeds(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// Puts `text` on the clipboard in place of what it held.
+/// Puts `text` on the clipboard in place of what it held; a failure is logged.
 pub(crate) fn set_text(text: &str) {
+    if let Err(error) = put(text) {
+        log::warn!("{}", NotCopied(error));
+    }
+}
+
+fn put(text: &str) -> Result<()> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    let Some(_open) = Open::new() else {
-        return;
-    };
+    let _open = Open::new()?;
     // SAFETY: the clipboard is open; the memory is filled while locked, and the clipboard owns it once it is set.
     unsafe {
-        if EmptyClipboard().is_err() {
-            return;
-        }
-        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, units.len() * size_of::<u16>()) else {
-            return;
-        };
+        EmptyClipboard()?;
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * size_of::<u16>())?;
         let target = GlobalLock(memory).cast::<u16>();
         if target.is_null() {
+            let error = Error::from_thread();
             let _ = GlobalFree(Some(memory));
-            return;
+            return Err(error);
         }
         target.copy_from_nonoverlapping(units.as_ptr(), units.len());
         let _ = GlobalUnlock(memory);
-        if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_err() {
-            let _ = GlobalFree(Some(memory));
-        }
+        SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0)))
+            .inspect_err(|_| {
+                let _ = GlobalFree(Some(memory));
+            })
+            .map(|_| ())
     }
 }
 

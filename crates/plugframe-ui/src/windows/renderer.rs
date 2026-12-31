@@ -462,6 +462,24 @@ fn swap_chain(gpu: &Gpu, hwnd: HWND, size: [u32; 2]) -> Result<IDXGISwapChain1, 
     }
 }
 
+/// The region of a texture of `size` that the `width` × `height` texels at `at` fill; `None` unless they lie within it.
+fn region(size: [u32; 2], at: [usize; 2], width: u32, height: u32) -> Option<D3D11_BOX> {
+    let left = u32::try_from(at[0]).ok()?;
+    let top = u32::try_from(at[1]).ok()?;
+    let right = left.checked_add(width).filter(|&right| right <= size[0])?;
+    let bottom = top
+        .checked_add(height)
+        .filter(|&bottom| bottom <= size[1])?;
+    Some(D3D11_BOX {
+        left,
+        top,
+        front: 0,
+        right,
+        bottom,
+        back: 1,
+    })
+}
+
 impl Renderer {
     /// A renderer drawing into a new swap chain of the window of `window`.
     pub(crate) fn new(window: &WindowContext) -> Result<Self, HandlerError> {
@@ -590,21 +608,19 @@ impl Renderer {
         // The context copies what it writes into a texture the GPU may still be reading, and the GPU reads it once the
         // frames before are drawn.
         match delta.pos {
-            Some([x, y]) => {
+            Some(at) => {
                 let Some(texture) = self.textures.get(&id) else {
                     // Its copy, if it has one, has the patch already, and `restore_missing` makes it from that.
                     return Ok(());
                 };
-                let region = D3D11_BOX {
-                    left: x as u32,
-                    top: y as u32,
-                    front: 0,
-                    right: x as u32 + width,
-                    bottom: y as u32 + height,
-                    back: 1,
+                let Some(region) = region(texture.size, at, width, height) else {
+                    // egui's release builds pass on a patch that reaches past the texture. Its copy took the part
+                    // within, and `restore_missing` makes it from that.
+                    self.textures.remove(&id);
+                    return Ok(());
                 };
                 // SAFETY: `pixels` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within
-                // the texture: egui sends patches within the texture it set before.
+                // the texture.
                 unsafe {
                     gpu.context.UpdateSubresource(
                         &texture.texture,
@@ -826,6 +842,21 @@ mod tests {
                 retry,
                 "{code:?}, removed={removed}"
             );
+        }
+    }
+
+    #[test]
+    fn a_patch_has_a_region_only_within_its_texture() {
+        for (at, width, height, within) in [
+            ([0, 0], 4, 2, true),
+            ([3, 1], 1, 1, true),
+            ([3, 0], 2, 1, false),
+            ([0, 1], 1, 2, false),
+            ([u32::MAX as usize, 0], 1, 1, false),
+            ([usize::MAX, 0], 1, 1, false),
+        ] {
+            let region = region([4, 2], at, width, height);
+            assert_eq!(region.is_some(), within, "{width} × {height} at {at:?}");
         }
     }
 }

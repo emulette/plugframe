@@ -34,6 +34,22 @@ impl fmt::Display for NoInputMethod {
 
 impl std::error::Error for NoInputMethod {}
 
+/// The editor could not put text on the clipboard, as while another program has it open.
+#[derive(Debug)]
+pub(super) struct NotCopied(pub(super) windows::core::Error);
+
+impl fmt::Display for NotCopied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the editor's text did not reach the clipboard: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NotCopied {}
+
 /// The editor could not set up Direct3D 11 to draw with, or a call to it failed.
 #[derive(Debug)]
 pub(super) struct NoDirect3D(pub windows::core::Error);

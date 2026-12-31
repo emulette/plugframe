@@ -43,6 +43,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on macOS, an editor no longer takes the host down when Metal has no memory for a frame's shapes, and draws the frame again later.
 - plugframe-ui: on macOS, a frame skipped while the system had no room for it is always drawn again, where the editor could go on showing the one before.
 - plugframe-ui: on macOS, ⌥⌘C, ⌥⌘X, ⌥⌘V and ⌥⌘A go to the host's menus while a field of the editor is typed in, as the same keys with ⇧⌘ do.
+- plugframe-ui: on Windows, a change to part of an egui texture that reaches past the texture's edges draws the part within, where what it did was undefined.
+- plugframe-ui: on Windows, text that could not be put on the clipboard, as while another program has it open, is logged.
 - plugframe-ui: on Linux, an editor that fails as it opens no longer leaves its window's thread running, which could corrupt the host's memory.
 - plugframe-ui: on Linux, a button let go while a message or a file dialog is open ends its drag, and the host's edit with it.
 - plugframe-ui: a button released after the pointer left the window ends its drag, where the release could be lost.
