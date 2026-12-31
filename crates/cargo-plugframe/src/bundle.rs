@@ -285,10 +285,9 @@ fn lay_out(
 ) -> std::io::Result<()> {
     match format {
         Format::Vst3 => {
-            // Rust's names for the architectures cargo-plugframe builds on are the ones `uname -m` gives.
             let binaries = bundle
                 .join("Contents")
-                .join(format!("{}-linux", std::env::consts::ARCH));
+                .join(format!("{}-linux", architecture(library)?));
             fs::create_dir_all(&binaries)?;
             fs::copy(
                 library,
@@ -305,7 +304,37 @@ fn lay_out(
     Ok(())
 }
 
-/// The binary of the package's bundle of `format`, the library a host loads of it.
+/// The architecture `library` is built for, which cargo's configuration may name another of than this machine's, as
+/// `uname -m` names it there; this machine's for a library that says none of those listed.
+#[cfg(target_os = "linux")]
+fn architecture(library: &Path) -> io::Result<&'static str> {
+    // The start of an ELF file up to `e_machine`, as elf(5) lays it out.
+    let mut header = [0; 20];
+    let mut file = fs::File::open(library)?;
+    let machine = match io::Read::read_exact(&mut file, &mut header) {
+        Ok(()) if header.starts_with(b"\x7fELF") => {
+            let machine = [header[18], header[19]];
+            // `EI_DATA`: 2 is big-endian.
+            Some(if header[5] == 2 {
+                u16::from_be_bytes(machine)
+            } else {
+                u16::from_le_bytes(machine)
+            })
+        }
+        Err(error) if error.kind() != io::ErrorKind::UnexpectedEof => return Err(error),
+        _ => None,
+    };
+    Ok(match machine {
+        Some(3) => "i686",
+        Some(40) => "armv7l",
+        Some(62) => "x86_64",
+        Some(183) => "aarch64",
+        // Rust's names for the architectures cargo-plugframe runs on are the ones `uname -m` gives.
+        _ => std::env::consts::ARCH,
+    })
+}
+
+/// The binary of the package's bundle of `format`, the library a host on this machine loads of it.
 pub(crate) fn binary_file(package: &Package, format: Format) -> PathBuf {
     let bundle = path(package, format);
     #[cfg(target_os = "macos")]
@@ -600,6 +629,27 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&verified.stderr)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_vst3_library_lies_in_the_folder_of_the_architecture_it_is_built_for() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let package = crate::package::tests::package(None, None);
+        let library = folder.path().join("library.so");
+        for (machine, name) in [(183_u16, "aarch64-linux"), (62, "x86_64-linux")] {
+            // A little-endian ELF library's header up to its machine.
+            let mut header = b"\x7fELF\x02\x01\x01".to_vec();
+            header.resize(16, 0);
+            header.extend([3, 0]);
+            header.extend(machine.to_le_bytes());
+            fs::write(&library, header).expect("the test's temporary folder can be written");
+            let bundle = folder.path().join(name);
+            lay_out(&package, Format::Vst3, &bundle, &library)
+                .expect("the test's temporary folder can be written");
+            let binary = format!("Contents/{name}/{}.so", package.bundle_name);
+            assert!(bundle.join(binary).exists(), "{name}");
+        }
     }
 
     #[test]

@@ -88,12 +88,20 @@ const TOOLS: &[Tool] = &[
         optional: false,
     },
     Tool {
-        name: "a C++ compiler",
+        name: "the linker cc",
         systems: &[LINUX],
         uses: &[(Part::Any, "every build")],
+        look: Look::Program(&["cc"]),
+        get: "install gcc or clang with the system's package manager",
+        optional: false,
+    },
+    Tool {
+        name: "a C++ compiler",
+        systems: &[LINUX],
+        uses: &[(Part::Vst3, "validate's first run")],
         look: Look::Program(&["c++", "g++", "clang++"]),
         get: "install g++ or clang with the system's package manager",
-        optional: false,
+        optional: true,
     },
     Tool {
         name: "CMake",
@@ -375,8 +383,17 @@ mod tests {
         );
         assert_eq!(
             needed(LINUX, &[Part::Vst3]),
-            ["a C++ compiler", "CMake", "Make", "Git", "curl", "unzip"]
+            [
+                "the linker cc",
+                "a C++ compiler",
+                "CMake",
+                "Make",
+                "Git",
+                "curl",
+                "unzip"
+            ]
         );
+        assert_eq!(needed(LINUX, &[Part::Clap]), ["the linker cc", "Git"]);
     }
 
     #[test]
@@ -395,7 +412,7 @@ mod tests {
         for (system, name) in [
             (MACOS, "Xcode's command line tools"),
             (WINDOWS, "Visual Studio's C++ tools"),
-            (LINUX, "a C++ compiler"),
+            (LINUX, "the linker cc"),
         ] {
             let compiler = TOOLS
                 .iter()

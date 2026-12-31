@@ -71,13 +71,21 @@ fn build(package: &Package) -> Result<PathBuf, ValidationError> {
             ]),
     )
     .map_err(ValidationError::ValidatorNotBuilt)?;
-    command::run(
-        Command::new("cmake")
-            .arg("--build")
-            .arg(sdk.join("build"))
-            .args(["--config", "Release", "--target", "validator"]),
-    )
-    .map_err(ValidationError::ValidatorNotBuilt)?;
+    let mut build = Command::new("cmake");
+    build.arg("--build").arg(sdk.join("build")).args([
+        "--config",
+        "Release",
+        "--target",
+        "validator",
+    ]);
+    // Make runs one job without a number, and as many as there are files with `--parallel` alone.
+    #[cfg(target_os = "linux")]
+    build.arg("--parallel").arg(
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .to_string(),
+    );
+    command::run(&mut build).map_err(ValidationError::ValidatorNotBuilt)?;
     Ok(validator)
 }
 

@@ -21,6 +21,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Linux, an editor nothing moves in no longer asks the X server hundreds of things a second on the host's main thread.
 - plugframe-ui: on Linux, a process that ends right after the editor closed no longer crashes now and then.
 - plugframe-ui: on Linux, the editor draws on after a panic while it painted a frame.
+- cargo-plugframe: on Linux, a VST3 bundle built for another architecture has its library in that architecture's folder.
+- cargo-plugframe: on Linux, `doctor` looks for the linker `cc`, which every build needs, and asks for a C++ compiler for the VST3 validator alone.
 
 ## [0.4.1] - 2026-12-29
 
