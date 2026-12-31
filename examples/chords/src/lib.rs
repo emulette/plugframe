@@ -1,7 +1,8 @@
 //! Chords: a MIDI effect, with no audio, that plays a chord for each note the host plays, the note its root, and passes
 //! every other event on as it came. A chord ends as its root does, whatever chord the user chose meanwhile, and a key
-//! played again while it sounds ends every note its chords started with its last note off. Its editor has a menu of the
-//! chords and a check box for the host's bypass, which passes the host's notes on alone.
+//! played again while it sounds ends every note its chords started with its last note off. A key of several chords
+//! plays until the last of them ends. Its editor has a menu of the chords and a check box for the host's bypass, which
+//! passes the host's notes on alone.
 
 use plugframe::{
     Block, Buses, Editor, Event, Message, Note, Param, Parameter, Parameters, Plugin, PluginError,
@@ -110,6 +111,16 @@ impl ChordsProcessor {
             .get_mut(usize::from(channel))?
             .get_mut(usize::from(key))
     }
+
+    /// Whether a chord held on `channel` has `key`, as its root or a note above it.
+    fn plays(&self, channel: u8, key: u8) -> bool {
+        let Some(playing) = self.playing.get(usize::from(channel)) else {
+            return false;
+        };
+        (0..=key)
+            .zip(playing)
+            .any(|(root, held)| keys(held.intervals, root).any(|played| played == key))
+    }
 }
 
 /// The intervals of `chord`, a bit each.
@@ -153,15 +164,23 @@ impl Processor for ChordsProcessor {
                     }
                 }
                 Message::NoteOff(note) => {
-                    // The root ends with each of its note offs, by its id where it has one; the notes the chords added,
-                    // which have none, with the key's last, or never for a note on the processor did not see.
-                    block.send(event);
                     let ended = self.held(note.channel, note.key).and_then(|held| {
                         held.notes = held.notes.checked_sub(1)?;
                         (held.notes == 0).then(|| std::mem::take(held).intervals)
                     });
-                    for key in keys(ended.unwrap_or(0) & !1, note.key) {
-                        block.send(Event::new(offset, Message::NoteOff(at(note, key))));
+                    // Not the key's last note off, or one of a note the processor did not see start: the host's own.
+                    let Some(intervals) = ended else {
+                        block.send(event);
+                        continue;
+                    };
+                    for key in keys(intervals, note.key) {
+                        // Without an id it ends every note of its key, so the last chord that has the key sends it.
+                        if !self.plays(note.channel, key) {
+                            let mut off = note;
+                            off.key = key;
+                            off.id = None;
+                            block.send(Event::new(offset, Message::NoteOff(off)));
+                        }
                     }
                 }
                 // An expression of every note of a key changes each of the notes its chords started.

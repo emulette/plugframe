@@ -67,7 +67,7 @@ for event in block.events() {
 
 A block has room for 4,096 events and 64 KiB of system exclusive data (`MAX_BLOCK_EVENTS`, `MAX_BLOCK_SYSEX`), made
 before processing starts; `send` allocates nothing and drops an event past that room, returning false. The root keeps
-the host's id for its note, so that the host's expressions and note off of that id still name it; the notes the chord
+the host's id for its note, so that the host's expressions and note offs of that id still name it; the notes the chord
 adds have none, and are named by their keys, as MIDI names notes. A key past MIDI's 127 is not played.
 
 ## 3. Ending what was started
@@ -75,18 +75,28 @@ adds have none, and are named by their keys, as MIDI names notes. A key past MID
 The user may choose another chord while a note is held, so a note off cannot end the chord the parameter names now.
 The processor keeps what each key of each channel started, in a table made with it: the intervals of its chords, a bit
 each, and how many of its note ons have not ended. A key may be played again before it ends, as two notes of the same
-key on the same channel, after the chord changed; it then holds the notes of both chords. Each note off ends the root,
-by its id where the host gave one, and the key's last note off ends every note its chords added:
+key on the same channel, after the chord changed; it then holds the notes of both chords. A note off before the key's
+last passes on, and ends the root it names; the key's last ends every note its chords started. Two chords may have a key
+in common, as C and E major have E, so a note ends once no chord held has its key (`plays`). Its note off has no id, and
+so ends every note of the key, the root and those the chords added:
 
 ```rust
 Message::NoteOff(note) => {
-    block.send(event);
     let ended = self.held(note.channel, note.key).and_then(|held| {
         held.notes = held.notes.checked_sub(1)?;
         (held.notes == 0).then(|| std::mem::take(held).intervals)
     });
-    for key in keys(ended.unwrap_or(0) & !1, note.key) {
-        block.send(Event::new(offset, Message::NoteOff(at(note, key))));
+    let Some(intervals) = ended else {
+        block.send(event);
+        continue;
+    };
+    for key in keys(intervals, note.key) {
+        if !self.plays(note.channel, key) {
+            let mut off = note;
+            off.key = key;
+            off.id = None;
+            block.send(Event::new(offset, Message::NoteOff(off)));
+        }
     }
 }
 ```

@@ -77,6 +77,28 @@ fn a_key_played_again_ends_the_notes_of_both_chords_with_its_last_note_off()
 }
 
 #[test]
+fn a_key_of_two_chords_ends_with_the_last_of_them() -> Result<(), PluginError> {
+    // C major's third is E major's root, which the host starts and ends with an id.
+    let root = Note::new(0, 64, 1.0).with_id(9);
+    let root_off = Message::NoteOff(Note::new(0, 64, 0.0).with_id(9));
+    let c_first = [(off(60), vec![60, 67]), (root_off, vec![64, 68, 71])];
+    let e_first = [(root_off, vec![68, 71]), (off(60), vec![60, 64, 67])];
+    for ends in [c_first, e_first] {
+        let host = chords()?;
+        process(
+            &host,
+            &[Event::new(0, on(60)), Event::new(0, Message::NoteOn(root))],
+        );
+        for (end, ended) in ends {
+            let sent = process(&host, &[Event::new(0, end)]);
+            let expected: Vec<_> = ended.into_iter().map(|key| (0, off(key))).collect();
+            assert_eq!(sent, expected, "after {end:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_root_keeps_the_host_s_id_and_the_added_notes_have_none() -> Result<(), PluginError> {
     let host = chords()?;
     let root = Note::new(0, 60, 1.0).with_id(9);
