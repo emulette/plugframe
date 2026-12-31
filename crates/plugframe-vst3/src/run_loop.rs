@@ -1,8 +1,8 @@
 //! What has the host's UI thread call the plugin on Linux, which has no system event loop to do so: the host runs a loop
 //! of its own, `IRunLoop`, which plugins register timers and descriptors with. A timer takes the plugin's notices, and a
-//! descriptor, which another thread writes to, has the open editor take what came to its windows. The SDK has a host give it through the context it
-//! sets on the factory, and a host may give it through the one it initializes an instance with, and through the frame it
-//! gives the editor's view, too.
+//! descriptor, which another thread writes to, has the open editor take what came to its windows. The SDK has a host
+//! give it through the context it sets on the factory, and a host may give it through the one it initializes an instance
+//! with, through its component handler, and through the frame it gives the editor's view, too.
 
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -183,14 +183,15 @@ pub(crate) mod tests {
     use std::rc::Rc;
 
     use plugframe::wrapper::NOTICE_PERIOD;
-    use plugframe::{HostNotifier, Notice, Parameters, Plugin, PluginError, Setup};
+    use plugframe::{Editor, HostNotifier, Notice, Parameters, Plugin, PluginError, Setup};
     use vst3::Steinberg::Vst::{
         IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
-        IEditController, IEditControllerTrait, ParamID, ParamValue,
+        IEditController, IEditControllerTrait, ParamID, ParamValue, ViewType,
     };
     use vst3::Steinberg::{
-        FIDString, IPluginBaseTrait, IPluginFactory3Trait, IPluginFactoryTrait, TBool, int32,
-        kInvalidArgument, kNotImplemented, tresult,
+        FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewTrait, IPluginBaseTrait,
+        IPluginFactory3Trait, IPluginFactoryTrait, TBool, ViewRect, int32, kInvalidArgument,
+        kNotImplemented, tresult,
     };
     use vst3::{ComWrapper, Interface};
 
@@ -198,6 +199,7 @@ pub(crate) mod tests {
     use crate::Vst3Plugin;
     use crate::factory::{Factory, class_id};
     use crate::stream::tests::Passing;
+    use crate::view::tests::Controls;
 
     /// A plugin whose state the host does not have from the start, which it tells the host.
     struct Unsaved;
@@ -215,6 +217,10 @@ pub(crate) mod tests {
 
         fn set_host_notifier(&self, notifier: HostNotifier) {
             notifier.notify(Notice::State);
+        }
+
+        fn editor(&self) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Controls))
         }
 
         fn processor(
@@ -285,7 +291,31 @@ pub(crate) mod tests {
     }
 
     impl Class for Looping {
-        type Interfaces = (IRunLoop,);
+        type Interfaces = (IRunLoop, IComponentHandler, IPlugFrame);
+    }
+
+    impl IComponentHandlerTrait for Looping {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IPlugFrameTrait for Looping {
+        unsafe fn resizeView(&self, _view: *mut IPlugView, _new_size: *mut ViewRect) -> tresult {
+            kResultOk
+        }
     }
 
     impl IRunLoopTrait for Looping {
@@ -424,13 +454,71 @@ pub(crate) mod tests {
                 assert_eq!(looping.periods().len(), 1);
                 looping.fire();
                 assert!(dirty.load(Ordering::Relaxed));
-                // SAFETY: the instance is alive for the call.
-                assert_eq!(unsafe { controller.terminate() }, kResultOk);
+                // SAFETY: the instance is alive for the calls. A host may take its handler back only here.
+                unsafe {
+                    assert_eq!(controller.terminate(), kResultOk);
+                    assert_eq!(controller.setComponentHandler(ptr::null_mut()), kResultOk);
+                }
                 assert_eq!(
                     looping.periods(),
                     [],
                     "no timer outlives the instance's use"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_component_handler_s_run_loop_tells_the_notices_while_the_host_gives_it() {
+        let looping = ComWrapper::new(Looping::default());
+        let handler = looping
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        let controller = made(ptr::null_mut());
+        // SAFETY: the instance and the handler are alive for the calls.
+        unsafe {
+            assert_eq!(controller.initialize(ptr::null_mut()), kResultOk);
+            assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
+            assert_eq!(looping.periods().len(), 1);
+            assert_eq!(controller.setComponentHandler(ptr::null_mut()), kResultOk);
+            assert_eq!(looping.periods(), []);
+            assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
+            assert_eq!(looping.periods().len(), 1);
+            assert_eq!(controller.terminate(), kResultOk);
+        }
+        assert_eq!(looping.periods(), []);
+    }
+
+    #[test]
+    fn an_editor_frame_s_run_loop_tells_the_notices_where_the_host_gives_no_other() {
+        let of_the_context = ComWrapper::new(Looping::default());
+        let context = of_the_context
+            .to_com_ptr::<FUnknown>()
+            .expect("the class implements the interface it is cast to");
+        for (context, timers) in [(ptr::null_mut(), 1), (context.as_ptr(), 0)] {
+            let looping = ComWrapper::new(Looping::default());
+            let frame = looping
+                .to_com_ptr::<IPlugFrame>()
+                .expect("the class implements the interface it is cast to");
+            let dirty = Arc::new(AtomicBool::new(false));
+            let handler = ComWrapper::new(Dirtying(Arc::clone(&dirty)))
+                .to_com_ptr::<IComponentHandler>()
+                .expect("the class implements the interface it is cast to");
+            let controller = made(ptr::null_mut());
+            // SAFETY: the instance, the view, the context, the handler and the frame are alive for the calls, and the
+            // view comes with one reference, which this takes.
+            unsafe {
+                assert_eq!(controller.initialize(context), kResultOk);
+                assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
+                let view = ComPtr::from_raw(controller.createView(ViewType::kEditor))
+                    .expect("the plugin has an editor");
+                assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+                assert_eq!(looping.periods().len(), timers);
+                looping.fire();
+                assert_eq!(dirty.load(Ordering::Relaxed), timers > 0);
+                assert_eq!(view.setFrame(ptr::null_mut()), kResultOk);
+                assert_eq!(looping.periods(), [], "no timer outlives the frame's use");
+                assert_eq!(controller.terminate(), kResultOk);
             }
         }
     }

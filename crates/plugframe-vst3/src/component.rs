@@ -229,7 +229,7 @@ pub(crate) struct Component<P: Vst3Plugin> {
     /// The run loop of the context the host initialized the component with, or of the one it set on the factory where
     /// that one gives none; on its UI thread alone.
     #[cfg(target_os = "linux")]
-    pub(crate) run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
+    context_run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
 }
 
 /// Every interface the class has, those only some plugins offer last.
@@ -340,7 +340,7 @@ impl<P: Vst3Plugin> Component<P> {
             notices: RefCell::new(None),
             reaper: Mutex::new(None),
             #[cfg(target_os = "linux")]
-            run_loop: RefCell::new(None),
+            context_run_loop: RefCell::new(None),
         }
     }
 
@@ -357,11 +357,54 @@ impl<P: Vst3Plugin> Component<P> {
     /// Takes the run loop of the context the host set on the factory, before the host initializes the component.
     #[cfg(target_os = "linux")]
     pub(crate) fn set_run_loop(&self, run_loop: Option<ComPtr<IRunLoop>>) {
-        *self.run_loop.borrow_mut() = run_loop;
+        *self.context_run_loop.borrow_mut() = run_loop;
+    }
+
+    /// The run loop of the host's contexts, or of its component handler where they give none.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn run_loop(&self) -> Option<ComPtr<IRunLoop>> {
+        let of_a_context = self.context_run_loop.borrow().clone();
+        of_a_context.or_else(|| self.shared.handler()?.cast())
+    }
+
+    /// Has the run loop of the handler the host gave now tell it the plugin's notices, where its contexts give none: the
+    /// contexts' tells them from `initialize` to `terminate`, whatever the handler.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn handler_changed(&self) {
+        let by_a_context = self.context_run_loop.borrow().is_some();
+        if !by_a_context {
+            self.start_notices();
+        }
+    }
+
+    /// Has the host's run loop, where it gave one, tell it the plugin's notices from here on; whether it does.
+    #[cfg(target_os = "linux")]
+    fn start_notices(&self) -> bool {
+        let timer = self
+            .run_loop()
+            .and_then(|run_loop| self.shared.notices_timer(run_loop));
+        let started = timer.is_some();
+        // The one before is released once the cell is no longer borrowed, as its release calls the host.
+        let _before = self.notices.replace(timer);
+        started
     }
 }
 
 impl<P: Vst3Plugin> Shared<P> {
+    /// A timer of `run_loop` that tells the host the plugin's notices, until it is dropped.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn notices_timer(
+        self: &Arc<Self>,
+        run_loop: ComPtr<IRunLoop>,
+    ) -> Option<NoticesTimer> {
+        let shared = Arc::clone(self);
+        NoticesTimer::start(
+            run_loop,
+            NOTICE_PERIOD,
+            Box::new(move || shared.tell_notices()),
+        )
+    }
+
     /// On the host's UI thread: takes the host's handler, or lets it go. The progresses the one before shows end there,
     /// and the next is told of those that run.
     pub(crate) fn set_handler(&self, handler: Option<Handler>) {
@@ -841,7 +884,7 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
             // SAFETY: as below.
             if let Some(run_loop) = unsafe { run_loop::given(context) } {
                 // The one before is released once the cell is no longer borrowed, as its release calls the host.
-                let _before = self.run_loop.replace(Some(run_loop));
+                let _before = self.context_run_loop.replace(Some(run_loop));
             }
             // SAFETY: the host passes its live context, or null.
             if let Some(context) = unsafe { ComRef::from_raw(context) }
@@ -859,24 +902,24 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
             // SAFETY: as above.
             let get_config_var = unsafe { reaper::get_config_var(context) };
             *self.reaper.lock().unwrap_or_else(PoisonError::into_inner) = get_config_var;
-            let shared = Arc::clone(&self.shared);
-            let tick = Box::new(move || shared.tell_notices());
             #[cfg(not(target_os = "linux"))]
-            let timer = NoticesTimer::start(NOTICE_PERIOD, tick);
+            {
+                let shared = Arc::clone(&self.shared);
+                let timer =
+                    NoticesTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
+                if timer.is_none() {
+                    log::warn!(
+                        "the system made no timer: the host is not told the plugin's notices"
+                    );
+                }
+                *self.notices.borrow_mut() = timer;
+            }
             #[cfg(target_os = "linux")]
-            let run_loop = self.run_loop.borrow().clone();
-            #[cfg(target_os = "linux")]
-            let timer =
-                run_loop.and_then(|run_loop| NoticesTimer::start(run_loop, NOTICE_PERIOD, tick));
-            if timer.is_none() {
-                #[cfg(not(target_os = "linux"))]
-                log::warn!("the system made no timer: the host is not told the plugin's notices");
-                #[cfg(target_os = "linux")]
-                log::warn!(
-                    "the host gave no run loop that takes a timer: it is not told the plugin's notices"
+            if !self.start_notices() {
+                log::info!(
+                    "the host's contexts give no run loop that takes a timer: it is told the plugin's notices once its handler or its editor's frame gives one"
                 );
             }
-            *self.notices.borrow_mut() = timer;
             kResultOk
         })
     }

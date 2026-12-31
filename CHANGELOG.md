@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: automation takes effect at its frame also where the host processes without playing its transport, whenever the host tells the plugin's controller the same values.
 - VST3: an effect whose main input the host turned off, or gives no buffers for, processes silence, so that its tail goes on, where it fell silent at once.
 - `cargo plugframe validate` builds clap-validator without the flags `RUSTFLAGS` or a cargo configuration sets for the plugin, as a sanitizer's, with which it could fail to build.
+- VST3: on Linux, a host that gives its run loop only by its component handler or the editor's frame is told the plugin's notices, as a changed latency.
 
 ## [0.4.1] - 2026-12-29
 

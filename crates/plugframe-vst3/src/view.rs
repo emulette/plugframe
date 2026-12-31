@@ -44,7 +44,7 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 use crate::Vst3Plugin;
 use crate::component::Shared;
 #[cfg(target_os = "linux")]
-use crate::run_loop::Calls;
+use crate::run_loop::{Calls, Timer};
 
 /// The kind of view the editor opens in.
 #[cfg(target_os = "macos")]
@@ -130,9 +130,12 @@ pub(crate) struct View<P: Vst3Plugin> {
     /// What has the open editor take what came to its windows.
     #[cfg(target_os = "linux")]
     calls: RefCell<Option<Calls>>,
-    /// The run loop of the host's contexts, for a host whose frame gives none.
+    /// The run loop of the host's contexts or handler, for a host whose frame gives none.
     #[cfg(target_os = "linux")]
     run_loop: Option<ComPtr<IRunLoop>>,
+    /// What tells the host the plugin's notices while it gives a run loop by the frame alone.
+    #[cfg(target_os = "linux")]
+    notices: RefCell<Option<Timer>>,
 }
 
 /// The open editor, shared with the call that has it take its events, within which the host may close it.
@@ -167,6 +170,8 @@ impl<P: Vst3Plugin> View<P> {
             calls: RefCell::new(None),
             #[cfg(target_os = "linux")]
             run_loop,
+            #[cfg(target_os = "linux")]
+            notices: RefCell::new(None),
         });
         let pointer = view
             .to_com_ptr::<IPlugView>()
@@ -178,16 +183,16 @@ impl<P: Vst3Plugin> View<P> {
 }
 
 impl<P: Vst3Plugin> View<P> {
+    /// The run loop the host gives by the view's frame.
+    #[cfg(target_os = "linux")]
+    fn frame_run_loop(&self) -> Option<ComPtr<IRunLoop>> {
+        self.frame.frame.borrow().as_ref()?.cast()
+    }
+
     /// The run loop's calls that have the open editor take what came to its windows.
     #[cfg(target_os = "linux")]
     fn calls(&self) -> Option<Calls> {
-        let of_the_frame = self
-            .frame
-            .frame
-            .borrow()
-            .as_ref()
-            .and_then(|frame| frame.cast::<IRunLoop>());
-        let run_loop = of_the_frame.or_else(|| self.run_loop.clone())?;
+        let run_loop = self.frame_run_loop().or_else(|| self.run_loop.clone())?;
         let open = Rc::clone(&self.open);
         Calls::start(
             run_loop,
@@ -329,6 +334,14 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             // SAFETY: the host passes a valid frame or null.
             *self.frame.frame.borrow_mut() =
                 unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr());
+            #[cfg(target_os = "linux")]
+            {
+                let timer = self
+                    .frame_run_loop()
+                    .filter(|_| self.run_loop.is_none())
+                    .and_then(|run_loop| self.shared.notices_timer(run_loop));
+                let _before = self.notices.replace(timer);
+            }
             kResultOk
         })
     }
@@ -530,7 +543,7 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::{Mutex, OnceLock};
 
@@ -612,7 +625,7 @@ mod tests {
     }
 
     /// An editor that keeps its context in `CONTEXT` and draws nothing.
-    struct Controls;
+    pub(crate) struct Controls;
 
     impl Editor for Controls {
         fn size(&self) -> (f64, f64) {

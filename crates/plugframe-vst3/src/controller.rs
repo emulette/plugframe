@@ -344,6 +344,8 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let handler =
                 unsafe { ComRef::from_raw(handler) }.map(|handler| Handler(handler.to_com_ptr()));
             self.shared.set_handler(handler);
+            #[cfg(target_os = "linux")]
+            self.handler_changed();
             kResultOk
         })
     }
@@ -373,7 +375,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                     Rc::clone(editor),
                     Arc::clone(&self.shared),
                     #[cfg(target_os = "linux")]
-                    self.run_loop.borrow().clone(),
+                    self.run_loop(),
                 ),
                 None => ptr::null_mut(),
             }
