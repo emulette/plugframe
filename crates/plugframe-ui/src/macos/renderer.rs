@@ -9,7 +9,8 @@
 //! may show none for a while, as Pro Tools while it resizes its window, or leave the transaction a frame was presented
 //! with for several passes of the run loop, and a frame that asks for a fourth drawable blocks until one is freed,
 //! freezing the editor. A frame drawn while the layer has no drawable free is skipped instead, and drawn again as soon
-//! as one shows and frees one.
+//! as one shows and frees one, not at the display's next refresh: a window that draws at each refresh often draws just
+//! before Metal tells that the last one showed a frame, and waiting for the next would leave out every such frame.
 //!
 //! Colours are as egui_glow draws them: textures and the drawable hold gamma-encoded sRGB, the vertex colour and the
 //! texture are multiplied in gamma space, and premultiplied alpha is blended there too, then dithered to 8 bits. The
@@ -393,9 +394,10 @@ fn lies_within(size: [usize; 2], at: [usize; 2], width: usize, height: usize) ->
 }
 
 /// Whether a frame is to be skipped, as every drawable is taken when `full` says so; `skipped` then has the next frame
-/// to show ask for it again.
+/// to show ask for it again, until a frame is not skipped.
 fn skips(skipped: &AtomicBool, full: impl Fn() -> bool) -> bool {
     if !full() {
+        skipped.store(false, Ordering::SeqCst);
         return false;
     }
     skipped.store(true, Ordering::SeqCst);
@@ -426,9 +428,9 @@ pub(crate) struct Renderer {
     /// The frames presented and not yet shown, each holding its drawable, beside the one the screen shows. Metal counts
     /// them down, on a thread of its own, as each shows.
     in_flight: Arc<AtomicUsize>,
-    /// A frame was skipped since a frame last showed: the next to show has the window draw again.
+    /// The last frame was skipped: the next to show has the window draw it again.
     skipped: Arc<AtomicBool>,
-    /// Asks the window for a frame from Metal's thread.
+    /// Has the window look for a skipped frame from Metal's thread.
     waker: WindowWaker,
 }
 
@@ -458,6 +460,20 @@ impl Renderer {
             skipped: Arc::new(AtomicBool::new(false)),
             waker: window.waker(),
         })
+    }
+
+    /// Whether a frame drawn now is to be skipped, as the frames in flight and the one shown hold every drawable and it
+    /// would wait for one; the window is then polled as a frame shows.
+    pub(crate) fn skips_frame(&self) -> bool {
+        let drawables = self.layer.maximumDrawableCount();
+        skips(&self.skipped, || {
+            self.in_flight.load(Ordering::SeqCst) + 1 >= drawables
+        })
+    }
+
+    /// Whether the last frame was skipped.
+    pub(crate) fn skipped(&self) -> bool {
+        self.skipped.load(Ordering::SeqCst)
     }
 
     /// The widest and tallest texture the renderer draws, in texels, which egui keeps its textures within.
@@ -621,11 +637,7 @@ impl Renderer {
         if physical[0] == 0 || physical[1] == 0 {
             return Ok(());
         }
-        // The frames in flight and the one shown hold every drawable: the next would wait for one.
-        let drawables = self.layer.maximumDrawableCount();
-        if skips(&self.skipped, || {
-            self.in_flight.load(Ordering::SeqCst) + 1 >= drawables
-        }) {
+        if self.skips_frame() {
             return Ok(());
         }
         self.set_geometry(physical, size.scale_factor);
@@ -707,8 +719,8 @@ impl Renderer {
         );
         let shown = RcBlock::new(move |_| {
             in_flight.fetch_sub(1, Ordering::SeqCst);
-            if skipped.swap(false, Ordering::SeqCst) {
-                waker.request_redraw();
+            if skipped.load(Ordering::SeqCst) {
+                waker.request_poll();
             }
         });
         // SAFETY: Metal copies the block, which takes the drawable and returns nothing, as the handler does.
@@ -796,5 +808,9 @@ mod tests {
 
         assert!(skips(&skipped, || true));
         assert!(skipped.load(Ordering::SeqCst));
+
+        // A frame drawn since shows what the skipped one would have.
+        assert!(!skips(&skipped, || false));
+        assert!(!skipped.load(Ordering::SeqCst));
     }
 }

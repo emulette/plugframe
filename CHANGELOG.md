@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- plugframe-ui: on macOS, an editor that moves, as under a drag, no longer leaves out up to every third frame.
+
 ## [0.4.2] - 2026-12-31
 
 ### Changed

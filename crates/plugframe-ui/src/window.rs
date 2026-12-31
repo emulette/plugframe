@@ -7,6 +7,7 @@
 //!   timer looks for;
 //! - when a popup it opened closes, as what the popup chose shows in it;
 //! - when the platform asks, as after a resize, and on Windows when the window is to be painted;
+//! - on macOS as soon as a frame shows, where the renderer had no room for the one after it;
 //! - as the window opens, and on macOS in AppKit's display pass.
 //!
 //! The frames drawn as the window opens, in AppKit's display pass and for a new size are presented whether or not the
@@ -795,6 +796,12 @@ impl<S: 'static> EditorWindow<S> {
         if presenting == Presenting::WhenSeen && !view::window_shows(&self.window) {
             // The timer draws the frame once the window shows again.
             self.redraw_at.set(Some(Instant::now()));
+            return None;
+        }
+        // Looked at before the frame is laid out, which would be for nothing; its input waits for the frame drawn as one
+        // shows.
+        #[cfg(target_os = "macos")]
+        if presenting == Presenting::WhenSeen && self.renderer.borrow().skips_frame() {
             return None;
         }
         if self.content.borrow().state.is_none() {
@@ -1959,6 +1966,22 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
         panics::caught(Ok(()), || {
             self.logged_frame(Presenting::WhenSeen);
             Ok(())
+        })
+    }
+
+    /// Draws the frame the renderer skipped, as it has room for it now: the display's next refresh would show it one
+    /// late.
+    #[cfg(target_os = "macos")]
+    fn poll(&self) {
+        panics::caught((), || {
+            // The renderer is taken while it draws a frame, which is then the one to show.
+            let skipped = self
+                .renderer
+                .try_borrow()
+                .is_ok_and(|renderer| renderer.skipped());
+            if skipped {
+                self.logged_frame(Presenting::WhenSeen);
+            }
         })
     }
 
