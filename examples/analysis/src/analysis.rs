@@ -64,11 +64,11 @@ struct Tally {
 }
 
 impl Tally {
-    /// Counts the clip's next frames, one slice per channel.
+    /// Counts the clip's next frames, one slice per channel. A sample that is NaN or infinite counts as silence.
     fn add(&mut self, channels: &[&[f32]]) {
         for channel in channels {
             self.samples += channel.len() as u64;
-            for &sample in channel.iter() {
+            for &sample in channel.iter().filter(|sample| sample.is_finite()) {
                 self.peak = self.peak.max(sample.abs());
                 self.squares += f64::from(sample) * f64::from(sample);
             }
@@ -77,9 +77,11 @@ impl Tally {
 
     /// What the clip counted so far measures.
     fn measurement(&self) -> Measurement {
+        // A clip with no samples is silent: 0 over 0 is no level.
+        let mean_square = self.squares / self.samples.max(1) as f64;
         Measurement {
             peak_db: units::gain_to_db(f64::from(self.peak)),
-            rms_db: units::gain_to_db((self.squares / self.samples as f64).sqrt()),
+            rms_db: units::gain_to_db(mean_square.sqrt()),
             seconds: self.samples as f64 / (self.channels as f64 * self.sample_rate),
         }
     }

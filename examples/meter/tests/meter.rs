@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use plugframe::state;
 use plugframe::testing::TestHost;
-use plugframe::{PluginError, ProcessMode, StateKind, Transport};
+use plugframe::{Plugin, PluginError, ProcessMode, StateKind, Transport};
 use plugframe_example_meter::{FALLOFF, Levels, Meter};
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -99,6 +99,17 @@ fn the_level_falls_off_at_the_setting() -> Result<(), PluginError> {
 }
 
 #[test]
+fn an_infinite_sample_is_no_level() -> Result<(), PluginError> {
+    let host = running()?;
+    play(&host, f32::INFINITY);
+    play(&host, 0.5);
+    settle(|| close(levels(&host).level(), db(0.5)));
+    assert_close(levels(&host).level(), db(0.5));
+    assert_close(levels(&host).highest(), db(0.5));
+    Ok(())
+}
+
+#[test]
 fn clearing_the_highest_peak_starts_it_over() -> Result<(), PluginError> {
     let host = measured(0.5)?;
     levels(&host).clear_highest();
@@ -119,6 +130,15 @@ fn a_project_s_and_a_duplicate_s_state_keep_the_highest_peak() -> Result<(), Plu
         reopened.restore(&state, kind)?;
         assert_close(levels(&reopened).highest(), db(0.5));
     }
+    Ok(())
+}
+
+#[test]
+fn a_state_whose_highest_peak_is_nan_is_refused() -> Result<(), PluginError> {
+    let host = measured(0.5)?;
+    let nan = f32::NAN.to_le_bytes();
+    assert!(host.plugin().restore(&nan, StateKind::Project).is_err());
+    assert_close(levels(&host).highest(), db(0.5));
     Ok(())
 }
 

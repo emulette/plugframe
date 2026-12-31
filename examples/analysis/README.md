@@ -52,20 +52,25 @@ it offers on and off. Pro Tools keeps the plugin's settings by effect ids, which
 
 ```rust
 pub trait Analysis {
+    fn set_preview(&mut self, previewing: bool) {}
     fn begin_run(&mut self) {}
     fn begin_clip(&mut self, sample_rate: f64, layout: Layout) -> bool;
     fn add(&mut self, channels: &[&[f32]]);
     fn end_clip(&mut self);
+    fn end_analysis(&mut self) {}
     fn end_run(&mut self) {}
 }
 ```
 
+- `set_preview` says whether what comes next is for the user to listen, as Pro Tools' Preview, or for a clip that stays.
 - `begin_run` starts a run: this is where the last run's results go.
 - `begin_clip` starts a clip in one of the plugin's layouts, mono or stereo here: Pro Tools tells only how many
   channels the clip has, and its layout is the first of `Plugin::LAYOUTS` with as many. Return `true` to analyse it, or
   `false` to skip it, which gives it no frames. The clip's sums start over here.
 - `add` gives the clip's next frames, one slice per channel, all as long, until the clip is whole.
 - `end_clip` ends the clip: its measurement is complete.
+- `end_analysis` comes before the renders that follow what was analysed: where a plugin that processes by its results,
+  as the leveler above, hands them to the same run's processing.
 - `end_run` ends the run, after its last pass, analysis or render: where results that set parameters are handed
   over, through the context. What it sets takes effect from the next run on.
 
@@ -75,7 +80,7 @@ The analysis does not run on the audio thread, so it may allocate and lock, whic
 ```rust
 for channel in channels {
     self.samples += channel.len() as u64;
-    for &sample in channel.iter() {
+    for &sample in channel.iter().filter(|sample| sample.is_finite()) {
         self.peak = self.peak.max(sample.abs());
         self.squares += f64::from(sample) * f64::from(sample);
     }
@@ -83,8 +88,10 @@ for channel in channels {
 ```
 
 The peak is the largest sample, in dBFS, not a true peak. The RMS level is the root of the mean square over every sample
-of every channel. The length is the samples over the channels and the sample rate. Pro Tools gives a clip no name
-through the trait, so the editor numbers the clips in the order they came.
+of every channel. A sample that is NaN or infinite, which a clip of floats may hold, counts as silence. A NaN in the
+sums would make the clip's level NaN, which is not equal to itself, and the editor below would draw without end. The
+length is the samples over the channels and the sample rate. Pro Tools gives a clip no name through the trait, so the
+editor numbers the clips in the order they came.
 
 ## 4. Sharing the results with the editor
 

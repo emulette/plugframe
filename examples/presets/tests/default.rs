@@ -21,6 +21,7 @@ fn a_new_instance_starts_from_the_users_default() {
     unsafe {
         std::env::set_var("HOME", &home);
         std::env::set_var("APPDATA", &home);
+        std::env::set_var("XDG_DATA_HOME", &home);
     }
 
     let declared = TestHost::<Saturator>::new();

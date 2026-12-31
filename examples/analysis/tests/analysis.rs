@@ -80,18 +80,26 @@ fn a_new_run_replaces_the_clips_of_the_last() {
 }
 
 #[test]
-fn a_silent_clip_measures_negative_infinity() {
-    let plugin = ClipAnalysis::new();
-    let mut analysis = plugin.analysis().expect("the plugin makes an analysis");
-    analysis.begin_run();
-    clip(
-        analysis.as_mut(),
-        48_000.0,
-        Layout::Stereo,
-        &[vec![0.0; 2_500], vec![0.0; 2_500]],
-    );
-    let clips = plugin.results().clips();
-    assert_eq!(clips[0].peak_db, f64::NEG_INFINITY);
-    assert_eq!(clips[0].rms_db, f64::NEG_INFINITY);
-    assert_close(clips[0].seconds, 2_500.0 / 48_000.0);
+fn a_clip_without_a_level_measures_negative_infinity() {
+    // Silence, samples that are no level, and no samples.
+    for (sample, frames) in [
+        (0.0, 2_500),
+        (f32::NAN, 2_500),
+        (f32::INFINITY, 2_500),
+        (0.0, 0),
+    ] {
+        let plugin = ClipAnalysis::new();
+        let mut analysis = plugin.analysis().expect("the plugin makes an analysis");
+        analysis.begin_run();
+        clip(
+            analysis.as_mut(),
+            48_000.0,
+            Layout::Stereo,
+            &[vec![sample; frames], vec![sample; frames]],
+        );
+        let clips = plugin.results().clips();
+        assert_eq!(clips[0].peak_db, f64::NEG_INFINITY, "{frames} of {sample}");
+        assert_eq!(clips[0].rms_db, f64::NEG_INFINITY, "{frames} of {sample}");
+        assert_close(clips[0].seconds, frames as f64 / 48_000.0);
+    }
 }

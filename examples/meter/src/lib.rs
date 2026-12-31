@@ -112,7 +112,12 @@ impl Plugin for Meter {
             let peak: [u8; 4] = bytes
                 .try_into()
                 .map_err(|_| "the saved highest peak is not four bytes")?;
-            self.levels.set_highest(f32::from_le_bytes(peak));
+            let peak = f32::from_le_bytes(peak);
+            // No peak is higher than NaN, so it would stay.
+            if peak.is_nan() {
+                return Err("the saved highest peak is not a number".into());
+            }
+            self.levels.set_highest(peak);
         }
         Ok(())
     }
@@ -140,6 +145,8 @@ impl Processor for MeterProcessor {
             .channels()
             .iter()
             .flat_map(|channel| channel.iter())
+            // The level would never fall from an infinite peak.
+            .filter(|sample| sample.is_finite())
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         // A full queue drops the reading: the meter misses a block rather than make the audio wait.
         self.readings.push(Reading {

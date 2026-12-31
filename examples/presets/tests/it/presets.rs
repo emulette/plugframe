@@ -60,8 +60,8 @@ pub fn a_hosts_preset_holds_the_sound_and_leaves_the_view_out(format: Format) {
             parameter(param).id()
         );
     }
-    // A CLAP host says a state is a preset's, and the plugin leaves the view out of it. A VST3 host does not say, so
-    // plugframe takes every VST3 state as the project's, which holds the view setting.
+    // Over CLAP plughost says a state is a preset's, and the plugin leaves the view out of it. Over VST3 it gives the
+    // stream no state type and no path, so plugframe takes the state as a project's, which holds the view setting.
     if matches!(format, Format::Clap) {
         assert!(plain(&mut plugin, CURVE) < 0.5, "the preset set the view");
     }

@@ -54,6 +54,16 @@ fn a_hot_input_is_held_below_full_scale() -> Result<(), PluginError> {
 }
 
 #[test]
+fn a_nan_in_the_input_does_not_stay() -> Result<(), PluginError> {
+    let host = saturator()?;
+    let mut input = ramp();
+    input[100] = f32::NAN;
+    let output = play(&host, &input);
+    assert!(output[101..].iter().all(|sample| sample.is_finite()));
+    Ok(())
+}
+
+#[test]
 fn at_no_mix_the_input_passes() -> Result<(), PluginError> {
     let host = saturator()?;
     host.parameters().set_value(MIX, 0.0);

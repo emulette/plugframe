@@ -113,8 +113,8 @@ fn save(&self, kind: StateKind) -> Vec<u8> {
 }
 ```
 
-`restore` takes the same four bytes back for a project and a duplicate, and does nothing for a preset, so a preset the
-user loads leaves the peak the meter has measured.
+`restore` takes the same four bytes back for a project and a duplicate, refuses a NaN, and does nothing for a
+preset, so a preset the user loads leaves the peak the meter has measured.
 
 Pro Tools' Compare lights while the state differs from the one saved. By default that means the plugin's own bytes
 differ, so a louder peak would light it with no setting changed. `state_matches` says whether restoring would leave the

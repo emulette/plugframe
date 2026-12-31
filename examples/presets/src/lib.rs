@@ -265,6 +265,10 @@ impl Processor for SaturatorProcessor {
                 let dry = channel[frame];
                 *low_pass += coefficient * ((dry * drive).tanh() - *low_pass);
                 channel[frame] = (dry + mix * (*low_pass - dry)) * output;
+                // The low-pass would give NaN for ever after one in the input.
+                if low_pass.is_nan() {
+                    *low_pass = 0.0;
+                }
             }
         }
     }
