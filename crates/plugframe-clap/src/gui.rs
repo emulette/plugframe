@@ -10,7 +10,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use clack_extensions::gui::{
@@ -154,7 +154,8 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
 
     /// Closes the editor's window; the editor stays, for the next window to open as this one was left.
     fn destroy(&self) {
-        self.gui.open.borrow_mut().take();
+        // No longer borrowed as the window closes, within which the host may call the editor.
+        drop(self.gui.open.take());
     }
 
     /// Takes the host's scale: the editor keeps its logical size, now so many pixels more or fewer, which an open
@@ -172,7 +173,8 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         if let Some(open) = self.gui.open.borrow().as_ref() {
             open.set_scale(scale).map_err(failed)?;
             if let Some(gui) = self.host.get_extension::<HostGui>() {
-                gui.request_resize(&self.host.shared(), size.0, size.1)?;
+                // The editor has the scale also where the host refuses the size.
+                let _ = gui.request_resize(&self.host.shared(), size.0, size.1);
             }
         }
         Ok(())
@@ -237,8 +239,9 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             params: self.params,
             transport: self.host.get_extension(),
             hovered: self.host.get_extension(),
-            // SAFETY: the editor and what it holds close when the host destroys the editor or, at the latest, when this
-            // main-thread part is dropped: before the host it names is released.
+            lives: Rc::downgrade(&self.lives),
+            // SAFETY: the host outlives this main-thread part, which `lives` goes with, and `GuiHost` reaches it only
+            // while `lives` does.
             host: unsafe { self.host.shared().with_arbitrary_lifetime() },
             sizing: Rc::clone(&self.gui.sizing),
             #[cfg(target_os = "linux")]
@@ -275,14 +278,18 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     }
 }
 
-/// What the host does for the open editor.
+/// What the host does for the open editor, whose context the plugin may keep past the instance, as in a dialog within
+/// which the host closes both.
 struct GuiHost {
+    /// The main-thread part's: gone with it, before the host it names is released.
+    lives: Weak<()>,
     parameters: Arc<Parameters>,
     edits: Arc<Edits>,
     gui: Option<HostGui>,
     params: Option<HostParams>,
     transport: Option<HostTransportControl>,
     hovered: Option<HostParamHovered>,
+    /// Reached only while `lives` does (`living`).
     host: HostSharedHandle<'static>,
     sizing: Rc<Sizing>,
     #[cfg(target_os = "linux")]
@@ -290,38 +297,49 @@ struct GuiHost {
 }
 
 impl GuiHost {
-    /// What queues the editor's edits for the host.
-    fn queued(&self) -> Queued<'_> {
-        Queued {
+    /// The host, while the instance lives.
+    fn living(&self) -> Option<&HostSharedHandle<'static>> {
+        (self.lives.strong_count() > 0).then_some(&self.host)
+    }
+
+    /// What queues the editor's edits for the host, while the instance lives.
+    fn queued(&self) -> Option<Queued<'_>> {
+        self.living().map(|&host| Queued {
             parameters: &self.parameters,
             edits: &self.edits,
             params: self.params,
-            host: self.host,
-        }
+            host,
+        })
     }
 }
 
 impl HostEdits for GuiHost {
     fn begin(&self, index: usize) {
-        self.queued().begin(index);
+        if let Some(queued) = self.queued() {
+            queued.begin(index);
+        }
     }
 
     fn perform(&self, index: usize, normalized: f64) {
-        self.queued().perform(index, normalized);
+        if let Some(queued) = self.queued() {
+            queued.perform(index, normalized);
+        }
     }
 
     fn end(&self, index: usize) {
-        self.queued().end(index);
+        if let Some(queued) = self.queued() {
+            queued.end(index);
+        }
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
-        let Some(gui) = &self.gui else {
+        let (Some(gui), Some(host)) = (&self.gui, self.living()) else {
             return false;
         };
         let size = self.sizing.host_size(width, height);
         // The host may ask for the size while resizing.
         let previous = self.sizing.size.replace(size);
-        if gui.request_resize(&self.host, size.0, size.1).is_ok() {
+        if gui.request_resize(host, size.0, size.1).is_ok() {
             return true;
         }
         self.sizing.size.set(previous);
@@ -330,28 +348,27 @@ impl HostEdits for GuiHost {
 
     /// The host asks for the resize hints and the size again.
     fn resize_limits_changed(&self) {
-        if let Some(gui) = &self.gui {
-            gui.resize_hints_changed(&self.host);
+        if let (Some(gui), Some(host)) = (&self.gui, self.living()) {
+            gui.resize_hints_changed(host);
         }
     }
 
     fn request_transport(&self, request: TransportRequest) -> bool {
         self.transport
-            .is_some_and(|transport| transport.request(&self.host, request))
+            .zip(self.living())
+            .is_some_and(|(transport, host)| transport.request(host, request))
     }
 
     fn open_editor(&self) -> bool {
         self.gui
-            .is_some_and(|gui| gui.request_show(&self.host).is_ok())
+            .zip(self.living())
+            .is_some_and(|(gui, host)| gui.request_show(host).is_ok())
     }
 
     fn hovered(&self, index: Option<usize>) {
-        if let Some(hovered) = &self.hovered {
+        if let (Some(hovered), Some(host)) = (&self.hovered, self.living()) {
             let parameter = index.and_then(|index| self.parameters.info(index));
-            hovered.update(
-                &self.host,
-                parameter.map(|parameter| parameter.numeric_id()),
-            );
+            hovered.update(host, parameter.map(|parameter| parameter.numeric_id()));
         }
     }
 
@@ -369,7 +386,7 @@ mod tests {
     use std::cell::Cell;
     use std::ffi::{CStr, c_char, c_void};
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use clack_plugin::extensions::Extension;
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
@@ -377,7 +394,6 @@ mod tests {
     use clap_sys::host::clap_host;
     use plugframe::{
         Editor, EditorContext, HostNotifier, OpenEditor, Parameter, Parameters, Plugin, Setup,
-        wrapper,
     };
 
     use clack_plugin::entry::DefaultPluginFactory;
@@ -385,7 +401,6 @@ mod tests {
 
     use super::*;
     use crate::param_hovered::tests::{HOVERED, TABLE};
-    use crate::plugin::Shared;
     use crate::testing::{BARE_HOST, Passing, Remote};
     use crate::transport_control::tests::{ASKED, TRANSPORT};
 
@@ -402,12 +417,17 @@ mod tests {
             const { Cell::new(std::ptr::null()) };
         /// How often the host was asked to show an editor.
         static SHOWN: Cell<usize> = const { Cell::new(0) };
+        /// How often the host was asked for a call on its main thread.
+        static CALLBACKS: Cell<usize> = const { Cell::new(0) };
+        /// The plugin whose editor the host sizes as it is asked to resize it.
+        static SIZES: Cell<*const MainThread<'static, Resizable>> =
+            const { Cell::new(std::ptr::null()) };
+        /// Whether the editor took the size the host last gave it within a request.
+        static SIZED: Cell<bool> = const { Cell::new(false) };
     }
 
     /// How often the host was told the resize hints changed.
     static HINTS_CHANGED: AtomicUsize = AtomicUsize::new(0);
-    /// How often the host was asked for a call on its main thread.
-    static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
 
     const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
         "lookahead",
@@ -420,7 +440,7 @@ mod tests {
     extern "C" fn request_restart(_host: *const clap_host) {}
 
     extern "C" fn request_callback(_host: *const clap_host) {
-        CALLBACKS.fetch_add(1, Ordering::Relaxed);
+        CALLBACKS.set(CALLBACKS.get() + 1);
     }
 
     /// An editor whose limits are `LIMITS`, which keeps its context in `CONTEXT` and draws nothing.
@@ -441,12 +461,19 @@ mod tests {
             _scale: Option<f64>,
             context: EditorContext,
         ) -> Result<Box<dyn OpenEditor>, plugframe::PluginError> {
-            CONTEXT.set(Some(context));
-            Ok(Box::new(Shown))
+            CONTEXT.set(Some(context.clone()));
+            Ok(Box::new(Shown(context)))
         }
     }
 
-    struct Shown;
+    /// It asks the host for its size as it closes.
+    struct Shown(EditorContext);
+
+    impl Drop for Shown {
+        fn drop(&mut self) {
+            self.0.request_resize(300.0, 200.0);
+        }
+    }
 
     impl OpenEditor for Shown {
         fn set_size(&self, _width: f64, _height: f64) -> Result<(), plugframe::PluginError> {
@@ -546,7 +573,16 @@ mod tests {
         assert!(main_thread.set_parent(parent).is_ok());
     }
 
-    extern "C" fn resize_refused(_host: *const clap_host, _width: u32, _height: u32) -> bool {
+    /// Refuses the request, and sizes the editor of `SIZES` within it.
+    extern "C" fn resize_refused(_host: *const clap_host, width: u32, height: u32) -> bool {
+        // SAFETY: the test clears the pointer before the plugin is gone.
+        if let Some(main_thread) = unsafe { SIZES.take().as_ref() } {
+            let size = GuiSize { width, height };
+            // As clack catches a panic in a call of the host's.
+            SIZED.set(plugframe::panics::caught(false, || {
+                main_thread.set_size(size).is_ok()
+            }));
+        }
         false
     }
 
@@ -595,87 +631,57 @@ mod tests {
 
     #[test]
     fn the_host_is_told_the_limits_and_the_control_under_the_pointer_and_is_asked_to_play() {
-        let raw = NonNull::from(&HOST);
-        let shared = Shared {
-            instance: wrapper::Instance::<Resizable>::new(),
-            // SAFETY: the host is a static, valid for the test.
-            host: unsafe { HostSharedHandle::from_raw(raw) },
-            offline: AtomicBool::new(false),
-            active: AtomicBool::new(false),
-            restart_asked: AtomicBool::new(false),
-            swap_activation: AtomicBool::new(false),
-            // SAFETY: as above.
-            waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
-            key: Default::default(),
-            aux: Default::default(),
-            reduction: Default::default(),
-            drawn: Default::default(),
-            edits: Arc::new(crate::edits::Edits::new(0)),
-        };
-        let main_thread = MainThread {
-            shared: &shared,
-            // SAFETY: as above.
-            host: unsafe { HostMainThreadHandle::from_raw(raw) },
-            latency: None,
-            params: None,
-            state: None,
-            track_info: None,
-            voice_info: None,
-            curve_display: None,
-            gui: Gui::default(),
-            lives: Rc::default(),
-            told: std::cell::RefCell::default(),
-            told_aux_names: Default::default(),
-            told_latency: Default::default(),
-        };
-        let configuration = GuiConfiguration {
-            api_type: API,
-            is_floating: false,
-        };
-        assert!(main_thread.create(configuration).is_ok());
-        assert_eq!(
-            hints_and_least_size(&main_thread),
-            (
-                true,
-                Some(GuiSize {
-                    width: 300,
-                    height: 200
-                })
-            )
-        );
-        // The editor ignores its parent, which only needs to be a window's pointer.
-        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
-        assert!(main_thread.set_parent(parent).is_ok());
+        with_gui_host::<Resizable, _>(|main_thread| {
+            let configuration = GuiConfiguration {
+                api_type: API,
+                is_floating: false,
+            };
+            assert!(main_thread.create(configuration).is_ok());
+            assert_eq!(
+                hints_and_least_size(main_thread),
+                (
+                    true,
+                    Some(GuiSize {
+                        width: 300,
+                        height: 200
+                    })
+                )
+            );
+            // The editor ignores its parent, which only needs to be a window's pointer.
+            let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
+            assert!(main_thread.set_parent(parent).is_ok());
 
-        LIMITS.set(WIDE);
-        CONTEXT.with_borrow(|context| context.as_ref().map(EditorContext::resize_limits_changed));
-        assert_eq!(HINTS_CHANGED.load(Ordering::Relaxed), 1);
-        CONTEXT.with_borrow(|context| {
-            let context = context
-                .as_ref()
-                .expect("the editor opened with its context");
-            assert!(context.request_transport(TransportRequest::Start));
-            context.hover(Some(0));
-            context.hover(None);
+            LIMITS.set(WIDE);
+            CONTEXT
+                .with_borrow(|context| context.as_ref().map(EditorContext::resize_limits_changed));
+            assert_eq!(HINTS_CHANGED.load(Ordering::Relaxed), 1);
+            CONTEXT.with_borrow(|context| {
+                let context = context
+                    .as_ref()
+                    .expect("the editor opened with its context");
+                assert!(context.request_transport(TransportRequest::Start));
+                context.hover(Some(0));
+                context.hover(None);
+            });
+            let lookahead = LOOKAHEAD[0].numeric_id();
+            assert_eq!(HOVERED.take(), [lookahead, clap_sys::id::CLAP_INVALID_ID]);
+            assert_eq!(ASKED.take(), ["continue"]);
+            assert_eq!(
+                hints_and_least_size(main_thread),
+                (
+                    true,
+                    Some(GuiSize {
+                        width: 450,
+                        height: 300
+                    })
+                )
+            );
+            main_thread.destroy();
         });
-        let lookahead = LOOKAHEAD[0].numeric_id();
-        assert_eq!(HOVERED.take(), [lookahead, clap_sys::id::CLAP_INVALID_ID]);
-        assert_eq!(ASKED.take(), ["continue"]);
-        assert_eq!(
-            hints_and_least_size(&main_thread),
-            (
-                true,
-                Some(GuiSize {
-                    width: 450,
-                    height: 300
-                })
-            )
-        );
-        main_thread.destroy();
     }
 
     /// Runs `test` with the main thread's part of a new `P` of `HOST`.
-    fn with_gui_host<P: ClapPlugin>(test: impl FnOnce(&MainThread<'_, P>)) {
+    fn with_gui_host<P: ClapPlugin, R>(test: impl FnOnce(&MainThread<'_, P>) -> R) -> R {
         let raw = NonNull::from(&HOST);
         // SAFETY: the host is a static, valid for the test.
         let shared =
@@ -687,13 +693,13 @@ mod tests {
             &shared,
         )
         .expect("the test panics");
-        test(&main_thread);
+        test(&main_thread)
     }
 
     #[test]
     fn a_host_is_asked_to_show_the_editor_of_a_plugin_with_one_and_may_open_it_within_the_request()
     {
-        with_gui_host::<Remote>(|main_thread| {
+        with_gui_host::<Remote, _>(|main_thread| {
             let notifier = main_thread.shared.instance.plugin.notifier.get();
             notifier.expect("the test panics").call_on_main_thread();
             main_thread.on_main_thread();
@@ -701,7 +707,7 @@ mod tests {
             assert!(!context.request_open_editor(), "it has no editor");
         });
         assert_eq!(SHOWN.get(), 0);
-        with_gui_host::<Resizable>(|main_thread| {
+        let (outside, editor) = with_gui_host::<Resizable, _>(|main_thread| {
             let notifier = main_thread.shared.instance.plugin.0.get();
             notifier.expect("the test panics").call_on_main_thread();
             main_thread.on_main_thread();
@@ -712,52 +718,55 @@ mod tests {
             assert!(editor.request_open_editor());
             assert_eq!(SHOWN.get(), 2);
             main_thread.destroy();
-            CONTEXT.set(Some(outside));
+            (outside, editor)
         });
-        let outside = CONTEXT.take().expect("the test panics");
-        assert!(!outside.request_open_editor(), "the instance is gone");
+        for context in [outside, editor] {
+            assert!(!context.request_open_editor(), "the instance is gone");
+            assert!(!context.request_transport(TransportRequest::Start));
+            context.hover(Some(0));
+        }
         assert_eq!(SHOWN.get(), 2);
+        assert!(HOVERED.take().is_empty());
+    }
+
+    #[test]
+    fn a_host_may_size_the_editor_within_a_request_it_makes_as_it_closes() {
+        with_gui_host::<Resizable, _>(|main_thread| {
+            open(main_thread);
+            SIZES.set(std::ptr::from_ref(main_thread).cast());
+            main_thread.destroy();
+        });
+        assert!(SIZED.get());
+    }
+
+    /// A Cocoa view takes no scale.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_scale_the_editor_takes_is_applied_where_the_host_refuses_the_size() {
+        with_gui_host::<Resizable, _>(|main_thread| {
+            open(main_thread);
+            assert!(main_thread.set_scale(1.5).is_ok());
+            main_thread.destroy();
+        });
     }
 
     #[test]
     fn an_editor_edit_of_a_latency_parameter_asks_for_the_main_thread_s_call() {
-        let raw = NonNull::from(&HOST);
-        // SAFETY: the host is a static, valid for the test.
-        let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
-            HostSharedHandle::from_raw(raw)
-        })
-        .expect("the test panics");
-        // SAFETY: as above.
-        let main_thread = crate::plugin::Clap::<Resizable>::new_main_thread(
-            unsafe { HostMainThreadHandle::from_raw(raw) },
-            &shared,
-        )
-        .expect("the test panics");
-        shared.instance.set_up(plugframe::wrapper::Processing {
-            sample_rate: 48_000.0,
-            max_frames: 64,
-            mode: plugframe::ProcessMode::Realtime,
+        with_gui_host::<Resizable, _>(|main_thread| {
+            main_thread
+                .shared
+                .instance
+                .set_up(plugframe::wrapper::Processing {
+                    sample_rate: 48_000.0,
+                    max_frames: 64,
+                    mode: plugframe::ProcessMode::Realtime,
+                });
+            open(main_thread);
+            let context = CONTEXT.take().expect("the editor opened with its context");
+            let before = CALLBACKS.get();
+            context.edit(plugframe::Param::new(&LOOKAHEAD, 0), 1usize);
+            assert!(CALLBACKS.get() > before);
+            main_thread.destroy();
         });
-        let configuration = GuiConfiguration {
-            api_type: API,
-            is_floating: false,
-        };
-        assert!(main_thread.create(configuration).is_ok());
-        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
-        assert!(main_thread.set_parent(parent).is_ok());
-        let edit = |plain: f64| {
-            CONTEXT.with_borrow(|context| {
-                if let Some(context) = context {
-                    context.begin(0usize);
-                    context.set_plain(0usize, plain);
-                    context.end(0usize);
-                }
-            });
-            main_thread.on_main_thread();
-        };
-
-        edit(1.0);
-        assert!(CALLBACKS.load(Ordering::Relaxed) > 0);
-        main_thread.destroy();
     }
 }

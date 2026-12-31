@@ -14,6 +14,8 @@
 //! alone, reaches it as one for each note it holds that the event names, with that note's key, channel and id, and so
 //! reaches no note already released. The processor's notes end with their note offs: no NOTE_END goes out.
 
+use std::ops::RangeInclusive;
+
 use clack_extensions::note_ports::{
     HostNotePorts, NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
 };
@@ -163,6 +165,21 @@ fn addressed(pckn: Pckn) -> Option<(Option<u32>, u8, u8)> {
     Some((pckn.note_id.into_specific(), channel as u8, key as u8))
 }
 
+/// The host's `value` within `range`: the nearest in it, and its least for a NaN.
+fn within(range: RangeInclusive<f32>, value: f64) -> f32 {
+    let (least, most) = range.into_inner();
+    if value.is_nan() {
+        least
+    } else {
+        (value as f32).clamp(least, most)
+    }
+}
+
+/// The velocity a host's note event gives, from 0 to 1.
+fn velocity(value: f64) -> f32 {
+    within(0.0..=1.0, value)
+}
+
 /// `key` on `channel` at `velocity`, of the host's `id` if it gave one.
 fn identified(id: Option<u32>, channel: u8, key: u8, velocity: f32) -> Note {
     let note = Note::new(channel, key, velocity);
@@ -173,9 +190,9 @@ fn identified(id: Option<u32>, channel: u8, key: u8, velocity: f32) -> Note {
 }
 
 /// The note `pckn` names at `velocity`.
-fn note(pckn: Pckn, velocity: f64) -> Option<Note> {
+fn note(pckn: Pckn, velocity: f32) -> Option<Note> {
     let (id, channel, key) = addressed(pckn)?;
-    Some(identified(id, channel, key, velocity as f32))
+    Some(identified(id, channel, key, velocity))
 }
 
 /// When a host's event comes, as each event it is to the processor does.
@@ -244,7 +261,7 @@ fn choke(when: When, pckn: Pckn) -> Option<Received<'static>> {
 
 /// The end of the notes `pckn` names, at `velocity`, that comes `when`: one note where it names a key and a channel, or
 /// else those held it names; `None` for a note of another port, or of no key or channel there is.
-fn release(when: When, pckn: Pckn, velocity: f64) -> Option<Received<'static>> {
+fn release(when: When, pckn: Pckn, velocity: f32) -> Option<Received<'static>> {
     if !pckn.port_index.matches(NOTE_PORT) {
         return None;
     }
@@ -252,7 +269,7 @@ fn release(when: When, pckn: Pckn, velocity: f64) -> Option<Received<'static>> {
         return Some(Received::Release {
             when,
             pckn,
-            velocity: velocity as f32,
+            velocity,
         });
     }
     let off = Message::NoteOff(note(pckn, velocity)?);
@@ -266,13 +283,13 @@ fn release(when: When, pckn: Pckn, velocity: f64) -> Option<Received<'static>> {
 pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     let when = When::of(event);
     let message = match event.as_core_event()? {
-        CoreEventSpace::NoteOn(on) => Message::NoteOn(note(on.pckn(), on.velocity())?),
-        CoreEventSpace::NoteOff(off) => return release(when, off.pckn(), off.velocity()),
+        CoreEventSpace::NoteOn(on) => Message::NoteOn(note(on.pckn(), velocity(on.velocity()))?),
+        CoreEventSpace::NoteOff(off) => return release(when, off.pckn(), velocity(off.velocity())),
         CoreEventSpace::NoteChoke(event) => return choke(when, event.pckn()),
         CoreEventSpace::NoteExpression(change) => {
             let pckn = change.pckn();
             let kind = expression(change.expression_type()?)?;
-            let value = change.value() as f32;
+            let value = within(kind.range(), change.value());
             let Some((id, channel, key)) = addressed(pckn) else {
                 return pckn
                     .port_index
@@ -868,6 +885,43 @@ mod tests {
         ];
         expected.extend((0..16).map(|channel| sound_off(4, channel)));
         assert_eq!(events, expected);
+    }
+
+    #[test]
+    fn a_velocity_and_an_expression_past_their_ranges_reach_the_processor_within_them() {
+        for (given, velocity, tuning) in [
+            (2.0, 1.0, 2.0),
+            (-1.0, 0.0, -1.0),
+            (1e300, 1.0, 120.0),
+            (f64::NEG_INFINITY, 0.0, -120.0),
+            (f64::NAN, 0.0, -120.0),
+        ] {
+            let mut input = EventBuffer::new();
+            input.push(&NoteOnEvent::new(0, pckn(1, 60, -1), given));
+            let tuned = NoteExpressionType::Tuning;
+            input.push(&NoteExpressionEvent::new(1, pckn(1, 60, -1), tuned, given));
+            input.push(&NoteExpressionEvent::new(2, pckn(1, -1, -1), tuned, given));
+            input.push(&NoteOffEvent::new(3, pckn(1, 60, -1), given));
+            input.push(&NoteOnEvent::new(4, pckn(1, 60, -1), 0.5));
+            input.push(&NoteOffEvent::new(5, pckn(1, -1, -1), given));
+            let mut received = Room::new();
+            let mut held = Held::new(true, false);
+            receive(&input.as_input(), &mut held, |event| received.push(event));
+            let note = Note::new(1, 60, velocity);
+            let tuning = NoteExpression::new(1, 60, Expression::Tuning, tuning);
+            assert_eq!(
+                received.events().iter().collect::<Vec<_>>(),
+                [
+                    Event::new(0, Message::NoteOn(note)),
+                    Event::new(1, Message::Expression(tuning)),
+                    Event::new(2, Message::Expression(tuning)),
+                    Event::new(3, Message::NoteOff(note)),
+                    Event::new(4, Message::NoteOn(Note::new(1, 60, 0.5))),
+                    Event::new(5, Message::NoteOff(note)),
+                ],
+                "{given}"
+            );
+        }
     }
 
     #[test]

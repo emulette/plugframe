@@ -23,6 +23,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Linux, the editor draws on after a panic while it painted a frame.
 - cargo-plugframe: on Linux, a VST3 bundle built for another architecture has its library in that architecture's folder.
 - cargo-plugframe: on Linux, `doctor` looks for the linker `cc`, which every build needs, and asks for a C++ compiler for the VST3 validator alone.
+- CLAP: an editor's context the plugin keeps after the host removed it, as in a dialog left open, no longer reaches the host, which could crash it.
+- CLAP: on Windows and Linux, the host is told that the editor took its scale also where the host refuses the size that goes with it.
+- CLAP: a host may set the editor's size within a request the editor makes as it closes, where the call failed.
+- CLAP: a note's velocity and expression a host gives outside their ranges, or as no number, reach the processor within them.
 - A MIDI 2.0 per-note pitch bend adds to the pitch its note started at, and reaches as far as the host or the plugin set with registered controller 0/7, where it was always 48 semitones from the key.
 - A MIDI 2.0 note's tuning stays within the 120 semitones a tuning expression reaches, and a pitch bend or tuning a plugin sends that is no number bends nothing, where it bent all the way down.
 - A block of no frames no longer switches the bypass early, which ended the notes that play, while a bypass is on its way through the plugin's latency.

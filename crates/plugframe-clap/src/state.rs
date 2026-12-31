@@ -91,20 +91,20 @@ impl<P: ClapPlugin> PluginStateContextImpl for MainThread<'_, P> {
 pub(crate) mod tests {
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::NonNull;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use clack_extensions::params::ParamRescanFlags;
+    use clack_plugin::entry::DefaultPluginFactory;
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clack_plugin::stream::{InputStream, OutputStream};
     use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_host_params, clap_param_rescan_flags};
     use clap_sys::host::clap_host;
     use clap_sys::stream::{clap_istream, clap_ostream};
-    use plugframe::{Parameter, Parameters, Plugin, Range, Setup, wrapper};
+    use plugframe::{Parameter, Parameters, Plugin, Range, Setup};
 
     use super::*;
-    use crate::gui::Gui;
-    use crate::plugin::Shared;
+    use crate::plugin::Clap;
     use crate::testing::{BARE_HOST, Passing};
 
     /// The flags of the rescans the host was asked for.
@@ -302,39 +302,15 @@ pub(crate) mod tests {
     #[test]
     fn a_state_the_plugin_refuses_fails_and_the_host_reads_the_values_it_set_again() {
         let raw = NonNull::from(&HOST);
-        let shared = Shared {
-            instance: wrapper::Instance::<Refusing>::new(),
-            // SAFETY: the host is a static, valid for the test.
-            host: unsafe { HostSharedHandle::from_raw(raw) },
-            offline: AtomicBool::new(false),
-            active: AtomicBool::new(false),
-            restart_asked: AtomicBool::new(false),
-            swap_activation: AtomicBool::new(false),
-            // SAFETY: as above.
-            waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
-            key: Default::default(),
-            aux: Default::default(),
-            reduction: Default::default(),
-            drawn: Default::default(),
-            edits: Arc::new(crate::edits::Edits::new(0)),
-        };
+        // SAFETY: the host is a static, valid for the test.
+        let shared = Clap::<Refusing>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
+            .expect("the test panics");
         // SAFETY: as above.
-        let host = unsafe { HostMainThreadHandle::from_raw(raw) };
-        let main_thread = MainThread {
-            shared: &shared,
-            params: host.get_extension(),
-            host,
-            latency: None,
-            state: None,
-            track_info: None,
-            voice_info: None,
-            curve_display: None,
-            gui: Gui::default(),
-            lives: std::rc::Rc::default(),
-            told: std::cell::RefCell::default(),
-            told_aux_names: Default::default(),
-            told_latency: Default::default(),
-        };
+        let main_thread = Clap::<Refusing>::new_main_thread(
+            unsafe { HostMainThreadHandle::from_raw(raw) },
+            &shared,
+        )
+        .expect("the test panics");
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();
         let mut stream = clap_ostream {
