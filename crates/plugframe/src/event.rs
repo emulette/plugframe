@@ -11,10 +11,11 @@ use std::ops::RangeInclusive;
 use crate::articulation::Articulation;
 use crate::harmony::{Chord, Scale};
 
-/// The most events a block holds, the host's to the plugin and the plugin's to the host each.
+/// The most events a block holds, the host's to the plugin and the plugin's to the host each. A choice of room: two for
+/// each key of each MIDI channel, so that all of them can end and start again in one block, in 224 KiB a buffer.
 pub const MAX_BLOCK_EVENTS: usize = 4096;
 /// The most bytes of system exclusive data a block's events hold, the host's to the plugin and the plugin's to the host
-/// each.
+/// each. A choice of room, over 20 seconds of what a MIDI 1.0 cable carries, 3125 bytes a second.
 pub const MAX_BLOCK_SYSEX: usize = 64 * 1024;
 
 /// A note, or a MIDI message, at a frame of a block.

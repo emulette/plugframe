@@ -17,8 +17,11 @@ mod mode {
         fpcr
     }
 
-    pub(super) fn set(fpcr: u64) {
-        // SAFETY: only the flush-to-zero bit changes from a value read with `get`; it changes how denormals compute.
+    /// # Safety
+    ///
+    /// `fpcr` is a value read with `get` on this thread, with no bit changed but the flush-to-zero one.
+    pub(super) unsafe fn set(fpcr: u64) {
+        // SAFETY: only the flush-to-zero bit changes, as the caller says; it changes how denormals compute.
         unsafe { asm!("msr fpcr, {}", in(reg) fpcr, options(nomem, nostack, preserves_flags)) };
     }
 
@@ -41,12 +44,14 @@ mod mode {
         u64::from(mxcsr)
     }
 
-    pub(super) fn set(mxcsr: u64) {
+    /// # Safety
+    ///
+    /// `mxcsr` is a value read with `get` on this thread, with no bit changed but the flush ones.
+    pub(super) unsafe fn set(mxcsr: u64) {
         let mxcsr = mxcsr as u32;
-        // SAFETY: `ldmxcsr` reads the four bytes of `mxcsr`, a value read with `get` with only the flush bits changed.
-        unsafe {
-            asm!("ldmxcsr [{}]", in(reg) &raw const mxcsr, options(nostack, readonly, preserves_flags))
-        };
+        // SAFETY: `ldmxcsr` reads the four bytes of `mxcsr`, which sets no reserved bit and unmasks no exception, as the
+        // caller says. It puts back the exception flags too, so that it does not preserve the flags.
+        unsafe { asm!("ldmxcsr [{}]", in(reg) &raw const mxcsr, options(nostack, readonly)) };
     }
 
     pub(super) fn flushing(mxcsr: u64) -> u64 {
@@ -60,14 +65,16 @@ pub(crate) struct Flushed(u64);
 impl Flushed {
     pub(crate) fn new() -> Self {
         let before = mode::get();
-        mode::set(mode::flushing(before));
+        // SAFETY: read just now, with only the flush bits changed.
+        unsafe { mode::set(mode::flushing(before)) };
         Self(before)
     }
 }
 
 impl Drop for Flushed {
     fn drop(&mut self) {
-        mode::set(self.0);
+        // SAFETY: read with `get` in `new`, on this thread, as it is not sent to another.
+        unsafe { mode::set(self.0) };
     }
 }
 

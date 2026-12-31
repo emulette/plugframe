@@ -51,8 +51,8 @@ pub struct ValueText {
 #[derive(Debug)]
 #[must_use]
 pub enum Restored {
-    /// Not a state plugframe saved, one of a newer `Plugin::STATE_VERSION`, one the plugin's `migrate` could not take to
-    /// its version, or one its `check_state` refused, with its error: nothing changed.
+    /// Neither a state plugframe saved nor one the plugin adopts, one of a newer `Plugin::STATE_VERSION`, one the
+    /// plugin's `migrate` could not take to its version, or one its `check_state` refused, with its error: nothing changed.
     Nothing(PluginError),
     /// The parameters took the state's values, and the plugin's `restore` gave this: a format adapter tells the host
     /// the new values either way, and reports an error to it.
@@ -909,9 +909,22 @@ mod tests {
         }
     }
 
-    /// Its lookahead as its processor was made with it, and its latency from the lookahead.
+    /// Its lookahead as its processor was made with it, and its latency from the lookahead, the instance's lookahead
+    /// switched as either is asked for, as by a host's thread.
     struct Racing {
+        shared: std::sync::OnceLock<Arc<Parameters>>,
         made_with: AtomicU32,
+    }
+
+    impl Racing {
+        /// The lookahead of `parameters`; the instance's is then switched.
+        fn read(&self, parameters: &Parameters) -> u32 {
+            let read = parameters.plain(0usize);
+            if let Some(shared) = self.shared.get() {
+                shared.set_plain(0usize, 1.0 - shared.plain(0usize));
+            }
+            read as u32
+        }
     }
 
     impl Plugin for Racing {
@@ -923,6 +936,7 @@ mod tests {
 
         fn new() -> Self {
             Racing {
+                shared: std::sync::OnceLock::new(),
                 made_with: AtomicU32::new(0),
             }
         }
@@ -933,12 +947,12 @@ mod tests {
             parameters: &Parameters,
         ) -> Result<Passing, PluginError> {
             self.made_with
-                .store(parameters.plain(0usize) as u32, Ordering::Relaxed);
+                .store(self.read(parameters), Ordering::Relaxed);
             Ok(Passing)
         }
 
         fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
-            64 * parameters.plain(0usize) as u32
+            64 * self.read(parameters)
         }
     }
 
@@ -950,27 +964,12 @@ mod tests {
             max_frames: 64,
             mode: ProcessMode::Realtime,
         });
-        let parameters = Arc::clone(&instance.parameters);
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let toggling = {
-            let done = Arc::clone(&done);
-            std::thread::spawn(move || {
-                let mut on = false;
-                while !done.load(Ordering::Relaxed) {
-                    on = !on;
-                    parameters.set_plain(0usize, f64::from(u8::from(on)));
-                }
-            })
-        };
-        for _ in 0..20_000 {
-            let (_, latency) = instance.activate().expect("the test panics");
-            assert_eq!(
-                latency,
-                64 * instance.plugin.made_with.load(Ordering::Relaxed)
-            );
-        }
-        done.store(true, Ordering::Relaxed);
-        toggling.join().expect("the test panics");
+        let _ = instance.plugin.shared.set(Arc::clone(&instance.parameters));
+        let (_, latency) = instance.activate().expect("the test panics");
+        assert_eq!(
+            latency,
+            64 * instance.plugin.made_with.load(Ordering::Relaxed)
+        );
     }
 
     const SHORTENED: [Parameter; 1] =

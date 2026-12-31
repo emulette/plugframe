@@ -840,7 +840,8 @@ pub enum AuxDirection {
 /// The most channels a layout has: seventh-order ambisonics'.
 pub(crate) const MAX_CHANNELS: usize = Layout::Ambisonics7.channels();
 
-/// The most auxiliary inputs a plugin has, and the most auxiliary outputs.
+/// The most auxiliary inputs a plugin has, and the most auxiliary outputs. A choice of room: each block has the slices
+/// of all their channels on the audio thread's stack, 8 KiB each way for eight buses of `MAX_CHANNELS`.
 pub(crate) const MAX_AUX: usize = 8;
 
 /// Checks a plugin's layouts as it builds: at least one, none twice.

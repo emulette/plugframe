@@ -10,6 +10,7 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::errors::NulInThreadName;
 use crate::panics;
 
 /// A thread running a plugin's task off the audio thread, until the worker is dropped.
@@ -37,10 +38,7 @@ impl Worker {
         mut task: impl FnMut() -> bool + Send + 'static,
     ) -> io::Result<Self> {
         if name.contains('\0') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a worker's thread name has no nul",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, NulInThreadName));
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);

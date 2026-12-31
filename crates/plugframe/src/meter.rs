@@ -124,7 +124,8 @@ pub fn join(meters: &[Meter], values: &mut [f32], others: &[f32]) {
     }
 }
 
-/// The most meters a plugin shows.
+/// The most meters a plugin shows. A choice of room: the glue reads a block's levels into arrays of as many on the
+/// stack, 64 bytes, and `PF_MAX_METERS` in its `plugframe.h` is the same number.
 pub const MAX_METERS: usize = 16;
 /// The longest name of a meter, in bytes, which the glue's C++ takes the name in room for.
 const MAX_NAME_BYTES: usize = 255;

@@ -33,6 +33,18 @@ impl fmt::Display for LeadsOut {
 
 impl Error for LeadsOut {}
 
+/// A name asked for a worker's thread that holds a nul, which a thread's name cannot.
+#[derive(Debug)]
+pub(crate) struct NulInThreadName;
+
+impl fmt::Display for NulInThreadName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a worker's thread name has no nul")
+    }
+}
+
+impl Error for NulInThreadName {}
+
 /// Why a saved state changed nothing of the plugin.
 #[derive(Debug)]
 pub(crate) enum StateNotRestored {
