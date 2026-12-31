@@ -590,21 +590,22 @@ impl<P: Plugin> TestHost<P> {
         self.instance.save(kind)
     }
 
-    /// Takes back a state `save` gave, as a host does: the plugin's `check_state` first, then the parameters, then the
-    /// plugin's `restore`.
+    /// Takes back a state `save` gave, or one the plugin adopts (`Plugin::adopt_state`), as a host does: the plugin's
+    /// `check_state` first, then the parameters, then the plugin's `restore`.
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's
-    /// `migrate` cannot take to its version or that its `check_state` refuses, which leaves the instance as it was, or
-    /// the plugin's `Err` from `Plugin::restore`, after the parameters took the state's values.
+    /// An `Err` for bytes that are neither a state plugframe saved nor one the plugin adopts, of a newer
+    /// `Plugin::STATE_VERSION`, that the plugin's `migrate` cannot take to its version or that its `check_state`
+    /// refuses, which leaves the instance as it was, or the plugin's `Err` from `Plugin::restore`, after the parameters
+    /// took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.instance.restore(bytes, kind)
     }
 
-    /// Takes back a state `save` gave, as `restore` does; what changed: nothing, for bytes that are not a state
-    /// plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's `migrate` cannot take to its version or
-    /// that its `check_state` refuses, or the parameters, with what the plugin's `restore` gave.
+    /// Takes back a state, as `restore` does; what changed: nothing, for bytes that are neither a state plugframe saved
+    /// nor one the plugin adopts, of a newer `Plugin::STATE_VERSION`, that the plugin's `migrate` cannot take to its
+    /// version or that its `check_state` refuses, or the parameters, with what the plugin's `restore` gave.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> TakenBack {
         match self.instance.take_back(bytes, kind) {
             Restored::Nothing(error) => TakenBack::Nothing(error),
@@ -680,8 +681,8 @@ pub struct RunningProgress {
 #[must_use]
 #[non_exhaustive]
 pub enum TakenBack {
-    /// Not a state plugframe saved, one of a newer `Plugin::STATE_VERSION`, one the plugin's `migrate` could not take to
-    /// its version, or one its `check_state` refused, with its error: nothing changed.
+    /// Neither a state plugframe saved nor one the plugin adopts, one of a newer `Plugin::STATE_VERSION`, one the
+    /// plugin's `migrate` could not take to its version, or one its `check_state` refused, with its error: nothing changed.
     Nothing(PluginError),
     /// The parameters took the state's values, and the plugin's `restore` gave this.
     Parameters(Result<(), PluginError>),
@@ -856,9 +857,10 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
 
 /// A host that records each edit, applied preset and request an editor's context tells it of, as `HostEdit` lists them,
 /// and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every
-/// request, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's context
-/// made with `EditorContext::new`. A preset's and settings' edits come between a `HostEdit::StartGroup` and a
-/// `FinishGroup`, which a test that compares all it took sees too.
+/// request, as `NoHost` does. It does not record `EditorContext::request_analysis`, `resize_limits_changed` nor the
+/// mouse offered (`offer_mouse`), which a test hears of from a `HostEdits` of its own. A test gives it to the instance
+/// with `TestHost::with_host`, or to an editor's context made with `EditorContext::new`. A preset's and settings' edits
+/// come between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it took sees too.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -2571,7 +2573,7 @@ mod tests {
         }
     }
 
-    /// An instrument of `Voice`, stereo or mono; or, as an effect, mono in and stereo out.
+    /// An instrument of `Voice`, stereo or mono.
     struct Synth {
         modes: Arc<Mutex<Vec<ProcessMode>>>,
     }

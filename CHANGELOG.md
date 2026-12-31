@@ -29,6 +29,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - Reset All Controllers (121) forgets the registered or assignable parameter number chosen, so that a later data entry sets nothing.
 - A taper's top label that ends in the parameter's unit, as "Endless" with `s`, is read back when a host or the user gives it as text.
 - A linear, logarithmic or skewed parameter at its maximum no longer reads a rounding error above it, as 16000.000000000002 for 16000.
+- `testing::measured_latency` no longer takes a delay that leaves only a few frames to compare for the best match, as it did for a filtered impulse.
+- `TestHost::render` moves the transport on between blocks as within one: a stopped transport stays where it is, and the steady position, system time, seconds and bar move too.
+- `TestHost::render` takes a block length up to `usize::MAX` without overflowing.
 
 ## [0.4.1] - 2026-12-29
 

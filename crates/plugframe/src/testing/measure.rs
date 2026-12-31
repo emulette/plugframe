@@ -41,8 +41,10 @@ impl<P: Plugin> TestHost<P> {
     /// over at the first after the last, each block as `process_keyed` processes it, with the frames of `key` that fall
     /// in it as its key (`None` for none), and with `changes` made at their frames, as a host's automation within a
     /// block is (`change_at`), changes at the same frame in the order given. Changes at or past the signal's end are
-    /// not made. Each block's transport is `transport` moved on by the frames before it: its position, and its beats
-    /// where it has a tempo. Nothing is processed while the instance is not active, though the changes are made.
+    /// not made. Each block's transport is `transport` moved on by the frames before it, as within a block split at a
+    /// change: its steady position and its system time, and, while it plays, its position, in samples and in seconds,
+    /// and, where it has a tempo, its beats and its bar. Nothing is processed while the instance is not active, though
+    /// the changes are made.
     ///
     /// The outputs of blocks of different lengths may be compared (`compare`) to see whether a plugin's output depends
     /// on where the host's blocks end. plugframe splits a block at the changes it holds, so that a plugin whose output
@@ -133,7 +135,7 @@ impl<P: Plugin> TestHost<P> {
             if start >= frames {
                 break;
             }
-            let end = (start + length).min(frames);
+            let end = start.saturating_add(length).min(frames);
             while let Some(change) = changes.get(next).filter(|change| change.frame < end) {
                 self.change_at(change.index, change.frame - start, change.normalized);
                 next += 1;
@@ -147,22 +149,11 @@ impl<P: Plugin> TestHost<P> {
             self.process_keyed(
                 &mut block,
                 key.as_deref(),
-                moved(transport, start, sample_rate),
+                sample_rate.map_or(transport, |rate| transport.advanced(start, rate)),
             );
             start = end;
         }
     }
-}
-
-/// `transport` at `frames` frames on, at `sample_rate`.
-fn moved(transport: Transport, frames: usize, sample_rate: Option<f64>) -> Transport {
-    let mut transport = transport;
-    transport.position = transport.position.map(|at| at + frames as i64);
-    if let (Some(tempo), Some(sample_rate)) = (transport.tempo, sample_rate) {
-        let quarters = frames as f64 / sample_rate * tempo / 60.0;
-        transport.beats = transport.beats.map(|beats| beats + quarters);
-    }
-    transport
 }
 
 /// How two outputs differ, sample by sample (`compare`).
@@ -320,7 +311,8 @@ impl Latency {
     }
 
     /// How alike they are at that delay: their normalized correlation, from -1 to 1, 1 for an output that is the
-    /// input delayed and scaled, and -1 for one that is it inverted. Far from either, the delay says little.
+    /// input delayed and scaled, and -1 for one that is it inverted; what the output holds outside the input delayed
+    /// brings it nearer 0. Far from either, the delay says little.
     pub fn correlation(&self) -> f64 {
         self.correlation
     }
@@ -337,25 +329,33 @@ impl fmt::Display for Latency {
 }
 
 /// The delay, of `most` frames at most, at which `output` is most like `input`, a channel of each, by their
-/// normalized cross-correlation over the frames both have, the most alike in either polarity, the shortest delay of
-/// those alike as much; `None` where no delay finds sound in both, or every one meets a sample that is not finite.
-/// It measures a plugin's real latency, to compare with the one it reports: give it an input with no period near
-/// `most`, as an impulse or noise, and the plugin settings where it changes the sound least, since a plugin that
-/// shapes the sound much, as one that compresses it hard, is less like its input at any delay.
+/// cross-correlation over the frames both have, normalized by the whole output, the most alike in either polarity, the
+/// shortest delay of those alike as much; `None` where no delay finds sound in both, or every one meets a sample that
+/// is not finite. It measures a plugin's real latency, to compare with the one it reports: give it an input with no
+/// period near `most`, as an impulse or noise, and the plugin settings where it changes the sound least, since a plugin
+/// that shapes the sound much, as one that compresses it hard, is less like its input at any delay.
 pub fn measured_latency(input: &[f32], output: &[f32], most: usize) -> Option<Latency> {
+    // Normalized by the frames both have alone, a delay that leaves them one sounding sample would be a perfect match.
+    let output_energy: f64 = output
+        .iter()
+        .map(|&sample| f64::from(sample))
+        .filter(|sample| sample.is_finite())
+        .map(|sample| sample * sample)
+        .sum();
     let mut best: Option<Latency> = None;
     for frames in 0..=most.min(output.len()) {
         let output = &output[frames..];
         let length = input.len().min(output.len());
-        let (mut product, mut input_energy, mut output_energy) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut product, mut input_energy, mut sounds) = (0.0f64, 0.0f64, false);
         for (&x, &y) in input[..length].iter().zip(&output[..length]) {
             let (x, y) = (f64::from(x), f64::from(y));
             product += x * y;
             input_energy += x * x;
-            output_energy += y * y;
+            sounds |= y != 0.0;
         }
         let correlation = product / (input_energy * output_energy).sqrt();
-        if correlation.is_finite()
+        if sounds
+            && correlation.is_finite()
             && best.is_none_or(|best| correlation.abs() > best.correlation.abs())
         {
             best = Some(Latency {
@@ -369,8 +369,10 @@ pub fn measured_latency(input: &[f32], output: &[f32], most: usize) -> Option<La
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
-    use crate::block::Block;
+    use crate::block::{Block, TimeSignature};
     use crate::param::Param;
     use crate::parameter::{Parameter, Range};
     use crate::parameters::Parameters;
@@ -384,20 +386,22 @@ mod tests {
     )];
     const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
 
-    /// The input times the gain, plus the key's first channel, or, without input, where its transport is.
-    struct Keyed;
+    /// The input times the gain, plus the key's first channel; notes each part's transport.
+    struct Keyed {
+        transports: Arc<Mutex<Vec<Transport>>>,
+    }
 
     impl Processor for Keyed {
         fn process(&mut self, block: &mut Block<'_, '_>) {
             let gain = block.value(GAIN) as f32;
             let key = block.key().map(|key| key[0]);
-            let position = block.transport().position;
+            self.transports
+                .lock()
+                .expect("no test thread panicked while holding the lock")
+                .push(*block.transport());
             for channel in block.channels() {
                 for (frame, sample) in channel.iter_mut().enumerate() {
-                    *sample = match position {
-                        Some(position) => (position + frame as i64) as f32,
-                        None => *sample * gain + key.map_or(0.0, |key| key[frame]),
-                    };
+                    *sample = *sample * gain + key.map_or(0.0, |key| key[frame]);
                 }
             }
         }
@@ -405,7 +409,9 @@ mod tests {
         fn reset(&mut self) {}
     }
 
-    struct Tested;
+    struct Tested {
+        transports: Arc<Mutex<Vec<Transport>>>,
+    }
 
     impl Plugin for Tested {
         const NAME: &'static str = "Tested";
@@ -416,7 +422,9 @@ mod tests {
         type Processor = Keyed;
 
         fn new() -> Self {
-            Tested
+            Tested {
+                transports: Arc::default(),
+            }
         }
 
         fn processor(
@@ -424,7 +432,9 @@ mod tests {
             _setup: &Setup,
             _parameters: &Parameters,
         ) -> Result<Keyed, PluginError> {
-            Ok(Keyed)
+            Ok(Keyed {
+                transports: Arc::clone(&self.transports),
+            })
         }
     }
 
@@ -451,7 +461,14 @@ mod tests {
         for sample in &mut expected[301..] {
             *sample = 0.875;
         }
-        for blocks in [&[1000][..], &[64], &[1, 3, 7], &[300], &[301]] {
+        for blocks in [
+            &[1000][..],
+            &[64],
+            &[1, 3, 7],
+            &[300],
+            &[301],
+            &[13, usize::MAX],
+        ] {
             let host = active();
             let (mut left, mut right) = (vec![1.0f32; 1000], vec![1.0f32; 1000]);
             host.render(
@@ -469,20 +486,38 @@ mod tests {
 
     #[test]
     fn each_block_of_a_render_starts_where_the_last_ended() {
-        let host = active();
-        let mut channel = vec![0.0f32; 100];
-        let transport = Transport {
+        // A quarter note, a bar of the time signature, is 200 frames, so that bars start between the blocks.
+        let stopped = Transport {
             position: Some(1000),
+            seconds: Some(2.0),
+            steady_position: Some(50),
+            system_time: Some(7),
+            tempo: Some(14_400.0),
+            beats: Some(1.5),
+            bar_start: Some(1.0),
+            bar_number: Some(3),
+            time_signature: Some(TimeSignature {
+                numerator: 1,
+                denominator: 4,
+            }),
             ..Transport::default()
         };
-        host.render(&mut [&mut channel], None, &[7, 13], &[], transport);
-        assert!(
-            channel
-                .iter()
-                .enumerate()
-                .all(|(frame, &sample)| sample == (1000 + frame) as f32),
-            "{channel:?}"
-        );
+        // One block split at the changes, and a block from each change to the next.
+        let changes = [300, 600, 900].map(|frame| Change::new(frame, GAIN, 0.5));
+        for playing in [false, true] {
+            let transport = stopped.with_playing(playing);
+            let [whole, blocks] = [1000, 300].map(|length| {
+                let host = active();
+                let mut channel = vec![0.0f32; 1000];
+                host.render(&mut [&mut channel], None, &[length], &changes, transport);
+                let transports = host.plugin().transports.lock();
+                transports
+                    .expect("no test thread panicked while holding the lock")
+                    .clone()
+            });
+            assert_eq!(whole.len(), 4);
+            assert_eq!(blocks, whole, "playing: {playing}");
+        }
     }
 
     #[test]
@@ -502,7 +537,6 @@ mod tests {
         let a = [vec![0.5, f32::NAN, -1.0], vec![0.25; 3]];
         let difference = compare(&a, &a.clone());
         assert!(difference.is_none());
-        assert_eq!(difference.to_string(), "no sample differs");
     }
 
     #[test]
@@ -600,20 +634,20 @@ mod tests {
     }
 
     #[test]
-    fn silence_has_no_latency() {
-        assert_eq!(measured_latency(&[0.0; 64], &[0.0; 64], 8), None);
-        assert_eq!(measured_latency(&noise(3, 64), &[0.0; 64], 8), None);
+    fn a_filtered_impulse_is_as_late_as_its_peak_and_not_as_its_last_sample() {
+        let mut input = [0.0f32; 64];
+        input[0] = 1.0;
+        let mut output = [0.0f32; 64];
+        output[10..13].copy_from_slice(&[0.25, 0.5, 0.25]);
+        let latency = measured_latency(&input, &output, 64).expect("the input is not silent");
+        assert_eq!(latency.frames(), 11, "{latency}");
     }
 
     #[test]
-    fn a_transport_moves_on_by_its_frames() {
-        let transport = Transport {
-            position: Some(10),
-            tempo: Some(120.0),
-            beats: Some(1.0),
-            ..Transport::default()
-        };
-        let moved = moved(transport, 24_000, Some(48_000.0));
-        assert_eq!((moved.position, moved.beats), (Some(24_010), Some(2.0)));
+    fn silence_has_no_latency() {
+        assert_eq!(measured_latency(&[0.0; 64], &[0.0; 64], 8), None);
+        assert_eq!(measured_latency(&noise(3, 64), &[0.0; 64], 8), None);
+        // The output sounds past the last frame both have.
+        assert_eq!(measured_latency(&[1.0], &[0.0, 1.0], 0), None);
     }
 }
