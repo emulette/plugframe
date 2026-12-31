@@ -16,10 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022]
+        include:
+          - os: macos-15
+          - os: windows-2022
+          # pluginval and the editor open a display, which the runner has none of.
+          - os: ubuntu-26.04
+            display: xvfb-run --auto-servernum
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    # Bash on both systems, so one set of commands serves both.
+    # Bash on every system, so one set of commands serves all.
     defaults:
       run:
         shell: bash
@@ -27,6 +32,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # What plughost builds with, and the display, OpenGL and the libraries pluginval's release links.
+      - name: Install the Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libasound2-dev libfontconfig1 libfreetype6 \
+            libx11-6 libxcursor1 libxext6 libxinerama1 libxrandr2 xvfb xauth \
+            libegl1 libgl1 libgl1-mesa-dri libx11-xcb1 libxkbcommon-x11-0
       - name: Install the Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
@@ -52,13 +66,13 @@ jobs:
             target/pluginval
           key: validators-${{ runner.os }}-${{ steps.cargo-plugframe.outputs.version }}
       - name: Validate the bundles
-        run: cargo plugframe validate
+        run: ${{ matrix.display }} cargo plugframe validate
       # A format the manifest's `formats` leaves out has no bundle.
       - name: Check the bundles with plughost
         run: |
           shopt -s nullglob
           for bundle in target/bundles/*.vst3 target/bundles/*.clap; do
-            plughost check "$bundle"
+            ${{ matrix.display }} plughost check "$bundle"
           done
       - name: Build and check the Audio Unit, where the manifest has an au table
         if: runner.os == 'macOS'

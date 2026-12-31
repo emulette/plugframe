@@ -122,7 +122,8 @@ plugin with factory presets can bring them as files, which
 
 ## 7. Load it in a DAW
 
-Copy each bundle, whole, into the folder the DAW scans, then rescan:
+Copy each bundle, whole, into the folder the DAW scans, then rescan. Close the DAW before you replace a bundle it has
+loaded, which may crash it:
 
 | Format | macOS | Windows | Linux |
 | --- | --- | --- | --- |
@@ -140,10 +141,10 @@ parameters or buses needs the bundles built again. The cargo-plugframe README's 
 
 ## 8. Build and check on every push to main
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners on each push to
-`main` and each pull request, runs `cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit
-included on macOS. It builds the formats the manifest names: those of `formats`, and the Audio Unit where the manifest
-has an `au` table. It leaves AAX out, as its SDK is yours to download. The instrument template uses it too.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS, Windows and Linux runners on each
+push to `main` and each pull request, runs `cargo plugframe validate`, and runs `plughost check` on each bundle, the
+Audio Unit included on macOS. It builds the formats the manifest names: those of `formats`, and the Audio Unit where the
+manifest has an `au` table. It leaves AAX out, as its SDK is yours to download. The instrument template uses it too.
 
 ## Next
 

@@ -137,8 +137,8 @@ cargo plugframe au --release -p plugframe-example-gain      # macOS only
 ```
 
 The bundles are in `target/bundles/`: `plugframe Gain.vst3`, `plugframe Gain.clap` and, on macOS,
-`plugframe Gain.component`. Copy them into your DAW's plugin folder and rescan. On macOS they are signed ad hoc, so they
-load on the machine that built them.
+`plugframe Gain.component`. Copy them into your DAW's plugin folder and rescan; close the DAW before you replace a
+bundle it has loaded, which may crash it. On macOS they are signed ad hoc, so they load on the machine that built them.
 
 To start a plugin of your own, copy `template/` out of the clone and follow its
 [start guide](https://github.com/emulette/plugframe/blob/v0.4.1/template/README.md). It walks you through making the names, ids and codes yours, building every
