@@ -26,7 +26,7 @@
 //! the block's end go to its last part, at its last frame. The events the processor sends come back at their offsets
 //! from the host block's start. While bypassed, the processor's events are dropped, and a plugin that sends events
 //! passes on instead the host's that came in bypassed, delayed by the latency; one that takes events and sends none
-//! ignores them, as its output is its input. The events waiting to pass on share the room of a block's output, past
+//! ignores them, as its output is its input. The events waiting to pass on have as much room as a block's output, past
 //! which they are dropped and counted. As the bypass switches, and after a reset, the output first ends each note it
 //! left playing; a note that does not fit ends in a later part. A part that starts over as the transport starts or
 //! jumps ends none, as a note held through a MIDI effect plays on as the user starts playback, but those whose note off
@@ -47,14 +47,18 @@ use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
-/// How long the crossfade takes when the bypass switches.
+/// How long the crossfade takes when the bypass switches: a choice between a click, the shorter it is, and a switch
+/// heard late. At 48 kHz it is 480 frames, a cycle of 100 Hz.
 const CROSSFADE_S: f64 = 0.01;
-/// The most times the host's parameter changes and transports split one block.
+/// The most times the host's parameter changes and transports split one block: a choice between how closely the parts
+/// follow an automation and the calls of the processor a block costs, 33 at most. Evenly over 512 frames they are 16
+/// frames apart, a third of a millisecond at 48 kHz.
 const MAX_SPLITS: usize = 32;
 /// The most transports within a block held for its process call: one more than splits, for the block's first frame.
 /// One more replaces the last.
 const TRANSPORTS: usize = MAX_SPLITS + 1;
-/// The most parameter changes within a block held for its process call; one more takes effect at once.
+/// The most parameter changes within a block held for its process call; one more takes effect at once. A choice of room:
+/// a change at each of 32 frames for 32 parameters, in 40 KiB an instance.
 const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
@@ -125,7 +129,7 @@ struct BypassDelay {
 impl BypassDelay {
     /// The bypass at the output and the number of frames up to its next change, at most `frames`.
     fn take(&mut self, input: bool, frames: usize, starts_over: bool) -> (bool, usize) {
-        if self.switches.is_empty() || frames == 0 {
+        if self.switches.is_empty() {
             return (input, frames);
         }
         if starts_over {
@@ -133,6 +137,7 @@ impl BypassDelay {
             self.read = 0;
             return (input, frames);
         }
+        // A block of events alone has the output of the frame to come, and moves nothing on.
         let output = self.switches[self.read];
         let mut taken = 0;
         while taken < frames && self.switches[self.read] == output {
@@ -955,7 +960,9 @@ impl<T: Processor> Bypassable<T> {
                 let left = Left {
                     playing: block_transport.playing,
                     start: None,
-                    next: self.advanced(block_transport, at - transport_from).position,
+                    next: block_transport
+                        .advanced(at - transport_from, self.sample_rate)
+                        .position,
                 };
                 jumped |= jumps(left, &transport);
                 (block_transport, transport_from) = (transport, at);
@@ -983,9 +990,12 @@ impl<T: Processor> Bypassable<T> {
                 values.copy_from(parameters);
             }
             let input_bypass = self.values.as_ref().unwrap_or(parameters).bypassed();
-            let (bypassed, length) = self
-                .bypass_delay
-                .take(input_bypass, end - start, starts_over);
+            // After a reset no switch is in flight, even for a block of events alone, which does not start over.
+            let (bypassed, length) = self.bypass_delay.take(
+                input_bypass,
+                end - start,
+                starts_over || self.left.is_none(),
+            );
             end = start + length;
             // A pending bypass can end the part before the host's change. Count that split only once.
             if boundary == Some(end) {
@@ -1053,7 +1063,7 @@ impl<T: Processor> Bypassable<T> {
                     channel.fill(0.0);
                 }
             }
-            let mut transport = self.advanced(block_transport, start - transport_from);
+            let mut transport = block_transport.advanced(start - transport_from, self.sample_rate);
             // Only a CLAP host gives the position in seconds.
             transport.seconds = transport.seconds.or_else(|| {
                 transport
@@ -1402,54 +1412,6 @@ impl<T: Processor> Bypassable<T> {
         }
         self.changes.clear();
         self.given = 0;
-    }
-
-    /// `transport` as it is `frames` into its block: its steady position and its system time moved on, and, while it
-    /// plays, its position, in samples and in seconds, and its musical position. Its musical position moves at its
-    /// tempo; without a tempo, it stays.
-    fn advanced(&self, transport: Transport, frames: usize) -> Transport {
-        if frames == 0 {
-            return transport;
-        }
-        let mut transport = transport;
-        let seconds = frames as f64 / self.sample_rate;
-        transport.steady_position = transport
-            .steady_position
-            .map(|at| at.saturating_add_unsigned(frames as u64));
-        let nanoseconds = (seconds * 1e9).round() as i64;
-        transport.system_time = transport
-            .system_time
-            .map(|at| at.saturating_add(nanoseconds));
-        if !transport.playing {
-            return transport;
-        }
-        transport.position = transport
-            .position
-            .map(|at| at.saturating_add_unsigned(frames as u64));
-        if let Some(tempo) = transport.tempo {
-            let quarters = frames as f64 / self.sample_rate * tempo / 60.0;
-            transport.beats = transport.beats.map(|beats| beats + quarters);
-            if let (Some(beats), Some(start), Some(signature)) = (
-                transport.beats,
-                transport.bar_start,
-                transport.time_signature,
-            ) && signature.numerator > 0
-                && signature.denominator > 0
-            {
-                // A beat of the host's timeline is always a quarter note.
-                let length =
-                    4.0 * f64::from(signature.numerator) / f64::from(signature.denominator);
-                let bars = ((beats - start) / length).floor();
-                if bars.is_finite() && bars >= 1.0 {
-                    transport.bar_start = Some(start + bars * length);
-                    transport.bar_number = transport
-                        .bar_number
-                        .map(|number| number.saturating_add_unsigned(bars as u32));
-                }
-            }
-        }
-        transport.seconds = transport.seconds.map(|at| at + seconds);
-        transport
     }
 
     /// How far the processor lowered the gain over the last block, in decibels: the most of the block's parts, 0 for the
@@ -3027,7 +2989,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_output_drops_and_counts_what_does_not_fit() {
+    fn a_full_input_comes_back_whole_and_each_block_s_output_is_its_own() {
         let parameters = Parameters::new(&LIST);
         let mut processor = echo(0, 8, false);
         for _ in 0..crate::event::MAX_BLOCK_EVENTS {
@@ -3240,6 +3202,24 @@ mod tests {
         );
         let sent = play_events(&mut processor, &parameters, 10, &[]);
         assert_eq!(offsets(&sent), [1]);
+        // A block of no frames as the bypass is on its way: the output is still the processor's, and its notes play on.
+        parameters.set_normalized(bypass, 0.0);
+        let mut processor = echo(4, 16, false).with_aligned_bypass();
+        play_events(&mut processor, &parameters, 1, &[note_on(0, 60)]);
+        parameters.set_normalized(bypass, 1.0);
+        assert!(play_events(&mut processor, &parameters, 2, &[]).is_empty());
+        let on = Message::NoteOn(Note::new(0, 61, 1.0));
+        let sent = play_events(&mut processor, &parameters, 0, &[note_on(0, 61)]);
+        assert_eq!(sent, [(0, on)]);
+        assert!(play_events(&mut processor, &parameters, 2, &[]).is_empty());
+        let off = |key| (0, Message::NoteOff(Note::new(0, key, 0.0)));
+        let sent = play_events(&mut processor, &parameters, 4, &[]);
+        assert_eq!(sent, [off(60), off(61), (2, on)]);
+        // After a reset nothing is on its way.
+        parameters.set_normalized(bypass, 0.0);
+        processor.reset();
+        let sent = play_events(&mut processor, &parameters, 0, &[note_on(0, 61)]);
+        assert!(sent.contains(&(0, on)), "{sent:?}");
     }
 
     #[test]

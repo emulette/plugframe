@@ -469,6 +469,54 @@ impl Transport {
     pub const fn chord(&self) -> Option<Chord> {
         self.chord
     }
+
+    /// The transport as it is `frames` into its block, at `sample_rate`: its steady position and its system time moved
+    /// on, and, while it plays, its position, in samples and in seconds, and its musical position. Its musical position
+    /// moves at its tempo; without a tempo, it stays.
+    pub(crate) fn advanced(self, frames: usize, sample_rate: f64) -> Self {
+        let mut transport = self;
+        if frames == 0 {
+            return transport;
+        }
+        let seconds = frames as f64 / sample_rate;
+        transport.steady_position = transport
+            .steady_position
+            .map(|at| at.saturating_add_unsigned(frames as u64));
+        let nanoseconds = (seconds * 1e9).round() as i64;
+        transport.system_time = transport
+            .system_time
+            .map(|at| at.saturating_add(nanoseconds));
+        if !transport.playing {
+            return transport;
+        }
+        transport.position = transport
+            .position
+            .map(|at| at.saturating_add_unsigned(frames as u64));
+        transport.seconds = transport.seconds.map(|at| at + seconds);
+        if let Some(tempo) = transport.tempo {
+            let quarters = seconds * tempo / 60.0;
+            transport.beats = transport.beats.map(|beats| beats + quarters);
+            if let (Some(beats), Some(start), Some(signature)) = (
+                transport.beats,
+                transport.bar_start,
+                transport.time_signature,
+            ) && signature.numerator > 0
+                && signature.denominator > 0
+            {
+                // A beat of the host's timeline is always a quarter note.
+                let length =
+                    4.0 * f64::from(signature.numerator) / f64::from(signature.denominator);
+                let bars = ((beats - start) / length).floor();
+                if bars.is_finite() && bars >= 1.0 {
+                    transport.bar_start = Some(start + bars * length);
+                    transport.bar_number = transport
+                        .bar_number
+                        .map(|number| number.saturating_add_unsigned(bars as u32));
+                }
+            }
+        }
+        transport
+    }
 }
 
 /// An auxiliary output's channels, or `None` while the host does not take it.

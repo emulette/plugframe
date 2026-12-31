@@ -25,6 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: on Linux, `doctor` looks for the linker `cc`, which every build needs, and asks for a C++ compiler for the VST3 validator alone.
 - A MIDI 2.0 per-note pitch bend adds to the pitch its note started at, and reaches as far as the host or the plugin set with registered controller 0/7, where it was always 48 semitones from the key.
 - A MIDI 2.0 note's tuning stays within the 120 semitones a tuning expression reaches, and a pitch bend or tuning a plugin sends that is no number bends nothing, where it bent all the way down.
+- A block of no frames no longer switches the bypass early, which ended the notes that play, while a bypass is on its way through the plugin's latency.
 - Reset All Controllers (121) forgets the registered or assignable parameter number chosen, so that a later data entry sets nothing.
 - A taper's top label that ends in the parameter's unit, as "Endless" with `s`, is read back when a host or the user gives it as text.
 - A linear, logarithmic or skewed parameter at its maximum no longer reads a rounding error above it, as 16000.000000000002 for 16000.
