@@ -231,6 +231,8 @@ fn isolate_home() -> PathBuf {
     // SAFETY: called from `main` before any test runs, so no other thread reads the environment yet.
     unsafe {
         std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        std::env::set_var("XDG_STATE_HOME", home.join(".local/state"));
         std::env::set_var("APPDATA", home.join("AppData/Roaming"));
         std::env::set_var("LOCALAPPDATA", home.join("AppData/Local"));
     }
