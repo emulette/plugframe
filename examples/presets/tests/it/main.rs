@@ -13,5 +13,6 @@ const TESTS: [Test; 1] = [(
 )];
 
 fn main() -> ExitCode {
-    plugframe_test_host::run(&TESTS, BUNDLE_FORMATS)
+    // SAFETY: `main` has started no thread.
+    unsafe { plugframe_test_host::run(&TESTS, BUNDLE_FORMATS) }
 }

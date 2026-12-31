@@ -40,7 +40,7 @@ NAME_FIELD = (140, 17)
 OUTSIDE = (180, 510)
 LOG = Path(os.environ["LOCALAPPDATA"]) / "plugframe Probe" / "Logs" / "plugframe Probe.log"
 NAME_LINE = "The name field holds "
-# How long to let REAPER take a click, a key, or the input method's switch.
+# How long to let REAPER take a click, a key, its window coming to the front, or the input method's switch.
 STEP_SECONDS = 0.15
 SETTLE_SECONDS = 0.5
 # How long REAPER may take to answer a message to its input method window before it counts as hung.
@@ -105,6 +105,8 @@ user32.SendMessageTimeoutW.argtypes = [
 ]
 user32.SendMessageTimeoutW.restype = wintypes.LPARAM
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetKeyboardLayout.restype = wintypes.HKL
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.LoadKeyboardLayoutW.restype = wintypes.HKL
@@ -205,13 +207,17 @@ def last_name(since: int) -> str | None:
     return names[-1] if names else None
 
 
-def click(editor: int, point: tuple[int, int]) -> None:
-    """Clicks `point`, in points from the editor's top left at 100%, in the editor's view."""
+def click(editor: int, point: tuple[int, int]) -> bool:
+    """Clicks `point`, in points from the editor's top left at 100%, in the editor's view: whether it did, as it does not
+    where another window covers the point, which would get the click."""
     scale = user32.GetDpiForWindow(editor) / 96
     at = wintypes.POINT(round(point[0] * scale), round(point[1] * scale))
     user32.ClientToScreen(editor, ctypes.byref(at))
+    if user32.WindowFromPoint(at) != editor:
+        return False
     user32.SetCursorPos(at.x, at.y)
     send(button(MOUSEEVENTF_LEFTDOWN), button(MOUSEEVENTF_LEFTUP))
+    return True
 
 
 def log_size() -> int:
@@ -228,7 +234,9 @@ def focus_field(pid: int, fx: str) -> tuple[int, str | None]:
     if editor is None:
         return 0, f"found no editor in a window titled {fx}"
     user32.SetForegroundWindow(floating[0])
-    click(editor, NAME_FIELD)
+    time.sleep(STEP_SECONDS)
+    if not click(editor, NAME_FIELD):
+        return 0, f"another window covers the editor in the window titled {fx}, so nothing was clicked"
     time.sleep(SETTLE_SECONDS)
     if user32.GetForegroundWindow() != floating[0]:
         return 0, f"the window titled {fx} did not come to the front, so no keys were sent"
@@ -311,7 +319,8 @@ def leave_composing(pid: int, fx: str, language: tuple[str, int, int], keys: lis
         time.sleep(SETTLE_SECONDS)
         composed = last_name(since)
         clicked = log_size()
-        click(editor, OUTSIDE)
+        if not click(editor, OUTSIDE):
+            return False, "another window covers the editor, so the click outside the field was not made"
         time.sleep(SETTLE_SECONDS)
         after_click = last_name(clicked)
         switched = log_size()

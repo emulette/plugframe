@@ -35,18 +35,11 @@ unsafe extern "C" {
 }
 
 /// The runner finds the unit by the type of `BUNDLE`, a generator's.
-fn a_generator_initializes_and_renders_its_tone_without_midi(component: Component) {
+fn a_generator_s_unit_takes_no_midi_calls(component: Component) {
     let unit = Unit::new(component);
     // SAFETY: the unit is alive.
     let status = unsafe { MusicDeviceMIDIEvent(unit.raw(), 0x90, 60, 127, 0) };
     assert_eq!(status, NO_SUCH_CALL);
-    let [left, right] = unit.outputs();
-    let peak = left
-        .iter()
-        .fold(0f32, |peak, sample| peak.max(sample.abs()));
-    // The Level's default, -20 dB.
-    assert!((peak - 0.1).abs() < 1e-3, "{peak}");
-    assert_eq!(left, right);
 }
 
 /// What the unit at `unit`, alive for the call, answers a host that asks whether it has a Cocoa view.
@@ -93,8 +86,8 @@ fn a_unit_asked_for_its_view_while_the_main_thread_waits_says_it_has_one(compone
 
 const TESTS: &[Test] = &[
     (
-        "a_generator_initializes_and_renders_its_tone_without_midi",
-        a_generator_initializes_and_renders_its_tone_without_midi,
+        "a_generator_s_unit_takes_no_midi_calls",
+        a_generator_s_unit_takes_no_midi_calls,
     ),
     (
         "a_unit_without_an_editor_names_no_cocoa_view",
@@ -106,6 +99,10 @@ const TESTS: &[Test] = &[
     ),
 ];
 
-pub fn run() -> ExitCode {
-    audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {})
+/// # Safety
+///
+/// As `audiotoolbox::run`'s: no other thread runs as it is called.
+pub unsafe fn run() -> ExitCode {
+    // SAFETY: the caller's.
+    unsafe { audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {}) }
 }

@@ -693,7 +693,8 @@ fn a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after(
     // The probe refuses a zoom of 0 in a project, and leaves a preset's unread.
     let refused = class_info_at_zoom(&unit, 0.0);
 
-    let set = |unit: &Unit, property, info| set_class_info(unit, property, info);
+    // SAFETY: each class info set is one of those above, released at the end.
+    let set = |unit: &Unit, property, info| unsafe { set_class_info(unit, property, info) };
     assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, saved), 0);
     assert_eq!(holds(&unit), (true, true, 1.5), "a document's");
     assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, changed), 0);
@@ -850,7 +851,8 @@ fn an_older_unit_s_class_info_is_taken_as_the_plugin_reads_it(component: Compone
     let set = |of, held: &[(&std::ffi::CStr, &[u8])]| {
         let unit = Unit::new(component);
         let info = foreign_class_info(&unit, of, held);
-        let status = set_class_info(&unit, CLASS_INFO, info);
+        // SAFETY: the class info is alive until it is released below.
+        let status = unsafe { set_class_info(&unit, CLASS_INFO, info) };
         // SAFETY: the class info is released once, after its last use.
         unsafe { CFRelease(info) };
         (status, value(&unit, GAIN))
@@ -1574,7 +1576,8 @@ fn a_class_info_holds_an_element_s_name_the_host_gave_and_none_the_unit_gives(
     let named = class_info(&unit, CLASS_INFO).expect("the AU gives its class info");
     let saved = saved_element_name(named, [c"2", c"2"]).expect("the class info holds the name");
     let other = Unit::new(component);
-    assert_eq!(set_class_info(&other, CLASS_INFO, named), 0);
+    // SAFETY: the class info is alive until it is released below.
+    assert_eq!(unsafe { set_class_info(&other, CLASS_INFO, named) }, 0);
     let restored = element_name(other.raw(), OUTPUT_SCOPE, CV).expect("the element has a name");
     // SAFETY: each string is alive, the saved one as the class info's, and what the test holds is released once.
     unsafe {
@@ -1880,13 +1883,19 @@ const TESTS: &[Test] = &[
     ),
 ];
 
-pub fn run() -> ExitCode {
-    audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
-        if let Ok(mut told) = TOLD.lock() {
-            told.clear();
-        }
-        if let Ok(mut answers) = ANSWERED.lock() {
-            answers.clear();
-        }
-    })
+/// # Safety
+///
+/// As `audiotoolbox::run`'s: no other thread runs as it is called.
+pub unsafe fn run() -> ExitCode {
+    // SAFETY: the caller's.
+    unsafe {
+        audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
+            if let Ok(mut told) = TOLD.lock() {
+                told.clear();
+            }
+            if let Ok(mut answers) = ANSWERED.lock() {
+                answers.clear();
+            }
+        })
+    }
 }

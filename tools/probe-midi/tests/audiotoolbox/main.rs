@@ -12,7 +12,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     #[cfg(target_os = "macos")]
-    return au::run();
+    // SAFETY: `main` has started no thread.
+    return unsafe { au::run() };
     #[cfg(not(target_os = "macos"))]
     ExitCode::SUCCESS
 }

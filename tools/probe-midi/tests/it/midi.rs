@@ -4,7 +4,7 @@ use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_midi::{DELAY, DRY, DRY_OUTPUT, ECHO, ProbeMidi, TRANSPOSE};
 
 use plugframe_test_host::plughost::{AudioDirection, Event, EventData, Events, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, eventually};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, eventually, skip};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe MIDI",
@@ -145,7 +145,7 @@ pub fn controllers_pressure_and_bend_pass_on_each_at_its_offset(format: Format) 
 /// A controller of 32 bits and one of a note alone, which MIDI 1.0 has not, through the formats that carry MIDI 2.0.
 pub fn midi_2_0_passes_on_with_its_finer_values(format: Format) {
     if matches!(format, Format::Vst3) {
-        return;
+        skip("a VST3 host gives a plugin no MIDI 2.0");
     }
     let mut plugin = midi(format);
     let transpose = parameter(TRANSPOSE);

@@ -1,6 +1,6 @@
 [package]
 name = "plugframe-probe-wide"
-description = "plugframe's wide probe: an effect that takes notes, mono or stereo in and stereo out, with 487 parameters, to check and measure plugframe's MIDI-controlled effects and many parameters in hosts and in its bundle tests"
+description = "plugframe's wide probe: an effect that takes notes, mono or stereo in and out, with 487 parameters, to check and measure plugframe's MIDI-controlled effects and many parameters in hosts and in its bundle tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

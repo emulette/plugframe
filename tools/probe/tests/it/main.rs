@@ -166,8 +166,8 @@ const TESTS: &[Test] = &[
         probe::a_hidden_parameter_is_not_the_host_s_to_show_or_set,
     ),
     (
-        "a_vst3_host_finds_parameters_by_their_functions",
-        probe::a_vst3_host_finds_parameters_by_their_functions,
+        "a_vst3_host_finds_a_parameter_by_its_function",
+        probe::a_vst3_host_finds_a_parameter_by_its_function,
     ),
     (
         "a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters",
@@ -208,5 +208,6 @@ const TESTS: &[Test] = &[
 ];
 
 fn main() -> ExitCode {
-    plugframe_test_host::run(TESTS, ALL_FORMATS)
+    // SAFETY: `main` has started no thread.
+    unsafe { plugframe_test_host::run(TESTS, ALL_FORMATS) }
 }

@@ -219,5 +219,6 @@ fn measure(format: Format) {
 }
 
 fn main() -> ExitCode {
-    plugframe_test_host::run(&[("measure", measure)], ALL_FORMATS)
+    // SAFETY: `main` has started no thread.
+    unsafe { plugframe_test_host::run(&[("measure", measure)], ALL_FORMATS) }
 }

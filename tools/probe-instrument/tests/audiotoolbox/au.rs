@@ -9,10 +9,9 @@ use plugframe_probe_instrument::{GAIN, ProbeInstrument, QUIET_CONTROLLER, SHAPE,
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitGetParameter, AudioUnitGetProperty,
-    AudioUnitSetParameter, AudioUnitSetProperty, CFRunLoopRunInMode, CLASS_INFO,
-    CLASS_INFO_FROM_DOCUMENT, CfStringRef, Component, EventList, GLOBAL_SCOPE, MIDI_2_0,
-    MusicDeviceMIDIEvent, MusicDeviceMIDIEventList, OsStatus, Test, Unit, class_info,
-    kCFRunLoopDefaultMode, run_main_until, set_class_info,
+    AudioUnitSetParameter, AudioUnitSetProperty, CLASS_INFO, CLASS_INFO_FROM_DOCUMENT, CfStringRef,
+    Component, EventList, GLOBAL_SCOPE, MIDI_2_0, MusicDeviceMIDIEvent, MusicDeviceMIDIEventList,
+    OsStatus, Test, Unit, class_info, run_main_until, set_class_info,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -124,6 +123,7 @@ unsafe extern "C" fn listen(
     }
 }
 
+/// Logic Pro hears the present preset changing where it does not hear the class info.
 fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(component: Component) {
     let unit = Unit::new(component);
     for property in [CLASS_INFO, PRESENT_PRESET] {
@@ -382,8 +382,6 @@ fn a_mapped_controller_moves_the_parameter_at_its_frame_and_the_host_hears(compo
         assert_eq!(made, 0, "a listener is made");
         let added = AUListenerAddParameter(listener, std::ptr::null_mut(), &raw const gain);
         assert_eq!(added, 0, "the listener takes the parameter");
-        // What it is told as it is added.
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 0);
     }
     let heard = |plain: f32| {
         run_main_until(|| {
@@ -496,7 +494,10 @@ fn a_project_s_class_info_brings_its_mappings_and_a_preset_s_leaves_the_unit_s(
         class_info(unit, CLASS_INFO)
             .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"))
     };
-    let set = |unit: &Unit, property, info| assert_eq!(set_class_info(unit, property, info), 0);
+    let set = |unit: &Unit, property, info| {
+        // SAFETY: each class info set is one of the two below, released at the end.
+        assert_eq!(unsafe { set_class_info(unit, property, info) }, 0);
+    };
     let (kept, other) = (mapping(GAIN, 0xB0, 7), mapping(GAIN, 0xE0, 0));
     let without = info(&unit);
     assert_eq!(set_mappings(&unit, ALL_MAPPINGS, &[kept]), 0);
@@ -550,13 +551,19 @@ const TESTS: &[Test] = &[
     ),
 ];
 
-pub fn run() -> ExitCode {
-    audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
-        if let Ok(mut told) = TOLD.lock() {
-            told.clear();
-        }
-        if let Ok(mut heard) = HEARD.lock() {
-            heard.clear();
-        }
-    })
+/// # Safety
+///
+/// As `audiotoolbox::run`'s: no other thread runs as it is called.
+pub unsafe fn run() -> ExitCode {
+    // SAFETY: the caller's.
+    unsafe {
+        audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
+            if let Ok(mut told) = TOLD.lock() {
+                told.clear();
+            }
+            if let Ok(mut heard) = HEARD.lock() {
+                heard.clear();
+            }
+        })
+    }
 }

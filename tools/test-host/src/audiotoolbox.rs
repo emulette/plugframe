@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
+use std::fs;
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -177,8 +178,8 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    pub static kCFRunLoopDefaultMode: CfStringRef;
-    pub fn CFRunLoopRunInMode(mode: CfStringRef, seconds: f64, after_source: u8) -> i32;
+    static kCFRunLoopDefaultMode: CfStringRef;
+    fn CFRunLoopRunInMode(mode: CfStringRef, seconds: f64, after_source: u8) -> i32;
     pub fn CFStringCreateWithCString(
         allocator: *const c_void,
         text: *const c_char,
@@ -441,8 +442,13 @@ pub fn class_info(unit: &Unit, property: u32) -> Result<*const c_void, OsStatus>
 }
 
 /// Sets the class info of `unit` to `info` as `property`; the status AudioToolbox returns.
-pub fn set_class_info(unit: &Unit, property: u32, info: *const c_void) -> OsStatus {
-    // SAFETY: the unit is alive, and the property is a property list reference, of the size given.
+///
+/// # Safety
+///
+/// `info` is a CF object, alive for the call.
+pub unsafe fn set_class_info(unit: &Unit, property: u32, info: *const c_void) -> OsStatus {
+    // SAFETY: the unit is alive, and the property is a property list reference, of the size given, to the caller's
+    // object.
     unsafe {
         AudioUnitSetProperty(
             unit.raw(),
@@ -459,15 +465,22 @@ pub fn set_class_info(unit: &Unit, property: u32, info: *const c_void) -> OsStat
 pub type Test = (&'static str, fn(Component));
 
 /// Registers `bundle`'s AU, which `cargo plugframe au --package package` built, and runs each of `tests` the command
-/// line selects, as `crate::run` does, on it in turn, after `reset`; the exit code says whether every one passed.
+/// line selects, in a home folder of the process's own, as `crate::run` does, on it in turn, after `reset`; the exit
+/// code says whether every one passed.
 ///
 /// # Panics
 ///
 /// If it is not called on the process's main thread, or the AU is not registered.
-pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitCode {
+///
+/// # Safety
+///
+/// No other thread runs as it is called, as at the start of `main`: it sets the process's environment.
+pub unsafe fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitCode {
     // SAFETY: a plain query of the calling thread.
     let on_main = unsafe { pthread_main_np() } != 0;
     assert!(on_main, "the test runs on the process's main thread");
+    // SAFETY: the caller's: no other thread runs. Before the AU loads, which logs from its first instance on.
+    let home = unsafe { crate::isolate_home() };
     let component = component(bundle, package);
     let selection = crate::Selection::new(std::env::args().skip(1));
     #[expect(
@@ -494,6 +507,8 @@ pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitC
         tests.len() - ran
     )
     .expect("the test's output can be written");
+    // What is left behind takes nothing from the tests' verdict.
+    let _ = fs::remove_dir_all(home);
     if failed == 0 {
         ExitCode::SUCCESS
     } else {

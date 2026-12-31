@@ -452,6 +452,10 @@ const TESTS: &[Test] = &[
     ),
 ];
 
-pub fn run() -> ExitCode {
-    audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {})
+/// # Safety
+///
+/// As `audiotoolbox::run`'s: no other thread runs as it is called.
+pub unsafe fn run() -> ExitCode {
+    // SAFETY: the caller's.
+    unsafe { audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {}) }
 }

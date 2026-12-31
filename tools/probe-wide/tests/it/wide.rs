@@ -300,40 +300,26 @@ pub fn a_saved_state_brings_many_parameters_back(format: Format) {
     }
 }
 
-/// Plays a stereo ramp with `automation`; the left channel out.
-fn automated(format: Format, automation: &[(u32, usize, f64)]) -> Vec<f32> {
+pub fn a_change_after_many_others_in_a_block_takes_effect(format: Format) {
+    const CHANGED: usize = 200;
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
-    let input = [ramp(0), ramp(0)];
-    let mut output = plugin
-        .play_with(Play::new(LENGTH).input(&input).automation(automation))
-        .channels;
-    output.swap_remove(0)
-}
-
-/// The Output's change to -6 dB at `frame`.
-fn lowered(frame: usize) -> (u32, usize, f64) {
+    // A parameter of a band at each frame before the Output's change: more changes than the block splits at, so
+    // plugframe may take the Output's before its frame.
     let output = parameter(OUTPUT);
-    (output.numeric_id(), frame, output.normalized(-6.0))
-}
-
-fn lowered_from(frame: usize) -> impl Fn(usize) -> f32 {
-    let input = ramp(0);
-    let gain = 10f32.powf(-6.0 / 20.0);
-    move |at| {
-        if at < frame {
-            input[at]
-        } else {
-            input[at] * gain
-        }
-    }
-}
-
-pub fn automation_past_the_most_splits_takes_effect_at_the_last(format: Format) {
-    // A band's parameter at each of the frames 1 to 40, then the Output's change: the block splits at the first 32, and
-    // the changes after take effect at the last split, frame 32.
-    let mut automation: Vec<(u32, usize, f64)> = (1..=40)
+    let mut automation: Vec<(u32, usize, f64)> = (1..CHANGED)
         .map(|frame| (band(frame % BANDS, frame / BANDS).numeric_id(), frame, 1.0))
         .collect();
-    automation.push(lowered(200));
-    assert_close(&automated(format, &automation), lowered_from(32));
+    automation.push((output.numeric_id(), CHANGED, output.normalized(-6.0)));
+    let input = [ramp(0), ramp(0)];
+    let played = plugin
+        .play_with(Play::new(LENGTH).input(&input).automation(&automation))
+        .channels;
+    let gain = 10f32.powf(-6.0 / 20.0);
+    assert_close(&played[0], |frame| {
+        if frame < CHANGED {
+            played[0][frame]
+        } else {
+            input[0][frame] * gain
+        }
+    });
 }

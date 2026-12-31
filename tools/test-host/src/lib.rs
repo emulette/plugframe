@@ -174,9 +174,14 @@ impl Selection {
 
 /// Runs each of `tests` the command line selects for each of `formats`, in a home folder of the process's own,
 /// removed when they are done; the exit code says whether every one passed or was skipped.
-pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
+///
+/// # Safety
+///
+/// No other thread runs as it is called, as at the start of `main`: it sets the process's environment.
+pub unsafe fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
     let selection = Selection::new(std::env::args().skip(1));
-    let home = isolate_home();
+    // SAFETY: the caller's: no other thread runs.
+    let home = unsafe { isolate_home() };
     #[expect(
         clippy::disallowed_methods,
         reason = "the runner prints each test's verdict, as libtest does"
@@ -225,10 +230,14 @@ pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
 
 /// A home folder of the test process's own, made the process's home before any test runs: the plugin writes its log
 /// under the user's folders, which a test is not to fill. plughost's helpers inherit it.
-fn isolate_home() -> PathBuf {
+///
+/// # Safety
+///
+/// No other thread runs as it is called.
+unsafe fn isolate_home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("plugframe-test-home-{}", std::process::id()));
     fs::create_dir_all(&home).expect("the test's home folder can be made");
-    // SAFETY: called from `main` before any test runs, so no other thread reads the environment yet.
+    // SAFETY: the caller's: no other thread reads the environment.
     unsafe {
         std::env::set_var("HOME", &home);
         std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));

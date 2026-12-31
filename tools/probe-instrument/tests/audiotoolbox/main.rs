@@ -1,6 +1,6 @@
-//! The instrument probe's AU bundle opened through AudioToolbox itself, as a host opens it: a changed state is told as
-//! the present preset changing too, which Logic Pro hears where it does not hear the class info. plughost hears no
-//! property's change, so this checks it where an AU host sees it.
+//! The instrument probe's AU bundle opened through AudioToolbox itself, as a host opens it, for what plughost does not
+//! show of a unit: the properties it tells the host's listeners of, the host's MIDI mappings, MPE's zones and the notes
+//! a host starts and stops by ids.
 //!
 //! Its own runner, on the main thread, whose run loop the unit's timer needs: the tests run in turn.
 
@@ -11,7 +11,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     #[cfg(target_os = "macos")]
-    return au::run();
+    // SAFETY: `main` has started no thread.
+    return unsafe { au::run() };
     #[cfg(not(target_os = "macos"))]
     ExitCode::SUCCESS
 }

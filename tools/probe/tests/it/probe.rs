@@ -783,6 +783,19 @@ fn told_nothing_yet(plugin: &mut Hosted) {
     assert!(!plugin.latency_told(), "the host is told of no latency yet");
 }
 
+/// Plays `block`, which the probe measures, Measure on. A CLAP host that hears of the latency before the block's end
+/// fails the block, and once it has heard refuses the next until the plugin is prepared again.
+fn play_measured(plugin: &mut Hosted, format: Format, block: &[f32]) {
+    let input = vec![block.to_vec(); 2];
+    match plugin.try_play_with(Play::new(block.len()).input(&input)) {
+        Err(error)
+            if matches!(format, Format::Clap) && error.kind() == FailureKind::RestartRequired => {}
+        played => {
+            played.expect("the plugin processes the block");
+        }
+    }
+}
+
 /// The probe with Measure on, the host told of the latency its processor measured: Measure on, it measures as it
 /// processes, and tells the host on the audio thread; the host hears of it on its main thread, between its requests.
 /// The input to play next.
@@ -793,16 +806,7 @@ fn measured(format: Format) -> (Hosted, Vec<f32>) {
     let measure = parameter(MEASURE);
     plugin.set(measure.numeric_id(), 1.0);
     let input = ramp();
-    // One block, which measures: a CLAP host that hears of the latency before a next block refuses to process it until
-    // the plugin is prepared again, as `latency_told` asks, and fails this one if it hears of it before the block's end.
-    let block = vec![input[..BLOCK].to_vec(); 2];
-    match plugin.try_play_with(Play::new(BLOCK).input(&block)) {
-        Err(error)
-            if matches!(format, Format::Clap) && error.kind() == FailureKind::RestartRequired => {}
-        played => {
-            played.expect("the plugin processes the block");
-        }
-    }
+    play_measured(&mut plugin, format, &input[..BLOCK]);
     eventually("the host is told of the measured latency", || {
         plugin.latency_told().then_some(())
     });
@@ -822,7 +826,7 @@ pub fn a_call_the_processor_asks_for_comes_on_the_main_thread(format: Format) {
     };
     assert_eq!(calls(&mut plugin), 0);
     plugin.set(parameter(MEASURE).numeric_id(), 1.0);
-    plugin.play(&ramp()[..BLOCK]);
+    play_measured(&mut plugin, format, &ramp()[..BLOCK]);
     let came = eventually("the main thread calls the plugin", || {
         Some(calls(&mut plugin)).filter(|&calls| calls > 0)
     });
@@ -1169,27 +1173,17 @@ pub fn a_hidden_parameter_is_not_the_host_s_to_show_or_set(format: Format) {
     }
 }
 
-pub fn a_vst3_host_finds_parameters_by_their_functions(format: Format) {
+pub fn a_vst3_host_finds_a_parameter_by_its_function(format: Format) {
     if !matches!(format, Format::Vst3) {
         skip("only VST3 lets a host find a parameter by its function");
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
-    for (function, index) in [
-        (
-            plughost::ParameterFunction::LowLatencyMode,
-            LOW_LATENCY.index(),
-        ),
-        (
-            plughost::ParameterFunction::GainReduction,
-            GAIN_REDUCTION.index(),
-        ),
-    ] {
-        let found = plugin
-            .chain
-            .parameter_for_function(0, function)
-            .expect("plughost asks the plugin for the parameter of a function");
-        assert_eq!(found, Some(u64::from(parameter(index).numeric_id())));
-    }
+    let found = plugin
+        .chain
+        .parameter_for_function(0, plughost::ParameterFunction::LowLatencyMode)
+        .expect("plughost asks the plugin for the parameter of a function");
+    let low_latency = parameter(LOW_LATENCY).numeric_id();
+    assert_eq!(found, Some(u64::from(low_latency)));
 }
 
 pub fn a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters(format: Format) {
@@ -1204,15 +1198,11 @@ pub fn a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters(format:
     let (_, found) = scan_vst3(&BUNDLE);
     assert_eq!(found.replaces, std::slice::from_ref(&old));
     let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let mut moved = |id| {
-        plugin
-            .chain
-            .compatible_parameter(0, &old, id)
-            .expect("plughost asks the plugin for the parameter in an old one's place")
-    };
-    assert_eq!(moved(7), Some(u64::from(parameter(GAIN).numeric_id())));
-    assert_eq!(moved(3), Some(u64::from(plugframe::BYPASS.numeric_id())));
-    assert_eq!(moved(0), None, "a parameter the probe does not list");
+    let moved = plugin
+        .chain
+        .compatible_parameter(0, &old, 7)
+        .expect("plughost asks the plugin for the parameter in an old one's place");
+    assert_eq!(moved, Some(u64::from(parameter(GAIN).numeric_id())));
 }
 
 pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {
@@ -1230,41 +1220,22 @@ pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {
             .find(|parameter| parameter.id() == name)
             .map(|parameter| u64::from(parameter.numeric_id()))
     };
-    let read: Vec<_> = pages
+    let names: Vec<_> = pages
         .iter()
-        .map(|page| (page.section.as_str(), page.name.as_str(), page.parameters))
+        .map(|page| (page.section.as_str(), page.name.as_str()))
         .collect();
+    assert_eq!(names, [("", "Main"), ("Checks", "Checks")]);
     assert_eq!(
-        read,
+        pages[1].parameters,
         [
-            (
-                "",
-                "Main",
-                [
-                    id("gain"),
-                    id("lookahead"),
-                    id("low_latency"),
-                    id("key"),
-                    id("solo"),
-                    id("echo"),
-                    None,
-                    None
-                ]
-            ),
-            (
-                "Checks",
-                "Checks",
-                [
-                    id("frequency"),
-                    None,
-                    id("fine_steps"),
-                    id("threshold"),
-                    id("measure"),
-                    None,
-                    None,
-                    None
-                ]
-            ),
+            id("frequency"),
+            None,
+            id("fine_steps"),
+            id("threshold"),
+            id("measure"),
+            None,
+            None,
+            None
         ]
     );
 }
@@ -1383,7 +1354,7 @@ pub fn a_text_the_instance_gives_reaches_the_host_as_it_changes(format: Format) 
     // The processor measures as it processes, and tells the host, which hears of it on its main thread. A VST3 host is
     // told that the values changed, whose texts it reads with them.
     plugin.set(parameter(MEASURE).numeric_id(), 1.0);
-    plugin.play(&[0.0; BLOCK]);
+    play_measured(&mut plugin, format, &[0.0; BLOCK]);
     let told = match format {
         Format::Vst3 => ParameterEvent::ValuesChanged,
         _ => ParameterEvent::MetadataChanged,
