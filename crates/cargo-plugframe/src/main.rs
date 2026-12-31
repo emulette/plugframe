@@ -27,6 +27,7 @@ mod presets;
 mod vst3_validator;
 
 use std::env;
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -71,7 +72,7 @@ fn note(text: &str) {
 }
 
 fn run() -> Result<(), Error> {
-    let Some(arguments) = parse(env::args().skip(1).collect())? else {
+    let Some(arguments) = parse(env::args_os().skip(1).collect())? else {
         // A failure to write the usage leaves nothing else to report it.
         #[expect(
             clippy::disallowed_methods,
@@ -83,7 +84,7 @@ fn run() -> Result<(), Error> {
     let package = package::find(arguments.package.as_deref())?;
     match arguments.command.as_str() {
         "bundle" => {
-            let formats = bundle::formats(&package)?;
+            let formats = bundle::formats_made(&package)?;
             module_info::check_snapshots(&package)?;
             let mut library = cargo::build_library(&package, &arguments.build)?;
             let mut module = None;
@@ -103,7 +104,7 @@ fn run() -> Result<(), Error> {
         "validate-au" => au::validate(&package)?,
         "aax" => aax::build(&package, &arguments.build, arguments.aax_sdk.as_deref())?,
         "validate" => {
-            for format in bundle::formats(&package)? {
+            for format in bundle::formats_made(&package)? {
                 let path = bundle::path(&package, format);
                 if !path.exists() {
                     return Err(ValidationError::BundleNotBuilt.into());
@@ -159,14 +160,19 @@ const BUILD_NOTHING: [&str; 4] = ["validate", "validate-au", "validate-aax", "do
 /// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. `None` for
 /// `--help` or `-h`, which asks for the usage. A command not known, any argument not known, `--aax-sdk` for a command
 /// other than `aax` and `doctor`, `--aax-validator` for one other than `validate-aax`, or a build's flag for a command that builds
-/// nothing, is refused, not ignored: `--relase` would build for debug. The command is checked before the package is
-/// looked for, so that its error is the usage.
-fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
+/// nothing, is refused, not ignored: `--relase` would build for debug. So is one that is no Unicode, but for a path. The
+/// command is checked before the package is looked for, so that its error is the usage.
+fn parse(arguments: Vec<OsString>) -> Result<Option<Arguments>, Error> {
+    let text = |argument: Option<OsString>| {
+        argument
+            .and_then(|argument| argument.into_string().ok())
+            .ok_or(Error::Arguments)
+    };
     let mut rest = arguments.into_iter().peekable();
     if rest.peek().is_some_and(|first| first == "plugframe") {
         rest.next();
     }
-    let command = rest.next().ok_or(Error::Arguments)?;
+    let command = text(rest.next())?;
     if command == "--help" || command == "-h" {
         return Ok(None);
     }
@@ -181,14 +187,12 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
         aax_validator: None,
     };
     while let Some(argument) = rest.next() {
-        match argument.as_str() {
+        match text(Some(argument))?.as_str() {
             "--release" => parsed.build.release = true,
             "--locked" => parsed.build.locked = true,
             "--hot-reload" => parsed.build.hot_reload = true,
-            "-F" | "--features" => {
-                parsed.build.features = Some(rest.next().ok_or(Error::Arguments)?)
-            }
-            "-p" | "--package" => parsed.package = Some(rest.next().ok_or(Error::Arguments)?),
+            "-F" | "--features" => parsed.build.features = Some(text(rest.next())?),
+            "-p" | "--package" => parsed.package = Some(text(rest.next())?),
             "--aax-sdk" => {
                 parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(Error::Arguments)?))
             }
@@ -220,12 +224,7 @@ mod tests {
     use super::*;
 
     fn parsed(arguments: &[&str]) -> Result<Option<Arguments>, Error> {
-        parse(
-            arguments
-                .iter()
-                .map(|&argument| argument.to_owned())
-                .collect(),
-        )
+        parse(arguments.iter().map(OsString::from).collect())
     }
 
     #[test]
@@ -298,6 +297,22 @@ mod tests {
             parsed(&["bundle", "--aax-sdk", "sdk"]),
             Err(Error::Arguments)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_argument_that_is_no_unicode_is_a_path_or_refused() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let named = |flag: &str| {
+            let name = OsString::from_vec(b"sdk\xff".to_vec());
+            parse(vec!["doctor".into(), flag.into(), name.clone()]).map(|parsed| (parsed, name))
+        };
+        let Ok((Some(doctor), name)) = named("--aax-sdk") else {
+            panic!("the SDK's folder is a path");
+        };
+        assert_eq!(doctor.aax_sdk, Some(PathBuf::from(name)));
+        assert!(matches!(named("-p"), Err(Error::Arguments)));
     }
 
     #[cfg(not(target_os = "linux"))]

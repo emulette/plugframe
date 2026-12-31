@@ -4,7 +4,7 @@
 //! command around it, which takes the bundle's path as its one argument and fails where the plugin does not pass.
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::aax;
@@ -32,7 +32,7 @@ pub(crate) fn validate(
     if !bundle.exists() {
         return Err(AaxError::NotBuilt.into());
     }
-    hot_reload::refuse_shell(&binary(package, &bundle))?;
+    hot_reload::refuse_shell(&aax::binary(package, &bundle))?;
     run(program, &bundle).map_err(Error::from)
 }
 
@@ -40,20 +40,10 @@ fn run(program: &OsStr, bundle: &Path) -> Result<(), AaxError> {
     command::run(Command::new(program).arg(bundle)).map_err(AaxError::Validator)
 }
 
-/// The binary of the package's AAX bundle `bundle`.
-fn binary(package: &Package, bundle: &Path) -> PathBuf {
-    #[cfg(target_os = "macos")]
-    return crate::bundle::binary(package, bundle);
-    #[cfg(windows)]
-    bundle
-        .join("Contents")
-        .join("x64")
-        .join(format!("{}.aaxplugin", package.bundle_name))
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
     use super::*;
     use crate::errors::ValidationError;
@@ -108,7 +98,7 @@ mod tests {
             Err(Error::Aax(AaxError::NotBuilt))
         ));
 
-        let binary = binary(&package, &aax::path(&package));
+        let binary = aax::binary(&package, &aax::path(&package));
         fs::create_dir_all(binary.parent().expect("the binary is in the bundle")).expect(WRITABLE);
         fs::write(&binary, "a plugin").expect(WRITABLE);
         assert!(run(&package, Some(&passes), None).is_ok());

@@ -7,6 +7,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `cargo plugframe` refuses a value of the wrong type in `[package.metadata.plugframe]`, as `formats = "clap"`, which it ignored before: write a text in quotes and a list as `["clap"]`.
+- `cargo plugframe bundle` and `validate` refuse an empty `formats`, where they did nothing and reported success: name a format, or leave the key out for both.
+
 ### Fixed
 
 - AAX: Compare in Pro Tools no longer lights on a new insert after the user saved another default, where Pro Tools compared it with the default before.
@@ -51,6 +56,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: a key held as the editor loses the keyboard is let go, for egui and in `Frame::raw_keys`, where it stayed down.
 - plugframe-ui: a `LevelMeter` whose range has an end that is not finite shows no level, where it was drawn anew without end.
 - plugframe-ui: a zoom outside 1/40 to 40, as a damaged state may give, is ignored, where the editor opened at a size without bounds or of almost nothing.
+- `cargo plugframe aax` on macOS refuses a target folder whose path has a character the AAX SDK's build breaks on, as `&` or `(`, where the build failed and could write a stray file beside the folder.
+- `cargo plugframe bundle --hot-reload` builds the shell with the workspace's cargo configuration, wherever it is run from.
+- `cargo plugframe` no longer panics on an argument that is no Unicode, and takes such a path for `--aax-sdk` and `--aax-validator`.
 
 ## [0.4.1] - 2026-12-29
 

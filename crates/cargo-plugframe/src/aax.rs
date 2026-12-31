@@ -388,6 +388,19 @@ fn check_name(name: &str) -> Result<(), ManifestError> {
     Ok(())
 }
 
+/// An error for a target folder in whose path a character is that the AAX build on macOS breaks on. The SDK's command that
+/// writes the `PkgInfo` has the path unquoted, by which one at `R&D` would write the file `R` beside that folder; the
+/// characters the shell does not mind stop CMake or the Makefiles it writes, as builds in such folders showed.
+fn check_folder(folder: &Path) -> Result<(), AaxError> {
+    let broken = [
+        '&', '\'', '(', ')', '$', '`', ';', '|', '<', '>', '"', '#', '%', '\\',
+    ];
+    if folder.to_string_lossy().contains(broken) {
+        return Err(AaxError::FolderUnfit(folder.to_path_buf()));
+    }
+    Ok(())
+}
+
 /// Builds the static library and the bundle, against the SDK in `sdk`, or the one `AAX_SDK_DIR` names.
 pub(crate) fn build(
     package: &Package,
@@ -399,6 +412,7 @@ pub(crate) fn build(
     package.check_cmake_name()?;
     if cfg!(target_os = "macos") {
         check_name(&package.bundle_name)?;
+        check_folder(&package.target_directory)?;
     }
     let aax = package.aax.as_ref().ok_or(ManifestError::NoAax)?;
     let category =
@@ -555,7 +569,7 @@ pub(crate) fn build(
 }
 
 /// The binary of `bundle`, the package's AAX bundle, which Pro Tools loads of it.
-fn binary(package: &Package, bundle: &Path) -> PathBuf {
+pub(crate) fn binary(package: &Package, bundle: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     return bundle::binary(package, bundle);
     #[cfg(not(target_os = "macos"))]
@@ -688,6 +702,22 @@ mod tests {
             );
         }
         assert_eq!(check_name("#1 M@ster {x}, [Pro] + 2!"), Ok(()));
+    }
+
+    #[test]
+    fn a_target_folder_the_build_breaks_on_is_refused() {
+        for folder in [
+            "R&D", "it's", "a (1", "1) a", "Ca$h", "a`b", "a;b", "a|b", "a<b", "a>b", "a\"b",
+            "a#b", "100%", "a\\b",
+        ] {
+            let folder = Path::new("/plugins").join(folder).join("target");
+            assert!(
+                matches!(check_folder(&folder), Err(AaxError::FolderUnfit(refused)) if refused == folder),
+                "{}",
+                folder.display()
+            );
+        }
+        assert!(check_folder(Path::new("/My @plugins, [x] {y} ~*!/é/target")).is_ok());
     }
 
     /// A layout's ids, the AudioSuite plugin's where `audiosuite` is given.

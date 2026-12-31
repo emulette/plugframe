@@ -42,6 +42,16 @@ pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, ManifestError> {
         .collect()
 }
 
+/// The formats of the manifest's that `bundle` and `validate` have to work on: an error where `formats` names none, as
+/// it may for a package that makes an AU or an AAX plugin alone.
+pub(crate) fn formats_made(package: &Package) -> Result<Vec<Format>, ManifestError> {
+    let formats = formats(package)?;
+    if formats.is_empty() {
+        return Err(ManifestError::NoFormats);
+    }
+    Ok(formats)
+}
+
 /// How the name of a folder an output is built in starts.
 const STAGING: &str = ".plugframe-";
 /// The file that says of such a folder that what it holds is of no more use. Without it, the folder may be of another
@@ -542,6 +552,18 @@ fn info_plist(package: &Package, format: Format) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manifest_that_names_no_format_leaves_nothing_to_bundle_or_validate() {
+        let mut package = crate::package::tests::package(None, None);
+        assert_eq!(formats_made(&package).map(|formats| formats.len()), Ok(2));
+        package.formats = Some(Vec::new());
+        assert!(formats(&package).is_ok_and(|formats| formats.is_empty()));
+        assert!(matches!(
+            formats_made(&package),
+            Err(ManifestError::NoFormats)
+        ));
+    }
 
     #[test]
     fn a_failed_bundle_build_keeps_the_previous_bundle() {

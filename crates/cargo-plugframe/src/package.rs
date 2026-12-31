@@ -418,6 +418,40 @@ fn line(value: &Value, key: &'static str) -> Result<Option<String>, ManifestErro
         })
 }
 
+/// The text `value`, the manifest's `[package.metadata.plugframe]` key `field`: `None` where it has none; an error for a
+/// value that is no text.
+fn text(value: &Value, field: &str) -> Result<Option<String>, ManifestError> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text.clone())),
+        _ => Err(ManifestError::NotText {
+            field: field.to_owned(),
+            value: value.clone(),
+        }),
+    }
+}
+
+/// The texts `value`, the manifest's `[package.metadata.plugframe]` key `field`: `None` where it has none; an error for a
+/// value that is no list of texts.
+fn texts(value: &Value, field: &str) -> Result<Option<Vec<String>>, ManifestError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_array()
+        .and_then(|texts| {
+            texts
+                .iter()
+                .map(|text| text.as_str().map(str::to_owned))
+                .collect()
+        })
+        .map(Some)
+        .ok_or_else(|| ManifestError::NotTexts {
+            field: field.to_owned(),
+            value: value.clone(),
+        })
+}
+
 /// The workspace's plugin package named `name`, or its one plugin package.
 pub(crate) fn find(name: Option<&str>) -> Result<Package, Error> {
     let output = Command::new(cargo::program())
@@ -434,15 +468,16 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, Error> {
 
 /// The plugin package named `name` in `metadata`, as `cargo metadata` gives it, or its one plugin package.
 fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
-    let text = |value: &Value| value.as_str().map(str::to_owned);
-    let workspace_root = text(&metadata["workspace_root"]).ok_or(MetadataError::OtherFormat)?;
-    let target_directory = text(&metadata["target_directory"]).ok_or(MetadataError::OtherFormat)?;
+    let given = |value: &Value| value.as_str().map(str::to_owned);
+    let workspace_root = given(&metadata["workspace_root"]).ok_or(MetadataError::OtherFormat)?;
+    let target_directory =
+        given(&metadata["target_directory"]).ok_or(MetadataError::OtherFormat)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or(MetadataError::OtherFormat)?;
     let mut found = Vec::new();
     for package in packages {
-        let Some(package_name) = text(&package["name"]) else {
+        let Some(package_name) = given(&package["name"]) else {
             continue;
         };
         if name.is_some_and(|name| name != package_name) {
@@ -455,34 +490,31 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                     .as_array()?
                     .iter()
                     .any(|kind| kind == "cdylib");
-                cdylib.then(|| text(&target["name"]))?
+                cdylib.then(|| given(&target["name"]))?
             })
         });
-        let (Some(library), Some(bundle_name), Some(bundle_id), Some(version)) = (
-            library,
-            text(&plugframe["name"]),
-            text(&plugframe["bundle-id"]),
-            text(&package["version"]),
+        let Some(library) = library else {
+            continue;
+        };
+        let (Some(bundle_name), Some(bundle_id), Some(version)) = (
+            text(&plugframe["name"], "name")?,
+            text(&plugframe["bundle-id"], "bundle-id")?,
+            given(&package["version"]),
         ) else {
             continue;
         };
         let kind = Kind::from_manifest(&plugframe["kind"])?;
-        let directory = text(&package["manifest_path"])
+        let directory = given(&package["manifest_path"])
             .map(PathBuf::from)
             .and_then(|manifest| manifest.parent().map(PathBuf::from))
             .unwrap_or_default();
-        let names = |value: &Value| -> Option<Vec<String>> {
-            value
-                .as_array()
-                .map(|names| names.iter().filter_map(text).collect())
-        };
         let au = &plugframe["au"];
         let au_kind = AuKind::from_manifest(&au["kind"], kind)?;
         let au_icon = icon(&au["icon"], &directory)?;
         let au = match (
-            text(&au["subtype"]),
-            text(&au["manufacturer"]),
-            text(&au["vendor"]),
+            text(&au["subtype"], "au.subtype")?,
+            text(&au["manufacturer"], "au.manufacturer")?,
+            text(&au["vendor"], "au.vendor")?,
         ) {
             (Some(subtype), Some(manufacturer), Some(vendor)) => Some(Au {
                 kind: au_kind,
@@ -490,32 +522,35 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                 manufacturer,
                 vendor,
                 // Cargo has the description optional; the AU's names the plugin without one.
-                description: text(&package["description"]).unwrap_or_else(|| bundle_name.clone()),
+                description: given(&package["description"]).unwrap_or_else(|| bundle_name.clone()),
                 replaces: AuReplaced::from_manifest(&au["replaces"])?,
                 icon: au_icon,
             }),
             _ => None,
         };
         let aax = &plugframe["aax"];
-        let field = |name: &str| text(&aax[name]);
+        let field = |name: &str| text(&aax[name], &format!("aax.{name}"));
         let aax = match (
-            field("manufacturer"),
-            field("product"),
-            field("vendor"),
-            field("category"),
+            field("manufacturer")?,
+            field("product")?,
+            field("vendor")?,
+            field("category")?,
         ) {
             (Some(manufacturer), Some(product), Some(vendor), Some(category)) => {
-                let effect_id = field("effect-id").unwrap_or_else(|| bundle_id.clone());
+                let effect_id = field("effect-id")?.unwrap_or_else(|| bundle_id.clone());
                 Some(Aax {
                     layouts: aax["layouts"]
                         .as_object()
                         .into_iter()
                         .flatten()
                         .map(|(name, ids)| {
+                            let id = |kind: &str| {
+                                text(&ids[kind], &format!("aax.layouts.\"{name}\".{kind}"))
+                            };
                             Ok(AaxLayout {
                                 name: name.clone(),
-                                insert: text(&ids["insert"]),
-                                audiosuite: text(&ids["audiosuite"]),
+                                insert: id("insert")?,
+                                audiosuite: id("audiosuite")?,
                                 replaces: AaxReplaced::from_manifest(
                                     &ids["replaces"],
                                     name,
@@ -531,16 +566,16 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                         .into_iter()
                         .filter(|key| !aax[*key].is_null())
                         .collect(),
-                    analysis: field("analysis"),
+                    analysis: field("analysis")?,
                     analysis_required: flag(&aax["analysis-required"], "analysis-required")?
                         .unwrap_or_default(),
                     analysis_renders: !aax["analysis-renders"].is_null(),
                     vendor,
                     category,
-                    analysis_effect_id: field("analysis-effect-id")
+                    analysis_effect_id: field("analysis-effect-id")?
                         .unwrap_or_else(|| format!("{effect_id}.analysis")),
                     effect_id,
-                    short_names: names(&aax["short-names"]).unwrap_or_default(),
+                    short_names: texts(&aax["short-names"], "aax.short-names")?.unwrap_or_default(),
                     multi_mono: flag(&aax["multi-mono"], "multi-mono")?,
                     group_pages: flag(&aax["group-pages"], "group-pages")?.unwrap_or_default(),
                     disable_handles: flag(&aax["disable-handles"], "disable-handles")?
@@ -561,9 +596,9 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
             kind,
             workspace_root: PathBuf::from(&workspace_root),
             target_directory: PathBuf::from(&target_directory),
-            formats: names(&plugframe["formats"]),
-            copyright: text(&plugframe["copyright"]),
-            resources: names(&plugframe["resources"])
+            formats: texts(&plugframe["formats"], "formats")?,
+            copyright: text(&plugframe["copyright"], "copyright")?,
+            resources: texts(&plugframe["resources"], "resources")?
                 .unwrap_or_default()
                 .iter()
                 .map(|resource| directory.join(resource))
@@ -852,6 +887,63 @@ pub(crate) mod tests {
                     Err(Error::Manifest(ManifestError::Name(refused))) if refused == name
                 ),
                 "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_of_another_type_than_the_key_s_is_refused_by_the_key() {
+        let read_with = |table: &str, key: &str, value: Value| {
+            let mut metadata = metadata("Plugin", None);
+            let plugframe = &mut metadata["packages"][0]["metadata"]["plugframe"];
+            plugframe["aax"] = serde_json::json!({
+                "manufacturer": "Exmp", "product": "Plug", "vendor": "Example", "category": "effect",
+                "layouts": { "stereo": { "insert": "Plg2" } },
+            });
+            let table = plugframe.pointer_mut(table).expect("the manifest has it");
+            table[key] = value;
+            read(&metadata, None)
+        };
+        for (table, key, field) in [
+            ("", "name", "name"),
+            ("", "bundle-id", "bundle-id"),
+            ("", "copyright", "copyright"),
+            ("/au", "subtype", "au.subtype"),
+            ("/au", "vendor", "au.vendor"),
+            ("/aax", "product", "aax.product"),
+            ("/aax", "effect-id", "aax.effect-id"),
+            ("/aax", "analysis", "aax.analysis"),
+            (
+                "/aax/layouts/stereo",
+                "audiosuite",
+                "aax.layouts.\"stereo\".audiosuite",
+            ),
+        ] {
+            assert!(
+                matches!(
+                    read_with(table, key, Value::from(1234)),
+                    Err(Error::Manifest(ManifestError::NotText { field: refused, .. })) if refused == field
+                ),
+                "{field}"
+            );
+        }
+        for (table, key, field) in [
+            ("", "formats", "formats"),
+            ("", "resources", "resources"),
+            ("/aax", "short-names", "aax.short-names"),
+        ] {
+            for value in [Value::from("clap"), serde_json::json!(["clap", 1])] {
+                assert!(
+                    matches!(
+                        read_with(table, key, value),
+                        Err(Error::Manifest(ManifestError::NotTexts { field: refused, .. })) if refused == field
+                    ),
+                    "{field}"
+                );
+            }
+            assert!(
+                read_with(table, key, serde_json::json!(["clap"])).is_ok(),
+                "{field}"
             );
         }
     }

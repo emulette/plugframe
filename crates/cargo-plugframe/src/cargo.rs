@@ -161,13 +161,23 @@ fn built(
     artifact(&mut command, &package.library, name)
 }
 
-/// Builds the hot reload shell whose manifest is `manifest`, into `target_directory`; returns its dynamic library,
-/// `library` its name.
+/// Builds the hot reload shell whose manifest is `manifest`, into `target_directory`, with the configuration cargo finds
+/// from `workspace_root`, as the library it loads is built; returns its dynamic library, `library` its name.
 pub(crate) fn build_shell(
+    workspace_root: &Path,
     manifest: &Path,
     target_directory: &Path,
     library: &str,
 ) -> Result<PathBuf, BuildError> {
+    artifact(
+        &mut shell_build(workspace_root, manifest, target_directory),
+        library,
+        &format!("{DLL_PREFIX}{library}{DLL_SUFFIX}"),
+    )
+}
+
+/// The command `build_shell` runs.
+fn shell_build(workspace_root: &Path, manifest: &Path, target_directory: &Path) -> Command {
     let mut command = Command::new(program());
     command.env_remove(BUNDLE);
     command
@@ -175,12 +185,9 @@ pub(crate) fn build_shell(
         .arg("--manifest-path")
         .arg(manifest)
         .arg("--target-dir")
-        .arg(target_directory);
-    artifact(
-        &mut command,
-        library,
-        &format!("{DLL_PREFIX}{library}{DLL_SUFFIX}"),
-    )
+        .arg(target_directory)
+        .current_dir(workspace_root);
+    command
 }
 
 /// Runs the build `command`, which writes cargo's messages as JSON, its diagnostics going to the terminal as they
@@ -342,7 +349,10 @@ pub(crate) fn toml_string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::glue::tests::write_package;
 
     const FLAGS: [&str; 2] = ["--remap-path-prefix=/h=cargo", "--remap-path-prefix=/w=."];
 
@@ -403,6 +413,45 @@ mod tests {
             member_features("plugin", "au, extra,plugframe/serde"),
             "plugin/au,plugin/extra,plugframe/serde"
         );
+    }
+
+    #[test]
+    fn a_shell_is_built_with_the_workspace_s_configuration() {
+        let workspace = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let shell = workspace.path().join("shell");
+        write_package(
+            &shell,
+            "[package]\nname = \"shell\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+             [lib]\ncrate-type = [\"cdylib\"]\n\n[workspace]\n",
+        );
+        let configuration = workspace.path().join(".cargo");
+        fs::create_dir(&configuration)
+            .and_then(|()| {
+                fs::write(
+                    configuration.join("config.toml"),
+                    "[env]\nPLUGFRAME_TEST_WORKSPACE = \"1\"\n",
+                )
+            })
+            .and_then(|()| {
+                fs::write(
+                    shell.join("src/lib.rs"),
+                    "const _: &str = env!(\"PLUGFRAME_TEST_WORKSPACE\");\n",
+                )
+            })
+            .expect("the test's temporary folder can be written");
+        let mut command = shell_build(
+            workspace.path(),
+            &shell.join("Cargo.toml"),
+            &workspace.path().join("target"),
+        );
+        // Without the flags the tests are built with, as a sanitizer's, with which the shell does not build.
+        command.env("CARGO_ENCODED_RUSTFLAGS", "");
+        let built = artifact(
+            &mut command,
+            "shell",
+            &format!("{DLL_PREFIX}shell{DLL_SUFFIX}"),
+        );
+        assert!(built.is_ok_and(|library| library.exists()));
     }
 
     #[test]

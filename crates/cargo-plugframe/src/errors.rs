@@ -232,6 +232,18 @@ pub(crate) enum ManifestError {
         value: Value,
     },
     Format(String),
+    /// `formats` names none, where a command has to work on them.
+    NoFormats,
+    /// The value of the key `field`, which is a text.
+    NotText {
+        field: String,
+        value: Value,
+    },
+    /// The value of the key `field`, which is a list of texts.
+    NotTexts {
+        field: String,
+        value: Value,
+    },
     /// The package's version, past what an AU's and an AAX plugin's holds.
     Version(String),
     CodeNotFourCharacters {
@@ -323,6 +335,17 @@ impl fmt::Display for ManifestError {
             Self::Format(name) => write!(
                 f,
                 "[package.metadata.plugframe] formats names a format other than vst3 and clap: {name:?}"
+            ),
+            Self::NoFormats => f.write_str(
+                "[package.metadata.plugframe] formats names no format: name vst3, clap or both, or leave the key out for both",
+            ),
+            Self::NotText { field, value } => write!(
+                f,
+                "a value in [package.metadata.plugframe] is no text, which is quoted: {field} = {value}"
+            ),
+            Self::NotTexts { field, value } => write!(
+                f,
+                "a value in [package.metadata.plugframe] is no list of texts, as [\"<text>\"]: {field} = {value}"
             ),
             Self::Version(version) => write!(
                 f,
@@ -981,6 +1004,8 @@ pub(crate) enum AaxError {
     NoSdk,
     /// The folder named, which does not hold the SDK.
     NotSdk(PathBuf),
+    /// The target folder, whose path the build on macOS breaks on.
+    FolderUnfit(PathBuf),
     CMake(StepError),
     /// The property list's text of the version and the copyright could not be written.
     #[cfg(target_os = "macos")]
@@ -1023,6 +1048,11 @@ impl fmt::Display for AaxError {
             }
             Self::NoSdk => f.write_str(NO_SDK),
             Self::NotSdk(folder) => write!(f, "{NO_SDK}: {}", folder.display()),
+            Self::FolderUnfit(folder) => write!(
+                f,
+                "the target folder's path has a character the AAX build on macOS breaks on: move the project, or name a folder in CARGO_TARGET_DIR, to a path without & ' ( ) $ ` ; | < > \" # % or \\: {}",
+                folder.display()
+            ),
             Self::CMake(error) => write!(f, "CMake did not build the AAX plugin: {error}"),
             #[cfg(target_os = "macos")]
             Self::InformationNotSet(error) => write!(
@@ -1075,7 +1105,7 @@ impl StdError for AaxError {
             Self::NoValidator | Self::NotBuilt => None,
             #[cfg(target_os = "macos")]
             Self::Vtool(_) | Self::NoMinimum(_) => None,
-            Self::OnLinux | Self::NoSdk | Self::NotSdk(_) => None,
+            Self::OnLinux | Self::NoSdk | Self::NotSdk(_) | Self::FolderUnfit(_) => None,
         }
     }
 }

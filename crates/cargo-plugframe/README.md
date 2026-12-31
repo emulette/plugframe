@@ -53,7 +53,7 @@ What the bundles hold of the build:
   its vendor and the classes it takes the place of, and beside it the pictures of `vst3.snapshots`. For it, `bundle`
   runs the plugin's code on the machine that builds: it opens the library cargo built and asks its VST3 factory, making
   no instance of the plugin. Where the library does not open there, as one built for another processor, or its
-  `plugframe-vst3` is older than 0.4.1, the bundle is made without the file and the pictures, as a note says, and hosts
+  `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
   load the plugin to know it. A hot reload shell has none either, as its library changes.
 
 `bundle` and `au` write each bundle beside the old one and replace it only after the files are ready and, on macOS,
@@ -85,7 +85,7 @@ A `.vstpreset` says what the preset says of itself, its creator, its description
 the first style of several. An `.aupreset` has the name alone. For the presets' states, `presets` runs the plugin's code
 on the machine that builds: it opens the library cargo built, and there makes an instance of the plugin for each preset
 and applies it. A plugin without factory presets, one that refuses one of its own, two presets whose files would have
-one name, and a library that does not open there or whose `plugframe-vst3` or `plugframe-glue` is older than 0.4.1 are
+one name, and a library that does not open there or whose `plugframe-vst3` or `plugframe-glue` is older than 0.4.0 are
 errors.
 
 ## Hot reload
@@ -129,9 +129,9 @@ In `[package.metadata.plugframe]`:
 
 | Key | |
 |---|---|
-| `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier. `au` and `aax` refuse a name with `;`, `${...}` or `@...@`, which CMake reads as something else, and on macOS `aax` refuses one with `&`, `'`, `(`, `)`, `$` or a backtick, on which the AAX SDK's build breaks |
+| `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier. `au` and `aax` refuse a name with `;`, `${...}` or `@...@`, which CMake reads as something else, and on macOS `aax` refuses one with `&`, `'`, `(`, `)`, `$` or a backtick, on which the AAX SDK's build breaks, and a target folder with one of those or ``; \| < > " # % \`` in its path |
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit, unless `au.kind` gives another |
-| `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
+| `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default. `bundle` and `validate` refuse an empty list, which a package may have that makes an AU or an AAX plugin alone |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
 | `resources` | Files every bundle but the Windows and Linux CLAP files, which are one file each, carries, such as third-party notices |
 

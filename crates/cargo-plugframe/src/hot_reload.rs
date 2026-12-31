@@ -78,6 +78,7 @@ pub(crate) fn build_shell(
         error,
     })?;
     let shell = cargo::build_shell(
+        &package.workspace_root,
         &folder.join("Cargo.toml"),
         &package.target_directory,
         &shell_library,
