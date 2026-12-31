@@ -27,7 +27,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 /// Long past what the editor takes, for a machine under load.
-const DEADLINE: Duration = Duration::from_secs(5);
+pub const DEADLINE: Duration = Duration::from_secs(5);
 
 /// How long the editor may go without asking for the main thread before the test looks again.
 const LOOK: Duration = Duration::from_millis(100);
@@ -78,6 +78,45 @@ impl HostEdits for Edits {
             *asked.0.lock().expect("no thread panicked") = true;
             asked.1.notify_all();
         }))
+    }
+}
+
+/// Has the display take input as from its own pointer and keys.
+fn fake(connection: &RustConnection, root: Window, kind: u8, detail: u8, at: (i16, i16)) {
+    connection
+        .xtest_fake_input(kind, detail, x11rb::CURRENT_TIME, root, at.0, at.1, 0)
+        .expect("the display answers")
+        .check()
+        .expect("the display lets a test work it");
+}
+
+/// The user on a thread of their own, in `Host::user_who_closes`.
+pub struct User<'a> {
+    connection: &'a RustConnection,
+    root: Window,
+}
+
+impl User<'_> {
+    /// Strikes `key` with `held` held, `window` having the keys.
+    pub fn strike_in(&self, window: Window, held: u8, key: u8) {
+        self.connection
+            .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)
+            .expect("the display answers")
+            .check()
+            .expect("the window is shown");
+        for (kind, key) in [
+            (KEY_PRESS_EVENT, held),
+            (KEY_PRESS_EVENT, key),
+            (KEY_RELEASE_EVENT, key),
+            (KEY_RELEASE_EVENT, held),
+        ] {
+            fake(self.connection, self.root, kind, key, (0, 0));
+        }
+    }
+
+    /// Lets the pointer's button go.
+    pub fn let_go(&self) {
+        fake(self.connection, self.root, BUTTON_RELEASE_EVENT, 1, (0, 0));
     }
 }
 
@@ -180,6 +219,28 @@ impl Host {
                 .expect("no thread panicked");
             *asked = false;
         }
+    }
+
+    /// Stays away from the editor, as a host held up does, until all that came to it before waits for this thread. What
+    /// comes asks for the thread once until it is taken, and the editor's timer each time: of two askings, one is the
+    /// timer's, behind the rest.
+    pub fn keep_waiting(&self) {
+        let (asked, changed) = &*self.edits.asked;
+        *asked.lock().expect("no thread panicked") = false;
+        for _ in 0..2 {
+            let asked = asked.lock().expect("no thread panicked");
+            let (mut asked, waited) = changed
+                .wait_timeout_while(asked, DEADLINE, |asked| !*asked)
+                .expect("no thread panicked");
+            assert!(!waited.timed_out(), "the editor's timer stands still");
+            *asked = false;
+        }
+    }
+
+    /// Has the editor take what came to it so far.
+    pub fn catch_up(&self, open: &dyn OpenEditor) {
+        self.keep_waiting();
+        open.take_events();
     }
 
     pub fn edits(&self) -> Vec<HostEdit> {
@@ -293,9 +354,13 @@ impl Host {
         self.fake(KEY_RELEASE_EVENT, held, (0, 0));
     }
 
-    /// Another thread, as a user who closes the window titled `title` with the Enter key once it shows, while the
-    /// editor holds this one.
-    pub fn user_who_closes(&self, title: &'static str) -> thread::JoinHandle<()> {
+    /// Another thread, as a user who does `first` once the window titled `title` shows, and closes it with the Enter key,
+    /// while the editor holds this one. It ends with what `first` gave.
+    pub fn user_who_closes<T: Send + 'static>(
+        &self,
+        title: &'static str,
+        first: impl FnOnce(&User) -> T + Send + 'static,
+    ) -> thread::JoinHandle<T> {
         const ENTER: u8 = 36;
         let root = self.root;
         thread::spawn(move || {
@@ -328,13 +393,15 @@ impl Host {
             while !is_shown() {
                 connection.wait_for_event().expect("the display answers");
             }
+            let given = first(&User {
+                connection: &connection,
+                root,
+            });
+            assert!(is_shown(), "the window stays until the user closes it");
             for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
-                connection
-                    .xtest_fake_input(kind, ENTER, x11rb::CURRENT_TIME, root, 0, 0, 0)
-                    .expect("the display answers")
-                    .check()
-                    .expect("the display lets a test work it");
+                fake(&connection, root, kind, ENTER, (0, 0));
             }
+            given
         })
     }
 
@@ -466,11 +533,7 @@ impl Host {
     }
 
     fn fake(&self, kind: u8, detail: u8, at: (i16, i16)) {
-        self.connection
-            .xtest_fake_input(kind, detail, x11rb::CURRENT_TIME, self.root, at.0, at.1, 0)
-            .expect("the display answers")
-            .check()
-            .expect("the display lets a test work it");
+        fake(&self.connection, self.root, kind, detail, at);
     }
 
     /// The keys that reached the host's window since this was last asked, as their X11 keycodes, those pressed alone.

@@ -450,7 +450,7 @@ pub(crate) struct Composer {
     input: Rc<RefCell<RawInput>>,
     /// The input method, from the first field typed in on.
     line: RefCell<Line>,
-    /// A field was typed in as of the last frame.
+    /// A field was typed in as of the last frame, for which an input method was reached for.
     typed_in: Cell<bool>,
     composition: RefCell<Composition>,
     /// The call that has the input method drop a composition: what it says before the answer is of that one.
@@ -488,10 +488,18 @@ impl Composer {
     }
 
     /// Reaches for an input method, anew where the last reaching found none: calling one may have the desktop start it.
-    fn connect(&self) {
+    /// Whether it did, or has one: not while the window is yet to take back what the last one had.
+    fn connect(&self) -> bool {
         let mut line = self.line.borrow_mut();
         if line.is_open() {
-            return;
+            return true;
+        }
+        // `Gone` is on its way over this line, and over one replaced it is not heard.
+        if self.told.get()
+            || self.dropping.get().is_some()
+            || !self.queue.borrow().waiting.is_empty()
+        {
+            return false;
         }
         line.hang_up();
         *line = Line::default();
@@ -509,6 +517,7 @@ impl Composer {
         if let Err(error) = listening {
             log::warn!("{}", NoInputMethod(error));
         }
+        true
     }
 
     /// Gives `events` to egui, and has the window draw them.
@@ -581,7 +590,11 @@ impl Composer {
                 let key = self.queue.borrow_mut().gave_back(keycode, released);
                 return key.into_iter().collect();
             }
-            Said::Gone => return self.go_without(),
+            Said::Gone => {
+                // A field typed in meanwhile reaches for another one as it is drawn again.
+                self.window.request_redraw();
+                return self.go_without();
+            }
         }
         Vec::new()
     }
@@ -624,9 +637,8 @@ impl Composer {
             }
         }
         let typed_in = ime.is_some();
-        if !self.typed_in.replace(typed_in) && typed_in {
-            self.connect();
-        }
+        let reached = typed_in && (self.typed_in.get() || self.connect());
+        self.typed_in.set(reached);
         if typed_in != self.told.get() {
             let call = if typed_in {
                 Call::FocusIn

@@ -9,11 +9,18 @@
 //! the proportions nor the least size, so that a window widened leaves room beside the editor, and one shrunk below the
 //! least size draws it smaller, below its least zoom.
 
+use std::ops::RangeInclusive;
+
 use egui::{Vec2, vec2};
 use plugframe::ResizeLimits;
 
 /// The zoom's steps in a zoom of 1: steps of 2.5%.
 const ZOOM_STEPS: f32 = 40.0;
+
+/// The zooms an editor draws at. The least is the first step, below which an editor that scales with its size keeps the
+/// zoom it had. The most is a choice, as far above 1 as the least is below it: past what any screen shows, as an editor
+/// 400 points wide is 16,000 pixels wide at it, about the most a GPU draws to.
+const ZOOMS: RangeInclusive<f32> = 1.0 / ZOOM_STEPS..=ZOOM_STEPS;
 
 /// The base size an editor scales from, and the range of its zoom.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,9 +76,9 @@ impl Scaling {
     }
 }
 
-/// Whether `zoom` is one an editor draws at: finite and above 0.
+/// Whether `zoom` is one an editor draws at, from 1/40 to 40.
 pub(crate) fn takes_zoom(zoom: f32) -> bool {
-    zoom.is_finite() && zoom > 0.0
+    ZOOMS.contains(&zoom)
 }
 
 /// `size` within `limits`, if any, then no larger than `fit`, if known, by one factor, keeping its proportions.

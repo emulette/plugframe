@@ -39,6 +39,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `testing::measured_latency` no longer takes a delay that leaves only a few frames to compare for the best match, as it did for a filtered impulse.
 - `TestHost::render` moves the transport on between blocks as within one: a stopped transport stays where it is, and the steady position, system time, seconds and bar move too.
 - `TestHost::render` takes a block length up to `usize::MAX` without overflowing.
+- plugframe-ui: on macOS, a drag ends where a menu or a dialog took the release of the button, where the control went on following the pointer and the host's edit stayed open.
+- plugframe-ui: on macOS, ⌥⌘C, ⌥⌘X, ⌥⌘V and ⌥⌘A go to the host's menus while a field of the editor is typed in, as the same keys with ⇧⌘ do.
+- plugframe-ui: on Linux, an editor that fails as it opens no longer leaves its window's thread running, which could corrupt the host's memory.
+- plugframe-ui: on Linux, a button let go while a message or a file dialog is open ends its drag, and the host's edit with it.
+- plugframe-ui: a button released after the pointer left the window ends its drag, where the release could be lost.
+- plugframe-ui: a key held as the editor loses the keyboard is let go, for egui and in `Frame::raw_keys`, where it stayed down.
+- plugframe-ui: a `LevelMeter` whose range has an end that is not finite shows no level, where it was drawn anew without end.
+- plugframe-ui: a zoom outside 1/40 to 40, as a damaged state may give, is ignored, where the editor opened at a size without bounds or of almost nothing.
 
 ## [0.4.1] - 2026-12-29
 

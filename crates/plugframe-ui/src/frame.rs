@@ -402,8 +402,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     /// The frame, its editor zoomed by egui's zoom factor `zoom`. The test sets the same zoom on its egui context
-    /// (`set_zoom_factor`) for an update that reads it there. A zoom that is not finite or not above 0 leaves the
-    /// editor at the zoom it has, as `EguiEditor::with_zoom` does.
+    /// (`set_zoom_factor`) for an update that reads it there. A zoom not from 1/40 to 40 leaves the editor at the zoom
+    /// it has, as `EguiEditor::with_zoom` does.
     pub fn with_zoom(mut self, zoom: f32) -> Self {
         if !scaling::takes_zoom(zoom) {
             return self;
@@ -496,8 +496,9 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The keys the window took since the frame before, in order, as the system gave them: each press, repeat and
     /// release, with its place on the keyboard and what it is under the layout, the keys egui reads too. An editor reads
     /// them for what egui's own events leave out, as a key's place whatever the layout, for a keyboard played as a piano,
-    /// or a key egui has no name for. A frame egui draws in two passes gives them to the first; a detached frame has none
-    /// but those `with_raw_keys` gives.
+    /// or a key egui has no name for. A key held as the window loses the keyboard is released then, as the system does not
+    /// tell the window when it is. A frame egui draws in two passes gives them to the first; a detached frame has none but
+    /// those `with_raw_keys` gives.
     pub fn raw_keys(&self) -> &[RawKey] {
         self.raw_keys
     }
@@ -522,9 +523,9 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     /// Whether the host refused the size the editor last asked for with `resize`, since the frame before: the editor
-    /// goes back to the size it had, which this frame's `size` gives on macOS and a later frame's on Windows, where the
-    /// window still has the size refused as the refusal arrives. In the frame that follows the refusal alone. An
-    /// editor's window of its own refuses no size.
+    /// goes back to the size it had, which this frame's `size` gives on macOS and Linux and a later frame's on Windows,
+    /// where the window still has the size refused as the refusal arrives. In the frame that follows the refusal alone.
+    /// An editor's window of its own refuses no size.
     pub fn resize_refused(&self) -> bool {
         self.refused
     }
@@ -556,10 +557,10 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// `fit_size`, where it is known, and sets limits that many times its own, the least no larger than `fit_size`
     /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place, and
     /// a size it asks for with `resize` is asked for in place of the one the zoom makes; an editor with an aspect ratio
-    /// fits it by one factor, keeping it. A call of a zoom that is not finite or not above 0 is ignored, and of the
-    /// others the last in a frame counts: one at the zoom the editor has asks for nothing. The zoom and the limits stay
-    /// if the host refuses the size: an editor that undoes the zoom then sets the zoom and the limits it had back, and
-    /// asks for the size it had.
+    /// fits it by one factor, keeping it. A call of a zoom not from 1/40 to 40 is ignored, and of the others the last
+    /// in a frame counts: one at the zoom the editor has asks for nothing. The zoom and the limits stay if the host
+    /// refuses the size: an editor that undoes the zoom then sets the zoom and the limits it had back, and asks for the
+    /// size it had.
     pub fn set_zoom(&mut self, zoom: f32) {
         if !scaling::takes_zoom(zoom) {
             return;
@@ -571,7 +572,7 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// once the frame is drawn, as a menu of sizes does: within its resize limits, and shrunk to `fit_size`, where it is
     /// known, keeping its proportions; the zoom follows the size the host gives. To fit the editor to the screen, ask
     /// for the zoom it has. A size asked for with `resize` is asked for in its place; an editor that does not scale asks
-    /// for nothing, as does a zoom that is not finite or not above 0.
+    /// for nothing, as does a zoom not from 1/40 to 40.
     pub fn scale_to(&mut self, zoom: f32) {
         if !scaling::takes_zoom(zoom) {
             return;
@@ -820,10 +821,10 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// except while a widget of the editor has the keyboard focus, or in the frames that call this: then they go to
     /// egui. A field has the focus while it is typed in, a slider while it is dragged, and a widget Tab moved the focus
     /// to until it moves on. An editor asks in each frame it takes the keys in, and only while it must: the host's
-    /// shortcuts do not reach the host meanwhile. On Windows the editor's view takes the keyboard from the host's
-    /// window as the editor starts asking, and gives it back as it stops; a click in the host's window takes it back
-    /// meanwhile. A window of the editor's own, or beside it, gives egui every key, on macOS those the app's menus do
-    /// not take.
+    /// shortcuts do not reach the host meanwhile. On Windows and Linux the editor's view takes the keyboard from the
+    /// host's window as the editor starts asking, and gives it back as it stops; a click in the host's window takes it
+    /// back meanwhile. A window of the editor's own, or beside it, gives egui every key, on macOS those the app's menus
+    /// do not take.
     ///
     /// A host may keep a key before the editor's view has it: REAPER on macOS keeps Esc, which closes the plugin's
     /// window, and the space bar from a CLAP or AU editor, unless the user turns on its "Send all keyboard input to
@@ -1451,14 +1452,14 @@ mod tests {
     }
 
     #[test]
-    fn a_zoom_that_is_not_finite_or_above_0_asks_for_nothing() {
+    fn a_zoom_no_editor_draws_at_asks_for_nothing() {
         let context = context();
         let mut frame = Frame::<()>::detached(&context, vec2(400.0, 300.0)).with_scaling(
             vec2(400.0, 300.0),
             0.5,
             3.0,
         );
-        for zoom in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        for zoom in [0.0, -1.0, 1e-30, 1e30, f32::NAN, f32::INFINITY] {
             frame.set_zoom(zoom);
             frame.scale_to(zoom);
         }

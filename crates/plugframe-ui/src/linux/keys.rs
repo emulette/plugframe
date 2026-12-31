@@ -134,18 +134,23 @@ pub(super) fn symbol(types: &[KeyType], symbols: &KeySymMap, state: KeyButMask) 
     let layout = layout(symbols.group_info, state >> 13 & 0b11)?;
     let kind = types.get(usize::from(*symbols.kt_index.get(layout)?))?;
     let mask = u16::from(kind.mods_mask);
-    let level = kind
+    let entry = kind
         .map
         .iter()
-        .find(|entry| entry.active && u16::from(entry.mods_mask) == state & mask)
+        .position(|entry| entry.active && u16::from(entry.mods_mask) == state & mask);
+    let level = entry
+        .and_then(|at| kind.map.get(at))
         .map_or(0, |entry| usize::from(entry.level));
+    let preserved = entry
+        .and_then(|at| kind.preserve.get(at))
+        .map_or(0, |preserved| u16::from(preserved.mask));
     let symbol = *symbols
         .syms
         .get(layout * usize::from(symbols.width) + level)
         .filter(|&&symbol| symbol != x11rb::NO_SYMBOL)?;
-    // Caps Lock makes a capital of what a kind of key that leaves it out gives.
+    // Caps Lock makes a capital of what a kind of key that leaves it out, or preserves it, gives.
     let lock = u16::from(KeyButMask::LOCK);
-    let capital = (state & lock != 0 && mask & lock == 0)
+    let capital = (state & lock != 0 && mask & !preserved & lock == 0)
         .then(|| capital(symbol))
         .flatten();
     Some(capital.unwrap_or(symbol))
@@ -200,7 +205,7 @@ pub(super) fn typed(symbol: u32) -> Key {
 
 #[cfg(test)]
 mod tests {
-    use x11rb::protocol::xkb::KTMapEntry;
+    use x11rb::protocol::xkb::{KTMapEntry, ModDef};
     use x11rb::protocol::xproto::ModMask;
 
     use super::*;
@@ -289,6 +294,31 @@ mod tests {
             ..symbols(wraps)
         };
         assert_eq!(symbol(&types, &none, state(SHIFT, 0)), None);
+        // A kind that has a level for Caps Lock, but with AltGr leaves it to make the capital.
+        let preserves = |mask| ModDef {
+            mask,
+            ..ModDef::default()
+        };
+        let types = [KeyType {
+            has_preserve: true,
+            preserve: [ModMask::default(), ModMask::default(), LOCK]
+                .map(preserves)
+                .into(),
+            ..kind(LOCK | ALT_GR, &[(LOCK, 1), (ALT_GR, 2), (LOCK | ALT_GR, 2)])
+        }];
+        let letter = KeySymMap {
+            kt_index: [0; 4],
+            group_info: 1,
+            width: 3,
+            syms: vec![0x61, 0x41, 0xe6],
+        };
+        for (held, expected) in [(LOCK, 0x41), (ALT_GR, 0xe6), (LOCK | ALT_GR, 0xc6)] {
+            assert_eq!(
+                symbol(&types, &letter, state(held, 0)),
+                Some(expected),
+                "{held:?}"
+            );
+        }
     }
 
     #[test]

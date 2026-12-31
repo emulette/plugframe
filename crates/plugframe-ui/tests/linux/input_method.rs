@@ -1,9 +1,8 @@
 //! An input method on the desktop's bus, as IBus's portal is one, which takes the key A and commits a syllable for it.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::{Message, Type};
@@ -23,8 +22,9 @@ struct Shared {
     asked: AtomicUsize,
     /// It answers nothing it is asked about a key.
     hangs: AtomicBool,
-    /// It takes a while to answer about a key.
-    slow: AtomicBool,
+    /// It keeps its answer about a key pressed until this is false again.
+    thinks: Mutex<bool>,
+    thought: Condvar,
     failed: Mutex<Option<zbus::Error>>,
 }
 
@@ -69,9 +69,10 @@ impl InputMethod {
         self.shared.asked.load(Ordering::SeqCst)
     }
 
-    /// Has it take a while to answer about a key, or no longer.
-    pub fn slow_down(&self, slow: bool) {
-        self.shared.slow.store(slow, Ordering::SeqCst);
+    /// Has it keep its answers about keys pressed from now on, or give them.
+    pub fn think(&self, thinks: bool) {
+        *self.shared.thinks.lock().expect("no thread panicked") = thinks;
+        self.shared.thought.notify_all();
     }
 
     /// Has it answer no more, or again.
@@ -100,13 +101,9 @@ fn answer(connection: &Connection, shared: &Shared, call: &Message) -> zbus::Res
             let (keysym, _keycode, state): (u32, u32, u32) = call.body().deserialize()?;
             if state & RELEASED == 0 {
                 shared.asked.fetch_add(1, Ordering::SeqCst);
-            }
-            if shared.slow.load(Ordering::SeqCst) {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "an answer that comes after the editor's timer did, and before it is given up"
-                )]
-                thread::sleep(Duration::from_millis(100));
+                let thinks = shared.thinks.lock().expect("no thread panicked");
+                let thought = shared.thought.wait_while(thinks, |thinks| *thinks);
+                drop(thought.expect("no thread panicked"));
             }
             let takes = keysym == u32::from('a') && state & RELEASED == 0;
             if takes {

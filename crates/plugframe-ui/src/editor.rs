@@ -96,8 +96,8 @@ impl<S> EguiEditor<S> {
 
     /// Opens the editor at egui's zoom factor `zoom` (1.5 for 150%), its size the size it was made with times the zoom:
     /// the zoom a plugin kept in its state, so that the first frame draws at it and the host opens the window at its
-    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep. A zoom that is not
-    /// finite or not above 0, as a damaged state may give, leaves the editor at the zoom it has.
+    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep. A zoom not from 1/40
+    /// to 40, as a damaged state may give, leaves the editor at the zoom it has.
     pub fn with_zoom(self, zoom: f32) -> Self {
         if !scaling::takes_zoom(zoom) {
             return self;
@@ -168,7 +168,13 @@ mod tests {
         assert_eq!(zoomed.size(), (540.0, 360.0));
         assert_eq!(zoomed.content.borrow().zoom, 1.5);
         // A zoom set again is from the size in points, not from the size zoomed.
-        assert_eq!(zoomed.with_zoom(2.0).size(), (720.0, 480.0));
+        let zoomed = zoomed.with_zoom(2.0);
+        assert_eq!(zoomed.size(), (720.0, 480.0));
+        // What a damaged state may give.
+        let kept = [1e-30, 1e30, f32::MAX, f32::NAN, 0.0, -1.0]
+            .into_iter()
+            .fold(zoomed, |editor, zoom| editor.with_zoom(zoom));
+        assert_eq!(kept.size(), (720.0, 480.0));
     }
 
     #[test]

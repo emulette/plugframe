@@ -10,16 +10,18 @@ mod input_method;
 use std::cell::{Cell, RefCell};
 use std::env;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::process::{self, Command};
 use std::rc::Rc;
+use std::sync::mpsc;
 
 use plugframe::testing::HostEdit;
 use plugframe::{Param, Parameter, Range};
 use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, vec2};
 use plugframe_ui::{Item, editor, widgets};
 
-use host::Host;
+use host::{DEADLINE, Host};
 use input_method::{InputMethod, SYLLABLE};
 
 const GAIN: Param<f64> = Param::new(&LIST, 0);
@@ -33,6 +35,7 @@ const CAPS_LOCK: u8 = 66;
 const ESCAPE: u8 = 9;
 const DOWN: u8 = 116;
 const ENTER: u8 = 36;
+const TAB: u8 = 23;
 
 const LIST: [Parameter; 1] = [Parameter::new(
     "gain",
@@ -77,17 +80,28 @@ fn opengl_stays_loaded_as_the_editor_closes() {
     assert!(!loaded.is_null());
 }
 
-/// The process may end right after, and its libraries with it, which the window's thread is not to be in then.
+/// The process may end right after, and its libraries with it, which the window's thread is not to be in then: nor that
+/// of an editor that failed as it opened.
 #[test]
 fn a_closed_editor_leaves_no_window_and_no_thread_behind() {
     let host = Host::new(&LIST);
     // A thread has the name of the one that started it, unless it is given its own: the test's, for those of the editor.
     let named = |task: &Path| fs::read_to_string(task.join("comm")).ok();
     let own = named(Path::new("/proc/thread-self"));
+    // The system lists a thread for a moment after it was waited for, and says that it is on its way out: it runs no code
+    // of the process's any more.
+    let runs = |task: &Path| {
+        let stat = fs::read_to_string(task.join("stat")).unwrap_or_default();
+        // Its flags are the seventh value after its name, which is in brackets.
+        stat.rsplit_once(')')
+            .and_then(|(_, values)| values.split_whitespace().nth(6)?.parse::<u32>().ok())
+            .is_some_and(|flags| flags & libc::PF_EXITING.unsigned_abs() == 0)
+    };
     let threads = || {
         fs::read_dir("/proc/self/task")
             .expect("the system lists the threads")
-            .filter(|task| task.as_ref().is_ok_and(|task| named(&task.path()) == own))
+            .filter_map(|task| Some(task.ok()?.path()))
+            .filter(|task| named(task) == own && runs(task))
             .count()
     };
     // What the first editor starts may stay.
@@ -97,6 +111,11 @@ fn a_closed_editor_leaves_no_window_and_no_thread_behind() {
         let open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
         assert_eq!(host.editor_size(), (200, 100));
         drop(open);
+        assert_eq!((host.windows(), threads()), (0, before));
+
+        let fails = editor(vec2(200.0, 100.0), (), |_, (), _| {})
+            .with_style(|_| panic!("an editor that does not open"));
+        assert!(panic::catch_unwind(AssertUnwindSafe(|| host.open(fails))).is_err());
         assert_eq!((host.windows(), threads()), (0, before));
     }
 }
@@ -325,6 +344,7 @@ fn a_key_types_by_the_keyboard_as_it_is_whatever_changed_it_out_of_the_editor() 
 #[test]
 fn a_key_types_and_is_a_shortcut_by_the_layout_chosen_after_the_editor_opened() {
     const EF: [u32; 2] = [0x6c6, 0x6e6];
+    const DEAD_ACUTE_AND_DIAERESIS: [u32; 2] = [0xfe51, 0xfe57];
     let host = Host::new(&LIST);
     let (editor, text) = field();
     let open = host.open(editor);
@@ -337,11 +357,19 @@ fn a_key_types_and_is_a_shortcut_by_the_layout_chosen_after_the_editor_opened() 
         host.until(&*open, || text.borrow().chars().count() == 2);
         assert_eq!(*text.borrow(), "фФ");
     }
-    // As on AZERTY, A is where a US keyboard has another letter: Ctrl with it selects all, which is typed over.
-    let _french = host.lay_out(V, [u32::from('a'), u32::from('A')]);
-    host.strike_with(CONTROL, V);
-    host.strike(C);
-    host.until(&*open, || *text.borrow() == "c");
+    {
+        // As on AZERTY, A is where a US keyboard has another letter: Ctrl with it selects all, which is typed over.
+        let _french = host.lay_out(V, [u32::from('a'), u32::from('A')]);
+        host.strike_with(CONTROL, V);
+        host.strike(C);
+        host.until(&*open, || *text.borrow() == "c");
+    }
+    // Accents that wait for their letter wait for none with Ctrl: the key is the one a US keyboard has there.
+    let _accents = host.lay_out(A, DEAD_ACUTE_AND_DIAERESIS);
+    host.strike_with(CONTROL, A);
+    host.strike(V);
+    host.until(&*open, || text.borrow().ends_with('v'));
+    assert_eq!(*text.borrow(), "v");
 }
 
 #[test]
@@ -378,6 +406,31 @@ fn a_text_the_host_copied_is_pasted_though_the_host_gives_it_on_its_main_thread_
         host.give_copied("from the host");
         *text.borrow() == "from the host"
     });
+}
+
+#[test]
+fn the_keys_struck_after_a_paste_come_after_its_text_however_late_the_clipboard_gives_it() {
+    let host = Host::new(&LIST);
+    let texts = Rc::new(RefCell::new([String::new(), String::new()]));
+    let shown = Rc::clone(&texts);
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |ui, (), _| {
+        for text in &mut *shown.borrow_mut() {
+            ui.text_edit_singleline(text);
+        }
+    }));
+    click_field(&host, &*open);
+    host.copy();
+    host.strike_with(CONTROL, V);
+    host.strike(A);
+    // It leaves the field the text is for.
+    host.strike(TAB);
+    host.strike(C);
+    host.catch_up(&*open);
+    host.until(&*open, || {
+        host.give_copied("from the host");
+        !texts.borrow()[1].is_empty()
+    });
+    assert_eq!(*texts.borrow(), ["from the hosta", "c"]);
 }
 
 #[test]
@@ -442,9 +495,12 @@ fn an_input_method_is_typed_with_whenever_it_is_there() {
     host.until(&*open, || input_method.has_focus());
     typed(SYLLABLE);
     // Its answer is there in time, though the host comes to it late.
-    input_method.slow_down(true);
+    input_method.think(true);
     host.strike(A);
     host.until(&*open, || input_method.asked() > 1);
+    // Behind the timer, at which the key waits for longer than it is to by then.
+    host.keep_waiting();
+    input_method.think(false);
     #[expect(
         clippy::disallowed_methods,
         reason = "a host held up for longer than the editor waits for an answer"
@@ -452,9 +508,22 @@ fn an_input_method_is_typed_with_whenever_it_is_there() {
     std::thread::sleep(std::time::Duration::from_millis(1200));
     host.until(&*open, || !text.borrow().is_empty());
     assert_eq!(text.take(), SYLLABLE);
-    input_method.slow_down(false);
 
     drop(input_method);
+    let input_method = InputMethod::start();
+    host.until(&*open, || input_method.has_focus());
+    typed(SYLLABLE);
+
+    // It goes behind clicks out of the field and back in, which the host comes to late. The last one has a frame drawn
+    // between the way back and what follows it.
+    host.point((100, 80));
+    host.click();
+    host.point((60, 12));
+    host.click();
+    host.click();
+    host.keep_waiting();
+    drop(input_method);
+    host.catch_up(&*open);
     let input_method = InputMethod::start();
     host.until(&*open, || input_method.has_focus());
     typed(SYLLABLE);
@@ -571,7 +640,7 @@ fn a_message_waits_until_it_is_closed_and_the_editor_draws_meanwhile() {
     let host = Host::new(&LIST);
     let (asked, closed) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
     let (ask, close) = (Rc::clone(&asked), Rc::clone(&closed));
-    let user = host.user_who_closes("It did not save");
+    let user = host.user_who_closes("It did not save", |_| {});
     let open = host.open(editor(vec2(200.0, 100.0), (), move |_, (), frame| {
         if !ask.replace(true) {
             let close = Rc::clone(&close);
@@ -583,4 +652,49 @@ fn a_message_waits_until_it_is_closed_and_the_editor_draws_meanwhile() {
     }));
     host.until(&*open, || closed.get());
     user.join().expect("the user closed the message");
+}
+
+#[test]
+fn a_message_ends_the_drag_of_a_button_let_go_and_takes_the_keys_struck_meanwhile() {
+    let host = Host::new(&LIST);
+    // Away from the message, which opens in the corner or the middle of the display.
+    host.move_to((0, 600));
+    let text = Rc::new(RefCell::new(String::new()));
+    let closed = Rc::new(Cell::new(false));
+    let (let_go, seen) = mpsc::channel();
+    let (shown, close) = (Rc::clone(&text), Rc::clone(&closed));
+    let mut asked = false;
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |ui, (), frame| {
+        ui.text_edit_singleline(&mut *shown.borrow_mut());
+        let save = ui.add_sized(vec2(100.0, 24.0), egui::Button::new("Save"));
+        if save.is_pointer_button_down_on() && !asked {
+            asked = true;
+            let close = Rc::clone(&close);
+            frame.after(
+                |_| plugframe_ui::dialogs::alert("It did not save", "The disk is full"),
+                move |(), ()| close.set(true),
+            );
+        } else if asked && !ui.input(|input| input.pointer.any_down()) {
+            // The user waits for the first alone.
+            let _ = let_go.send(());
+        }
+    }));
+    let behind = host.editor_window();
+    let user = host.user_who_closes("It did not save", move |user| {
+        user.strike_in(behind, SHIFT, A);
+        // After the keys, which the editor took by the time it saw this.
+        user.let_go();
+        seen.recv_timeout(DEADLINE).is_ok()
+    });
+    host.point((50, 636));
+    host.hold();
+    host.until(&*open, || closed.get());
+    let ended = user.join().expect("the user closed the message");
+    assert!(ended, "the button was let go while the message was open");
+
+    host.move_to((0, 0));
+    click_field(&host, &*open);
+    host.strike(A);
+    host.until(&*open, || !text.borrow().is_empty());
+    assert_eq!(*text.borrow(), "a");
 }

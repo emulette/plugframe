@@ -17,13 +17,14 @@
 //! that many logical pixels, so that a layout of fixed points grows with the zoom, and the window asks the host for the
 //! size and the limits the zoom makes.
 //!
-//! `Frame::take_keys` and `Frame::take_shortcut` say which keys go to the host and which to egui. On Windows the window
-//! takes the keyboard from the host as a widget's focus, or the asking, starts and gives it back as it ends, or as it
-//! has it without either, and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts
-//! with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. On Windows
-//! a window takes touch: the first finger moves the pointer, and egui has every finger as `Event::Touch`. Files dragged
-//! over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`. Files dragged out of a
-//! window end its press for egui and the host as the drag starts: the system has the pointer until the drop.
+//! `Frame::take_keys` and `Frame::take_shortcut` say which keys go to the host and which to egui. On Windows and Linux
+//! the window takes the keyboard from the host as a widget's focus, or the asking, starts and gives it back as it ends,
+//! or as it has it without either, and the focus ends when the host takes the keyboard back. A field takes the edit
+//! shortcuts with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows and Linux; a slider leaves them to
+//! the host. On Windows a window takes touch: the first finger moves the pointer, and egui has every finger as
+//! `Event::Touch`. Files dragged over a window of the editor's own reach egui as `RawInput::hovered_files` and
+//! `dropped_files`. Files dragged out of a window end its press for egui and the host as the drag starts: the system
+//! has the pointer until the drop.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a link, a window
 //! beside it, a popup, a drag of files out of it) is done once the frame is drawn, outside egui and the editor's own
@@ -59,7 +60,7 @@ use crate::edges;
 use crate::errors::{CursorNotShown, PopupNotPlaced, ResizeRefused};
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::host_keys::HostKeys;
-use crate::input::{self, RawKey, Typed};
+use crate::input::{self, KeysHeld, RawKey, Typed};
 use crate::links;
 use crate::platform::clipboard;
 use crate::platform::drag_out as system_drag;
@@ -69,6 +70,8 @@ use crate::platform::subclass;
 use crate::platform::typing;
 use crate::platform::view;
 use crate::platform::view::{ParentView, PointerLock};
+#[cfg(target_os = "macos")]
+use crate::pointer::Unheard;
 use crate::pointer::{Held, Movement};
 use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
@@ -77,6 +80,8 @@ use crate::waker::{Connection, Waker};
 use crate::widgets::OpenEdits;
 use crate::windowing::{Host, TimerHandle, Window, WindowContext, WindowHandler};
 
+#[cfg(any(target_os = "linux", test))]
+mod pasting;
 #[cfg(any(windows, test))]
 pub(crate) mod text_keys;
 
@@ -494,9 +499,11 @@ struct EditorWindow<S> {
     retry_at: Cell<Option<Instant>>,
     /// The keys the window took since the last frame, as the system gave them, which the editor's next frame gets.
     raw_keys: RefCell<Vec<RawKey>>,
-    /// The pastes that wait for the clipboard's text, each by the field it was typed in, if any.
+    /// Those of them held, whose releases do not come once the window loses the keyboard.
+    keys_held: KeysHeld,
+    /// The pastes that wait for the clipboard's text, and what was typed after them.
     #[cfg(target_os = "linux")]
-    pastes: RefCell<Vec<Option<egui::Id>>>,
+    pasting: RefCell<pasting::Pasting>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
     /// The window has the keyboard, as each frame's input says: the system tells only as it changes, and egui's own
@@ -511,6 +518,9 @@ struct EditorWindow<S> {
     movement: Movement,
     /// The buttons held of those pressed in the window.
     held: Held,
+    /// Whether a release went elsewhere, as to a menu.
+    #[cfg(target_os = "macos")]
+    unheard: Unheard,
     /// Holds the pointer where it is, hidden, while a drag's frames ask for it (`Frame::lock_pointer`): dropped, it
     /// lets the pointer go. It is not borrowed over a call to the system, which may send the window messages in one.
     lock: RefCell<Option<Rc<PointerLock>>>,
@@ -649,8 +659,9 @@ impl<S: 'static> EditorWindow<S> {
             redraw_at: Cell::new(None),
             retry_at: Cell::new(None),
             raw_keys: RefCell::new(Vec::new()),
+            keys_held: KeysHeld::default(),
             #[cfg(target_os = "linux")]
-            pastes: RefCell::new(Vec::new()),
+            pasting: RefCell::default(),
             input,
             focused: Cell::new(true),
             hovered: RefCell::new(Vec::new()),
@@ -658,6 +669,8 @@ impl<S: 'static> EditorWindow<S> {
             pointer: Cell::new(None),
             movement: Movement::default(),
             held: Held::default(),
+            #[cfg(target_os = "macos")]
+            unheard: Unheard::default(),
             lock: RefCell::new(None),
             wheel: Cell::new(Vec2::ZERO),
             modifiers: Cell::new(Modifiers::default()),
@@ -804,6 +817,14 @@ impl<S: 'static> EditorWindow<S> {
         let size = self.window.size();
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
         let mut input = taken(&self.input, self.focused.get());
+        #[cfg(target_os = "linux")]
+        if self
+            .pasting
+            .borrow_mut()
+            .give(&mut input.events, self.focused_widget())
+        {
+            self.window.request_redraw();
+        }
         let raw_keys = self.raw_keys.take();
         let wheel = self.wheel.take();
         // egui gives its input to the first pass of a frame alone, and so does the frame its keys and its wheel.
@@ -1136,6 +1157,19 @@ impl<S: 'static> EditorWindow<S> {
         }
     }
 
+    /// Ends the press of a button held in the window whose release went elsewhere, as to a menu or a dialog that opened
+    /// meanwhile, which AppKit gives the mouse. One the host took is the host's to end.
+    #[cfg(target_os = "macos")]
+    fn check_release(&self) {
+        // egui holds a button only once a frame gave it the press, and until one gives it the release.
+        let held = !button_waits(&self.input.borrow().events)
+            && !self.host_press.is_held()
+            && self.egui.input(|input| input.pointer.any_down());
+        if self.unheard.is_lost(held && !view::mouse_pressed()) {
+            self.end_press();
+        }
+    }
+
     /// Shows `cursor` over the view, if it is another than the one shown.
     fn show_cursor(&self, cursor: MouseCursor) {
         if self.cursor.replace(cursor) == cursor {
@@ -1274,7 +1308,6 @@ impl<S: 'static> EditorWindow<S> {
             Rc::default(),
         )
         .and_then(|window| window.show().map(|()| window).map_err(not_opened))
-        .inspect_err(|error| log::error!("{error}"))
         .ok()
     }
 
@@ -1619,7 +1652,7 @@ impl<S: 'static> EditorWindow<S> {
         let at = self
             .pointer
             .get()
-            .or_else(|| self.egui.pointer_latest_pos())
+            .or_else(|| self.movement.press_at(&self.egui))
             .unwrap_or_default();
         for event in drag_out::releases(&self.egui, at, self.modifiers.get()) {
             self.push(event);
@@ -1690,9 +1723,9 @@ impl<S: 'static> EditorWindow<S> {
         self.set_modifiers(&event.modifiers);
         let pressed = event.state == KeyState::Down;
         let modifiers = self.modifiers.get();
-        self.raw_keys
-            .borrow_mut()
-            .push(input::raw_key(&event, modifiers));
+        let raw_key = input::raw_key(&event, modifiers);
+        self.keys_held.follow(&raw_key);
+        self.raw_keys.borrow_mut().push(raw_key);
         // Before the key too, which acts on the field itself, as ⌘A does.
         #[cfg(target_os = "macos")]
         if pressed
@@ -1778,15 +1811,25 @@ impl<S: 'static> EditorWindow<S> {
         }
     }
 
-    /// Has the clipboard read, whose text `pasted` takes, for the field that has the focus.
+    /// Has the clipboard read, whose text `pasted` takes, for the field that has the focus. What is typed meanwhile waits
+    /// for it, and not for good: the read ends with an answer whatever the program that copied does, as arboard gives up
+    /// on one that does not give the text.
     #[cfg(target_os = "linux")]
     fn paste(&self) {
-        let mut pastes = self.pastes.borrow_mut();
-        pastes.push(self.egui.memory(|memory| memory.focused()));
-        // One read is under way: its text is for this one too.
-        if pastes.len() == 1 {
+        let events = &mut self.input.borrow_mut().events;
+        if self
+            .pasting
+            .borrow_mut()
+            .paste(events, self.focused_widget())
+        {
             clipboard::read(&self.window);
         }
+    }
+
+    /// The widget of the window that has the keyboard focus.
+    #[cfg(target_os = "linux")]
+    fn focused_widget(&self) -> Option<egui::Id> {
+        self.egui.memory(|memory| memory.focused())
     }
 
     fn button(&self, button: MouseButton, pressed: bool, modifiers: &keyboard_types::Modifiers) {
@@ -1825,10 +1868,16 @@ impl<S: 'static> EditorWindow<S> {
             .or(self.pointer.get());
         #[cfg(not(target_os = "macos"))]
         let at = self.pointer.get();
-        let Some(pos) = at else {
+        // The pointer may have left the window since the press, as another opened under it: the press ends where it was.
+        let outside = at.is_none();
+        let Some(pos) = at.or_else(|| {
+            (!pressed)
+                .then(|| self.movement.press_at(&self.egui))
+                .flatten()
+        }) else {
             return;
         };
-        let jumped = self.pointer.replace(Some(pos)) != Some(pos);
+        let jumped = !outside && self.pointer.replace(Some(pos)) != Some(pos);
         if jumped {
             self.push_all(self.movement.to(pos));
         }
@@ -1866,10 +1915,14 @@ impl<S: 'static> EditorWindow<S> {
             pressed,
             modifiers: self.modifiers.get(),
         });
+        if outside {
+            self.movement.left(self.held.any());
+            self.push(egui::Event::PointerGone);
+        }
     }
 
     /// Takes the modifiers held with an event, and tells egui when they changed. The key for commands is ⌘ on macOS
-    /// and Ctrl on Windows.
+    /// and Ctrl on Windows and Linux.
     fn set_modifiers(&self, modifiers: &keyboard_types::Modifiers) {
         let modifiers = input::modifiers(modifiers);
         if self.modifiers.replace(modifiers) != modifiers {
@@ -1946,7 +1999,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 EventStatus::Captured
             }
             Event::Window(WindowEvent::Focused) => {
-                self.focused.set(true);
+                set_focused(&self.input, &self.focused, &self.modifiers, true);
                 if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
                     accessibility.focus(true);
                 }
@@ -1956,7 +2009,10 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 EventStatus::Captured
             }
             Event::Window(WindowEvent::Unfocused) => {
-                self.focused.set(false);
+                set_focused(&self.input, &self.focused, &self.modifiers, false);
+                self.raw_keys
+                    .borrow_mut()
+                    .extend(self.keys_held.release_all());
                 if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
                     accessibility.focus(false);
                 }
@@ -1990,15 +2046,11 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
     #[cfg(target_os = "linux")]
     fn pasted(&self, text: Option<String>) {
         panics::caught((), || {
-            let pastes = self.pastes.take();
-            let Some(text) = text else {
-                return;
-            };
-            // A field left meanwhile takes nothing, nor does the one the focus went to.
-            let focused = self.egui.memory(|memory| memory.focused());
-            for _ in pastes.iter().filter(|&&field| field == focused) {
-                self.push(egui::Event::Paste(text.clone()));
-            }
+            self.pasting.borrow_mut().answered(
+                text.as_deref(),
+                &mut self.input.borrow_mut().events,
+                self.focused_widget(),
+            );
             self.window.request_redraw();
         })
     }
@@ -2011,6 +2063,8 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             self.check_pointer_lock();
             #[cfg(windows)]
             self.check_capture();
+            #[cfg(target_os = "macos")]
+            self.check_release();
             // The window that opened this one asked it to close.
             if let Kind::Beside { tracked, .. } = &self.kind
                 && tracked.close.get()
@@ -2086,8 +2140,27 @@ fn taken(input: &RefCell<RawInput>, focused: bool) -> RawInput {
     }
 }
 
+/// Notes in `focused` whether the window has the keyboard, and tells egui in `input`, which lets go of the keys held as
+/// the window loses it: their releases go to the window that has it then. egui lets go of the modifiers too, which
+/// `modifiers` follows, so that those still held are told it anew with the next event.
+fn set_focused(
+    input: &RefCell<RawInput>,
+    focused: &Cell<bool>,
+    modifiers: &Cell<Modifiers>,
+    has: bool,
+) {
+    focused.set(has);
+    if !has {
+        modifiers.take();
+    }
+    input
+        .borrow_mut()
+        .events
+        .push(egui::Event::WindowFocused(has));
+}
+
 /// Whether a press or a release waits among `events` for the frame that gives it to egui.
-#[cfg(windows)]
+#[cfg(not(target_os = "linux"))]
 fn button_waits(events: &[egui::Event]) -> bool {
     events
         .iter()
@@ -2131,6 +2204,36 @@ mod tests {
             // No renderer takes the font atlas.
             output.textures_delta.clear();
             assert_eq!(egui.input(|input| input.focused), focused);
+        }
+    }
+
+    #[test]
+    fn a_key_held_as_the_window_loses_the_keyboard_is_let_go() {
+        let egui = Context::default();
+        let input = RefCell::new(RawInput::default());
+        let focused = Cell::new(true);
+        let modifiers = Cell::new(Modifiers::SHIFT);
+        let key_is_down = || {
+            let mut output = egui.run_ui(taken(&input, focused.get()), |_| {});
+            // No renderer takes the font atlas.
+            output.textures_delta.clear();
+            egui.input(|input| input.key_down(egui::Key::A))
+        };
+        input.borrow_mut().events.extend([
+            egui::Event::ModifiersChanged(modifiers.get()),
+            egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: modifiers.get(),
+            },
+        ]);
+        assert!(key_is_down());
+        for has in [false, true] {
+            set_focused(&input, &focused, &modifiers, has);
+            assert!(!key_is_down());
+            assert_eq!(egui.input(|input| input.modifiers), modifiers.get());
         }
     }
 }

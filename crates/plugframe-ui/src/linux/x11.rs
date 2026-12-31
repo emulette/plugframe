@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 
 use baseview::{Error, HandlerError};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
-use keyboard_types::{Key, KeyState, KeyboardEvent};
+use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
@@ -344,16 +344,19 @@ impl Display {
 
     /// What `key`, which the display gave as `raw`, types: baseview knows the keyboard as it was when the window opened,
     /// and the keys that came to the window since alone. With Ctrl it is the key itself, without Shift, as baseview
-    /// gives a shortcut's.
+    /// gives a shortcut's, and what baseview says for an accent, which waits for no letter then.
     pub(super) fn typed(&self, raw: &KeyPressEvent, key: &Key) -> Option<Key> {
         if !matches!(key, Key::Character(_)) {
             return None;
         }
         let mut state = raw.state;
-        if state.contains(KeyButMask::CONTROL) {
+        let control = state.contains(KeyButMask::CONTROL);
+        if control {
             state = state.remove(KeyButMask::SHIFT | KeyButMask::LOCK);
         }
-        self.keysym_with(raw, state).map(keys::typed)
+        self.keysym_with(raw, state)
+            .map(keys::typed)
+            .filter(|typed| !control || *typed != Key::Named(NamedKey::Dead))
     }
 
     /// Gives `raw`, a key the editor in `window` does not take, to the host's window around it, as if the editor were

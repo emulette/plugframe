@@ -315,6 +315,13 @@ fn is_edit_key(characters: &str, ignoring: &str, code: u16) -> bool {
         .any(|&(key, place)| named.map_or(place == code, |named| named == key))
 }
 
+/// Whether the modifiers `held` make a key an edit shortcut: ⌘, with Control or without. With Shift or Option it is
+/// another shortcut, as a host's own paste.
+fn holds_edit_modifiers(held: NSEventModifierFlags) -> bool {
+    held.contains(NSEventModifierFlags::Command)
+        && !held.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Option)
+}
+
 /// The view's `performKeyEquivalent:`. While a field is typed in and the view has the keyboard in its window, an edit
 /// key with ⌘ goes to the view as a key, which passes it to the field, and the host's menu does not see it. Any other
 /// key, or any key while nothing is typed in or a host control has the keyboard, is left to the host: the view has no
@@ -323,13 +330,10 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
     let object: *const NSView = view;
     // SAFETY: reads the mark `set_typing` keeps on the view.
     let mark = unsafe { objc_getAssociatedObject(object.cast(), (&raw const TYPING).cast()) };
-    let held = event.modifierFlags();
     let text = |characters: Option<Retained<NSString>>| {
         characters.map_or_else(String::new, |text| text.to_string())
     };
-    // With Shift it is another shortcut, as a host's own paste.
-    let edit_key = held.contains(NSEventModifierFlags::Command)
-        && !held.contains(NSEventModifierFlags::Shift)
+    let edit_key = holds_edit_modifiers(event.modifierFlags())
         && is_edit_key(
             &text(event.characters()),
             &text(event.charactersIgnoringModifiers()),
@@ -625,6 +629,21 @@ mod tests {
             ("", "", 0x7B),
         ] {
             assert!(!is_edit_key(characters, ignoring, code), "{characters:?}");
+        }
+    }
+
+    #[test]
+    fn a_field_s_shortcuts_take_the_command_key_without_shift_or_option() {
+        use NSEventModifierFlags as Held;
+        for (held, edits) in [
+            (Held::Command, true),
+            (Held::Command | Held::Control, true),
+            (Held::Command | Held::CapsLock, true),
+            (Held::Command | Held::Shift, false),
+            (Held::Command | Held::Option, false),
+            (Held::Control, false),
+        ] {
+            assert_eq!(holds_edit_modifiers(held), edits, "{held:?}");
         }
     }
 }

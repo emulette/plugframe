@@ -21,14 +21,14 @@ use baseview::{
     Error, Event, EventStatus, HandlerError, MouseCursor, MouseEvent, PlatformHandle,
     WindowSettings, WindowSize,
 };
-use keyboard_types::{Key, KeyState};
+use keyboard_types::{Key, KeyState, KeyboardEvent};
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use x11rb::protocol::xproto::{self, KEY_RELEASE_EVENT, KeyPressEvent};
 
 use super::errors::{WindowNotAnswering, WindowNotWatched};
 use super::painter::{self, Link, Order, Sent};
 use super::typing::{Composer, Pressed};
-use super::x11::{self, Display};
+use super::x11::{self, Display, Given};
 
 /// The least time between two frames that no input brought, as an animation's.
 const LEAST_BETWEEN: Duration = Duration::from_millis(10);
@@ -231,10 +231,15 @@ impl Body {
                 return;
             };
             match sent {
-                Sent::Event(event) if self.is_shut_out(&event) => {}
+                Sent::Event(event) if self.is_shut_out(&event) => {
+                    // The display gave the key to this thread as well: left there, it would be taken for the next stroke
+                    // of the same key.
+                    if let Event::Keyboard(key) = &event {
+                        self.given(key);
+                    }
+                }
                 Sent::Event(Event::Keyboard(mut key)) => {
-                    let given = x11::id(&shared.handle)
-                        .and_then(|window| shared.display.raw_key(window, &key));
+                    let given = self.given(&key);
                     if let Some(given) = &given {
                         if given.repeats && key.state == KeyState::Up {
                             continue;
@@ -298,11 +303,20 @@ impl Body {
         self.shared.composer.borrow().upgrade()
     }
 
+    /// `key` as the display gave it, once.
+    fn given(&self, key: &KeyboardEvent) -> Option<Given> {
+        let window = x11::id(&self.shared.handle)?;
+        self.shared.display.raw_key(window, key)
+    }
+
     /// Whether `event` is input to this window while another, or a dialog of the desktop's, alone takes any. The
-    /// pointer leaves it all the same.
+    /// pointer leaves it all the same, and a button held as the other opened is let go, which ends its drag.
     fn is_shut_out(&self, event: &Event) -> bool {
         let input = match event {
-            Event::Mouse(mouse) => !matches!(mouse, MouseEvent::CursorLeft | MouseEvent::DragLeft),
+            Event::Mouse(mouse) => !matches!(
+                mouse,
+                MouseEvent::CursorLeft | MouseEvent::DragLeft | MouseEvent::ButtonReleased { .. }
+            ),
             Event::Keyboard(_) => true,
             _ => false,
         };
@@ -481,13 +495,15 @@ impl Window {
             composer: RefCell::default(),
             egui: RefCell::default(),
         });
-        let handler = builder(WindowContext(Rc::clone(&shared)))?;
-        let body = Rc::new(Body {
-            shared,
-            handler: RefCell::new(Some(Rc::new(handler))),
-        });
-        WINDOWS.with_borrow_mut(|windows| windows.push(Rc::downgrade(&body)));
-        Ok(Self(body))
+        // Made before its handler, so that it closes as any other where `builder` fails or panics.
+        let window = Self(Rc::new(Body {
+            shared: Rc::clone(&shared),
+            handler: RefCell::new(None),
+        }));
+        let handler = builder(WindowContext(shared))?;
+        window.0.handler.replace(Some(Rc::new(handler)));
+        WINDOWS.with_borrow_mut(|windows| windows.push(Rc::downgrade(&window.0)));
+        Ok(window)
     }
 
     /// Runs `run`, which may move or show the window, with the open window; nothing for one that closed.

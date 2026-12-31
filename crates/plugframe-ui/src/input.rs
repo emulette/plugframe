@@ -1,6 +1,7 @@
 //! What baseview's input is to egui: the keys a field takes, the cursor egui asks for, and the files dragged over a
 //! window.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,7 +30,7 @@ pub struct RawKey {
     pub pressed: bool,
     /// Whether it is a press the system repeats as the key is held.
     pub repeat: bool,
-    /// The modifiers held with it, as egui has them: `command` is ⌘ on macOS and Ctrl on Windows.
+    /// The modifiers held with it, as egui has them: `command` is ⌘ on macOS and Ctrl on Windows and Linux.
     pub modifiers: Modifiers,
 }
 
@@ -70,6 +71,29 @@ pub(crate) fn raw_key(event: &KeyboardEvent, modifiers: Modifiers) -> RawKey {
         pressed: event.state == KeyState::Down,
         repeat: event.repeat,
         modifiers,
+    }
+}
+
+/// The keys held of those the window took.
+#[derive(Default)]
+pub(crate) struct KeysHeld(RefCell<Vec<RawKey>>);
+
+impl KeysHeld {
+    /// Follows a key the window took.
+    pub(crate) fn follow(&self, key: &RawKey) {
+        let mut held = self.0.borrow_mut();
+        held.retain(|held| held.code != key.code);
+        if key.pressed {
+            held.push(key.clone());
+        }
+    }
+
+    /// The releases of the keys held, none of which is from then on.
+    pub(crate) fn release_all(&self) -> Vec<RawKey> {
+        let held = self.0.take();
+        held.into_iter()
+            .map(|key| RawKey::new(key.code, key.key, false))
+            .collect()
     }
 }
 
@@ -401,6 +425,25 @@ mod tests {
             Modifiers::NONE,
         );
         assert_eq!(released, RawKey::new("ShiftRight", "Shift", false));
+    }
+
+    #[test]
+    fn the_keys_still_held_are_released_once_each() {
+        let held = KeysHeld::default();
+        let repeated = RawKey {
+            repeat: true,
+            ..RawKey::new("KeyA", "a", true)
+        };
+        for key in [
+            RawKey::new("KeyA", "a", true),
+            repeated,
+            RawKey::new("KeyB", "b", true),
+            RawKey::new("KeyB", "b", false),
+        ] {
+            held.follow(&key);
+        }
+        assert_eq!(held.release_all(), [RawKey::new("KeyA", "a", false)]);
+        assert_eq!(held.release_all(), []);
     }
 
     #[test]

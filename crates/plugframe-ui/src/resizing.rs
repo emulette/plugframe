@@ -3,10 +3,11 @@
 //!
 //! A size asked for reaches the window before the host answers: the window takes it, then baseview asks the host, and
 //! puts the window back to the size it had if the host refuses. On macOS the window is told of that size again; on
-//! Windows it is not, and a later frame finds the size it had. So a refusal is the host's answer, which the window's
-//! host callbacks note, and the way back to the size before it is no drag; a drag is any other new size than the one
-//! the editor asked for. A host that takes the size may give another, as one that fits it to the screen does, while it
-//! answers: a new size other than the one asked for, before the frame after the answer, is the host's in its place.
+//! Windows it is not, and a later frame finds the size it had. On Linux the host is asked first, and the window keeps
+//! the size it has if it refuses. So a refusal is the host's answer, which the window's host callbacks note, and the
+//! way back to the size before it is no drag; a drag is any other new size than the one the editor asked for. A host
+//! that takes the size may give another, as one that fits it to the screen does, while it answers: a new size other
+//! than the one asked for, before the frame after the answer, is the host's in its place.
 
 use std::cell::Cell;
 

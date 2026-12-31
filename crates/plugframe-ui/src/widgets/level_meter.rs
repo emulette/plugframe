@@ -94,9 +94,12 @@ impl LevelMeter {
         }
     }
 
-    /// The meter, from the least of `range` to its most, in dB.
+    /// The meter, from the least of `range` to its most, in dB. A range with an end that is not finite shows no level, as
+    /// an empty one.
     pub fn with_range(mut self, range: RangeInclusive<f32>) -> Self {
-        self.range = range;
+        // No level is a part of an endless range, nor does one fall to its least.
+        let is_finite = (range.end() - range.start()).is_finite();
+        self.range = if is_finite { range } else { 0.0..=0.0 };
         self
     }
 
@@ -340,7 +343,15 @@ mod tests {
     #[test]
     fn no_level_or_range_gives_a_part_outside_the_bar() {
         let bar = Rect::from_min_size(egui::Pos2::ZERO, SIZE);
-        for range in [-60.0..=6.0, 0.0..=0.0, 6.0..=-60.0, f32::NAN..=0.0] {
+        for range in [
+            -60.0..=6.0,
+            0.0..=0.0,
+            6.0..=-60.0,
+            f32::NAN..=0.0,
+            f32::NEG_INFINITY..=0.0,
+            -60.0..=f32::INFINITY,
+            f32::MIN..=f32::MAX,
+        ] {
             for level in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -20.0] {
                 let meter = meter(level).with_range(range.clone());
                 let (shown, _) = meter.shown(None, 0.0);
@@ -348,8 +359,12 @@ mod tests {
                 assert!(bar.contains_rect(part), "{level} in {range:?}: {part:?}");
             }
         }
-        let meter = meter(f32::NAN);
-        assert_eq!(meter.shown(None, 0.0).0.level, -60.0);
+        assert_eq!(meter(f32::NAN).shown(None, 0.0).0.level, -60.0);
+        // A level falls no further than there is a least to fall to.
+        let endless = |level| meter(level).with_range(f32::NEG_INFINITY..=0.0);
+        let (loud, _) = endless(-3.0).shown(None, 0.0);
+        let (_, next) = endless(f32::NEG_INFINITY).shown(Some(loud), 0.0);
+        assert_eq!(next, Next::Nothing);
     }
 
     #[test]
