@@ -1,7 +1,10 @@
-//! Where a key is on the keyboard, as X11 and the input methods number it: baseview gives a key's place by the name the
-//! W3C gives it alone.
+//! Where a key is on the keyboard, as X11 and the input methods number it, as baseview gives a key's place by the name the
+//! W3C gives it alone, and what it types as the keyboard is laid out.
 
-use keyboard_types::Code;
+use keyboard_types::{Code, Key, NamedKey};
+use x11rb::protocol::xkb::{KeySymMap, KeyType};
+use x11rb::protocol::xproto::KeyButMask;
+use xkeysym::Keysym;
 
 /// The X11 keycode of the key at `code`; none for a key without a known place.
 pub(super) fn keycode(code: Code) -> Option<u8> {
@@ -124,24 +127,177 @@ pub(super) fn keycode(code: Code) -> Option<u8> {
     })
 }
 
-/// The keysym that types `character`, as X11 numbers them.
-pub(super) fn keysym(character: char) -> u32 {
-    /// What Unicode's characters are over, beyond Latin-1's, whose keysyms are their own numbers.
-    const UNICODE: u32 = 0x0100_0000;
-    match u32::from(character) {
-        latin @ (0x20..=0x7E | 0xA0..=0xFF) => latin,
-        other => UNICODE | other,
+/// The keysym of a key whose keysyms are `symbols`, of the kinds in `types`, struck with `state`, the modifiers held and
+/// the layout chosen; none where it has none.
+pub(super) fn symbol(types: &[KeyType], symbols: &KeySymMap, state: KeyButMask) -> Option<u32> {
+    let state = u16::from(state);
+    let layout = layout(symbols.group_info, state >> 13 & 0b11)?;
+    let kind = types.get(usize::from(*symbols.kt_index.get(layout)?))?;
+    let mask = u16::from(kind.mods_mask);
+    let level = kind
+        .map
+        .iter()
+        .find(|entry| entry.active && u16::from(entry.mods_mask) == state & mask)
+        .map_or(0, |entry| usize::from(entry.level));
+    let symbol = *symbols
+        .syms
+        .get(layout * usize::from(symbols.width) + level)
+        .filter(|&&symbol| symbol != x11rb::NO_SYMBOL)?;
+    // Caps Lock makes a capital of what a kind of key that leaves it out gives.
+    let lock = u16::from(KeyButMask::LOCK);
+    let capital = (state & lock != 0 && mask & lock == 0)
+        .then(|| capital(symbol))
+        .flatten();
+    Some(capital.unwrap_or(symbol))
+}
+
+/// The layout a key gives for the one `chosen`, by its `group_info`: how many it has, and what it does with one it does
+/// not have. None for a key without any.
+fn layout(group_info: u8, chosen: u16) -> Option<usize> {
+    /// What a key does with a layout beyond its own: it takes its last, or the one named, or counts on from the first.
+    const CLAMPS: u8 = 0x40;
+    const REDIRECTS: u8 = 0x80;
+    let count = usize::from(group_info & 0x0F);
+    let chosen = usize::from(chosen);
+    if chosen < count {
+        return Some(chosen);
+    }
+    let last = count.checked_sub(1)?;
+    Some(if group_info & REDIRECTS != 0 {
+        let named = usize::from(group_info >> 4 & 0b11);
+        if named < count { named } else { 0 }
+    } else if group_info & CLAMPS != 0 {
+        last
+    } else {
+        chosen % count
+    })
+}
+
+/// The keysym of the capital of the letter `symbol` types; none for one that types no letter with a capital.
+fn capital(symbol: u32) -> Option<u32> {
+    let letter = Keysym::new(symbol).key_char()?;
+    let mut capital = letter.to_uppercase();
+    match (capital.next(), capital.next()) {
+        (Some(capital), None) if capital != letter => Some(Keysym::from_char(capital).raw()),
+        _ => None,
+    }
+}
+
+/// What a key with the keysym `symbol`, struck to type, is: the character it types, or the name of one that types none by
+/// itself.
+pub(super) fn typed(symbol: u32) -> Key {
+    /// The keysyms of the accents that wait for their letter.
+    const DEAD: std::ops::RangeInclusive<u32> =
+        xkeysym::key::dead_grave..=xkeysym::key::dead_longsolidusoverlay;
+    if DEAD.contains(&symbol) {
+        return Key::Named(NamedKey::Dead);
+    }
+    match Keysym::new(symbol).key_char() {
+        Some(character) if !character.is_control() => Key::Character(character.to_string()),
+        _ => Key::Named(NamedKey::Unidentified),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use x11rb::protocol::xkb::KTMapEntry;
+    use x11rb::protocol::xproto::ModMask;
+
     use super::*;
 
+    const SHIFT: ModMask = ModMask::SHIFT;
+    const LOCK: ModMask = ModMask::LOCK;
+    const ALT_GR: ModMask = ModMask::M5;
+
+    /// A kind of key whose level is that of the modifiers `levels` names it for, the first for any other.
+    fn kind(mods_mask: ModMask, levels: &[(ModMask, u8)]) -> KeyType {
+        let map = levels.iter().map(|&(mods_mask, level)| KTMapEntry {
+            active: true,
+            mods_mask,
+            level,
+            mods_mods: mods_mask,
+            mods_vmods: 0_u16.into(),
+        });
+        KeyType {
+            mods_mask,
+            mods_mods: mods_mask,
+            mods_vmods: 0_u16.into(),
+            num_levels: 4,
+            has_preserve: false,
+            map: map.collect(),
+            preserve: Vec::new(),
+        }
+    }
+
+    /// The modifiers `held` with the layout `layout` chosen.
+    fn state(held: ModMask, layout: u16) -> KeyButMask {
+        (u16::from(held) | layout << 13).into()
+    }
+
     #[test]
-    fn a_character_beyond_latin_1_types_by_its_unicode_number() {
-        assert_eq!(keysym('a'), 0x61);
-        assert_eq!(keysym('é'), 0xE9);
-        assert_eq!(keysym('ㅎ'), 0x0100_314E);
+    fn a_key_has_the_keysym_of_the_layout_chosen_and_the_modifiers_held() {
+        let types = [
+            kind(SHIFT | LOCK, &[(SHIFT, 1), (LOCK, 1)]),
+            kind(
+                SHIFT | ALT_GR,
+                &[(SHIFT, 1), (ALT_GR, 2), (SHIFT | ALT_GR, 3)],
+            ),
+        ];
+        // The key right of L on a US, a Russian and a German keyboard, each layout as wide as the widest.
+        let symbols = |out_of_range: u8| KeySymMap {
+            kt_index: [0, 0, 1, 0],
+            group_info: 3 | out_of_range,
+            width: 4,
+            syms: [
+                [0x3b, 0x3a, 0, 0],
+                [0x6d6, 0x6f6, 0, 0],
+                [0xf6, 0xd6, 0xfe59, 0xfe60],
+            ]
+            .concat(),
+        };
+        let (wraps, clamps, to_the_second) = (0, 0x40, 0x80 | 1 << 4);
+        for (out_of_range, held, layout, expected) in [
+            (wraps, ModMask::default(), 0, 0x3b),
+            (wraps, SHIFT, 0, 0x3a),
+            (wraps, ModMask::CONTROL, 0, 0x3b),
+            (wraps, ModMask::default(), 1, 0x6d6),
+            (wraps, LOCK, 1, 0x6f6),
+            // Shift and Caps Lock make up for each other.
+            (wraps, SHIFT | LOCK, 1, 0x6d6),
+            (wraps, ALT_GR, 2, 0xfe59),
+            (wraps, SHIFT | ALT_GR, 2, 0xfe60),
+            // Caps Lock is no part of this key's kind.
+            (wraps, LOCK, 2, 0xd6),
+            (wraps, ModMask::default(), 3, 0x3b),
+            (clamps, ModMask::default(), 3, 0xf6),
+            (to_the_second, ModMask::default(), 3, 0x6d6),
+        ] {
+            assert_eq!(
+                symbol(&types, &symbols(out_of_range), state(held, layout)),
+                Some(expected),
+                "{held:?} {layout}"
+            );
+        }
+        // AltGr on a key of two levels leaves it as it is, and a level without a keysym gives none.
+        assert_eq!(
+            symbol(&types, &symbols(wraps), state(ALT_GR, 0)),
+            Some(0x3b)
+        );
+        let none = KeySymMap {
+            group_info: 0,
+            syms: Vec::new(),
+            ..symbols(wraps)
+        };
+        assert_eq!(symbol(&types, &none, state(SHIFT, 0)), None);
+    }
+
+    #[test]
+    fn a_keysym_types_its_character_and_an_accent_that_waits_is_a_dead_key() {
+        assert_eq!(typed(0x61), Key::Character("a".to_owned()));
+        assert_eq!(typed(0x6c6), Key::Character("ф".to_owned()));
+        assert_eq!(typed(0x0100_314e), Key::Character("ㅎ".to_owned()));
+        assert_eq!(typed(0xfe51), Key::Named(NamedKey::Dead));
+        // The key that chooses the third level.
+        assert_eq!(typed(0xfe03), Key::Named(NamedKey::Unidentified));
     }
 }

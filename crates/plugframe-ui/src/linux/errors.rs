@@ -41,6 +41,30 @@ impl fmt::Display for NoDisplay {
 
 impl std::error::Error for NoDisplay {}
 
+/// The window's thread could not be asked for something.
+#[derive(Debug)]
+pub(super) struct WindowNotAnswering(pub(super) baseview::Error);
+
+impl fmt::Display for WindowNotAnswering {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor's window does not answer: {}", self.0)
+    }
+}
+
+impl std::error::Error for WindowNotAnswering {}
+
+/// The display does not tell the editor of its window: its input method gets no keys.
+#[derive(Debug)]
+pub(super) struct WindowNotWatched(pub(super) x11rb::errors::ReplyError);
+
+impl fmt::Display for WindowNotWatched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor's window has no input method: {}", self.0)
+    }
+}
+
+impl std::error::Error for WindowNotWatched {}
+
 /// The editor goes on without an input method, as on a desktop without one.
 #[derive(Debug)]
 pub(super) struct NoInputMethod<E>(pub(super) E);
@@ -52,6 +76,18 @@ impl<E: fmt::Display> fmt::Display for NoInputMethod<E> {
 }
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for NoInputMethod<E> {}
+
+/// The editor could not read or write the clipboard.
+#[derive(Debug)]
+pub(super) struct NoClipboard<E>(pub(super) E);
+
+impl<E: fmt::Display> fmt::Display for NoClipboard<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor did not reach the clipboard: {}", self.0)
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for NoClipboard<E> {}
 
 /// The desktop showed no file or folder.
 #[derive(Debug)]

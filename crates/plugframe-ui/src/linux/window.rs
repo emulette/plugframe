@@ -10,6 +10,7 @@
 //! it included, and a dialog or a menu that waits for the user runs it meanwhile (`wait_while`).
 
 use std::cell::{Cell, RefCell};
+use std::convert::Infallible;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -22,8 +23,9 @@ use baseview::{
 };
 use keyboard_types::{Key, KeyState};
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use x11rb::protocol::xproto;
+use x11rb::protocol::xproto::{self, KEY_RELEASE_EVENT, KeyPressEvent};
 
+use super::errors::{WindowNotAnswering, WindowNotWatched};
 use super::painter::{self, Link, Order, Sent};
 use super::typing::{Composer, Pressed};
 use super::x11::{self, Display};
@@ -40,6 +42,8 @@ pub(crate) trait WindowHandler: 'static {
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError>;
     fn on_event(&self, event: Event) -> EventStatus;
     fn on_timer(&self, timer: &TimerHandle);
+    /// Takes the clipboard's text, which `clipboard::read` was asked for; none where it holds none.
+    fn pasted(&self, text: Option<String>);
 }
 
 /// What the host does for a window.
@@ -174,6 +178,8 @@ struct Shared {
     link: Arc<Link>,
     /// None once it closed.
     window: RefCell<Option<baseview::Window>>,
+    /// Hangs up as the window's thread ends.
+    ended: mpsc::Receiver<Infallible>,
     handle: PlatformHandle,
     callbacks: RefCell<Option<Box<dyn HostCallbacks>>>,
     scale: Cell<f64>,
@@ -219,15 +225,26 @@ impl Body {
     fn run(&self) {
         let shared = &self.shared;
         shared.link.taken();
+        let mut ticked = false;
         while let Some(sent) = shared.link.next() {
             let Some(handler) = self.handler() else {
                 return;
             };
             match sent {
                 Sent::Event(event) if self.is_shut_out(&event) => {}
-                Sent::Event(Event::Keyboard(key)) => {
-                    let raw = x11::id(&shared.handle)
+                Sent::Event(Event::Keyboard(mut key)) => {
+                    let given = x11::id(&shared.handle)
                         .and_then(|window| shared.display.raw_key(window, &key));
+                    if let Some(given) = &given {
+                        if given.repeats && key.state == KeyState::Up {
+                            continue;
+                        }
+                        key.repeat = given.repeats;
+                        if let Some(typed) = shared.display.typed(&given.event, &key.key) {
+                            key.key = typed;
+                        }
+                    }
+                    let raw = given.map(|given| given.event);
                     let pressed = Pressed { key, raw };
                     let pressed = match self.composer() {
                         Some(composer) => composer.take_key(pressed),
@@ -236,14 +253,17 @@ impl Body {
                     self.press(&*handler, pressed);
                 }
                 Sent::Event(event) => self.hand(&*handler, event),
-                Sent::Said(said) => {
-                    let pressed = self.composer().map(|composer| composer.hear(said));
+                Sent::Said(line, said) => {
+                    let pressed = self.composer().map(|composer| composer.hear(&line, said));
                     self.press(&*handler, pressed.into_iter().flatten());
+                }
+                Sent::Read(text) => {
+                    shared.input.set(true);
+                    handler.pasted(text);
                 }
                 Sent::Resized(size) => self.take_size(size),
                 Sent::Tick => {
-                    let overdue = self.composer().map(|composer| composer.overdue());
-                    self.press(&*handler, overdue.into_iter().flatten());
+                    ticked = true;
                     handler.on_timer(&TimerHandle);
                 }
                 Sent::Redraw => shared.redraw.set(true),
@@ -253,6 +273,11 @@ impl Body {
                     return;
                 }
             }
+        }
+        // Once all that came is taken: the answer waited for may have come while the main thread was held up.
+        if ticked && let Some(handler) = self.handler() {
+            let overdue = self.composer().map(|composer| composer.overdue());
+            self.press(&*handler, overdue.into_iter().flatten());
         }
         // The frame before is still to be painted: the painter tells once it is, and this one is drawn then.
         if !shared.redraw.get() || shared.link.is_painting() {
@@ -317,10 +342,19 @@ impl Body {
                 self.draw();
             }
             let moves = down && !matches!(key.key, Key::Character(_));
+            let repeated = key.repeat;
             shared.input.set(true);
             if handler.on_event(Event::Keyboard(key)) == EventStatus::Captured {
                 shared.moved.set(shared.moved.get() || moves);
             } else if let (Some(window), Some(raw)) = (x11::id(&shared.handle), raw) {
+                // The host gets a key held as the display gives it.
+                if repeated {
+                    let release = KeyPressEvent {
+                        response_type: KEY_RELEASE_EVENT,
+                        ..raw
+                    };
+                    shared.display.pass_key(window, &release);
+                }
                 shared.display.pass_key(window, &raw);
             }
         }
@@ -359,7 +393,19 @@ impl Body {
     /// Closes the window: its handler goes first, once nothing runs in it, then the window with its thread.
     fn close(&self) {
         drop(self.handler.take());
-        drop(self.shared.window.take());
+        let shared = &self.shared;
+        let Some(window) = shared.window.take() else {
+            return;
+        };
+        // baseview joins the thread of a window it drops only where the thread ended before, or shows the window once
+        // more first; otherwise the thread goes on with OpenGL and the display meanwhile, and corrupts the heap where
+        // the process ends under it.
+        shared.link.close();
+        if let Err(error) = window.request_poll() {
+            log::warn!("{}", WindowNotAnswering(error));
+        }
+        let _ = shared.ended.recv();
+        drop(window);
     }
 }
 
@@ -395,10 +441,11 @@ impl Window {
 
         let link = Arc::new(Link::new(PULSE.with(Arc::clone), host.wake));
         let (opened, open) = mpsc::sync_channel(1);
+        let (ending, ended) = mpsc::sync_channel(0);
         let on_x11 = painter::EglOnX11::new();
         let window = baseview::Window::create(settings, {
             let link = Arc::clone(&link);
-            move |context| painter::Painter::open(context, link, &opened)
+            move |context| painter::Painter::open(context, link, &opened, ending)
         })?;
         let painter::Opened {
             handle,
@@ -411,13 +458,14 @@ impl Window {
             if let Some(title) = title {
                 display.name(id, &title);
             }
-            if let Err(error) = display.watch_keys(id) {
-                log::warn!("the editor's window has no input method: {error}");
+            if let Err(error) = display.watch(id) {
+                log::warn!("{}", WindowNotWatched(error));
             }
         }
         let shared = Rc::new(Shared {
             link,
             window: RefCell::new(Some(window)),
+            ended,
             handle,
             callbacks: RefCell::new(host.callbacks),
             scale: Cell::new(scale),
@@ -442,9 +490,11 @@ impl Window {
         Ok(Self(body))
     }
 
-    /// Runs `run` with the open window; nothing for one that closed.
+    /// Runs `run`, which may move or show the window, with the open window; nothing for one that closed.
     fn with(&self, run: impl FnOnce(&baseview::Window) -> Result<(), Error>) -> Result<(), Error> {
-        self.0.shared.window.borrow().as_ref().map_or(Ok(()), run)
+        let ran = self.0.shared.window.borrow().as_ref().map_or(Ok(()), run);
+        self.0.shared.display.forget_places();
+        ran
     }
 
     /// Shows the window; a popup, which the window manager gives no keys, takes them.
@@ -549,7 +599,7 @@ impl WindowContext {
     }
 
     pub(crate) fn request_close(&self) {
-        self.0.link.order(Order::Close);
+        self.0.link.close();
         self.poll();
     }
 
@@ -564,7 +614,7 @@ impl WindowContext {
         if let Some(window) = self.0.window.borrow().as_ref()
             && let Err(error) = window.request_poll()
         {
-            log::warn!("the editor's window does not answer: {error}");
+            log::warn!("{}", WindowNotAnswering(error));
         }
     }
 

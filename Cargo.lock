@@ -2006,6 +2006,7 @@ dependencies = [
  "raw-window-handle",
  "windows 0.101.0",
  "x11rb",
+ "xkeysym",
  "zbus",
 ]
 

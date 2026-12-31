@@ -14,6 +14,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: an effect whose main input the host turned off, or gives no buffers for, processes silence, so that its tail goes on, where it fell silent at once.
 - `cargo plugframe validate` builds clap-validator without the flags `RUSTFLAGS` or a cargo configuration sets for the plugin, as a sanitizer's, with which it could fail to build.
 - VST3: on Linux, a host that gives its run loop only by its component handler or the editor's frame is told the plugin's notices, as a changed latency.
+- plugframe-ui: on Linux, a text field takes the input method again after it was restarted, started after the editor, or stopped answering for a while, where Korean could not be typed until the editor was opened again.
+- plugframe-ui: on Linux, a key types and is a shortcut by the keyboard's current layout, Caps Lock and Shift, where the editor kept those from when it opened.
+- plugframe-ui: on Linux, pasting text copied in the host no longer freezes the host for about 24 seconds.
+- plugframe-ui: on Linux, a key held down is one press that repeats, where it was let go and pressed again each time.
+- plugframe-ui: on Linux, an editor nothing moves in no longer asks the X server hundreds of things a second on the host's main thread.
+- plugframe-ui: on Linux, a process that ends right after the editor closed no longer crashes now and then.
+- plugframe-ui: on Linux, the editor draws on after a panic while it painted a frame.
 
 ## [0.4.1] - 2026-12-29
 

@@ -10,7 +10,7 @@ public API or a change in behavior in an issue before writing the code, and repo
 - The toolchain in `rust-toolchain.toml`, with rustfmt and Clippy, `cargo-deny` 0.20.2 and Python 3.11.4 or later.
 - macOS on Apple Silicon: Xcode and CMake. Windows x64: the MSVC Rust toolchain, Visual Studio's C++ tools, CMake and
   PowerShell 7. Linux x86_64: a C++ compiler, CMake, Make, unzip, curl, pkg-config, the ALSA headers (`libasound2-dev`
-  on Debian and Ubuntu), OpenGL and EGL, and `xvfb-run`.
+  on Debian and Ubuntu), OpenGL and EGL, `xvfb-run` and `dbus-run-session`.
 - For the AAX builds, the AAX SDK from Avid, named by `AAX_SDK_DIR`. Without it the verify scripts leave them out.
 
 ## Checking a change

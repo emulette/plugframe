@@ -2,8 +2,9 @@
 //! paints with OpenGL the frames the main thread laid out. The OpenGL context is this thread's alone, so that the host's
 //! own on the main thread stays as the host left it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::mem;
@@ -22,7 +23,7 @@ use egui::{ClippedPrimitive, TextureId};
 use plugframe::panics;
 
 use super::errors::NoOpenGl;
-use super::typing::Said;
+use super::typing::{Line, Said};
 use super::window::Pulse;
 use crate::errors::CursorNotShown;
 
@@ -33,8 +34,10 @@ pub(super) enum Sent {
     Tick,
     /// Another thread asks for a frame.
     Redraw,
-    /// What the window's input method says.
-    Said(Said),
+    /// What the window's input method says, over the line it was reached on.
+    Said(Line, Said),
+    /// The clipboard's text, read for the window; none where it holds none.
+    Read(Option<String>),
     /// The frame given last is painted.
     Painted,
     /// The window is gone: nothing comes after.
@@ -45,7 +48,6 @@ pub(super) enum Sent {
 pub(super) enum Order {
     Cursor(MouseCursor),
     Timer(Duration),
-    Close,
 }
 
 /// A frame laid out, to be painted.
@@ -64,6 +66,8 @@ pub(super) struct Painting {
 pub(super) struct Link {
     came: Mutex<VecDeque<Sent>>,
     orders: Mutex<Vec<Order>>,
+    /// The window's thread is to close the window, and to end.
+    closes: AtomicBool,
     painting: Mutex<Option<Painting>>,
     /// A frame given is being painted now.
     busy: AtomicBool,
@@ -86,6 +90,7 @@ impl Link {
         Self {
             came: Mutex::default(),
             orders: Mutex::default(),
+            closes: AtomicBool::new(false),
             painting: Mutex::default(),
             busy: AtomicBool::new(false),
             failed: Mutex::default(),
@@ -145,6 +150,11 @@ impl Link {
         lock(&self.orders).push(order);
     }
 
+    /// Has the window's thread close the window once it is polled.
+    pub(super) fn close(&self) {
+        self.closes.store(true, Ordering::SeqCst);
+    }
+
     /// Gives `painting` to be painted, in place of one not painted yet, whose changes to the textures it takes on.
     pub(super) fn paint(&self, mut painting: Painting) {
         let mut waiting = lock(&self.painting);
@@ -165,6 +175,22 @@ impl Link {
         lock(&self.painting).is_some() || self.busy.load(Ordering::SeqCst)
     }
 
+    /// Has `paint` paint the frame given last; none where there is none. It is painted however `paint` ends, so that the
+    /// main thread gives the next though this one panicked.
+    fn paint_with(&self, paint: impl FnOnce(Option<Painting>) -> Result<(), NoOpenGl>) {
+        struct Painted<'a>(&'a Link);
+        impl Drop for Painted<'_> {
+            fn drop(&mut self) {
+                self.0.painted();
+            }
+        }
+        let given = self.begin();
+        let _painted = Painted(self);
+        if let Err(failed) = paint(given) {
+            *lock(&self.failed) = Some(failed);
+        }
+    }
+
     /// Takes the frame to be painted, which `is_painting` says until `painted`.
     fn begin(&self) -> Option<Painting> {
         let mut waiting = lock(&self.painting);
@@ -172,10 +198,7 @@ impl Link {
         waiting.take()
     }
 
-    fn painted(&self, failed: Option<NoOpenGl>) {
-        if failed.is_some() {
-            *lock(&self.failed) = failed;
-        }
+    fn painted(&self) {
         if self.busy.swap(false, Ordering::SeqCst) {
             self.send(Sent::Painted);
         }
@@ -196,6 +219,13 @@ impl Link {
 pub(super) struct Opened {
     pub(super) handle: PlatformHandle,
     pub(super) max_texture_side: usize,
+}
+
+/// Dropped as the window's thread ends, once the window and its OpenGL context are gone.
+pub(super) type Ending = mpsc::SyncSender<Infallible>;
+
+thread_local! {
+    static ENDING: Cell<Option<Ending>> = const { Cell::new(None) };
 }
 
 /// Has the system's OpenGL stay loaded until the process ends. baseview closes it with each window, and it may then be
@@ -265,12 +295,14 @@ pub(super) struct Painter {
 }
 
 impl Painter {
-    /// Makes what paints the window of `window`, and tells `opened` of it.
+    /// Makes what paints the window of `window`, and tells `opened` of it; this thread drops `ending` as it ends.
     pub(super) fn open(
         window: WindowContext,
         link: Arc<Link>,
         opened: &mpsc::SyncSender<Opened>,
+        ending: Ending,
     ) -> Result<Self, HandlerError> {
+        ENDING.set(Some(ending));
         let canvas = Canvas::new(&window)?;
         opened.send(Opened {
             handle: window.platform_handle(),
@@ -287,9 +319,8 @@ impl Painter {
     /// Paints the frame given last, or the one before again where there is none.
     fn paint(&self) {
         let size = self.window.size().physical;
-        let given = self.link.begin();
-        let painted = self.canvas.borrow_mut().paint(given, size);
-        self.link.painted(painted.err());
+        self.link
+            .paint_with(|given| self.canvas.borrow_mut().paint(given, size));
     }
 
     fn follow_orders(&self) {
@@ -304,7 +335,6 @@ impl Painter {
                     Ok(timer) => *self.timer.borrow_mut() = Some(timer),
                     Err(error) => log::error!("the editor's window has no timer: {error}"),
                 },
-                Order::Close => self.window.request_close(),
             }
         }
     }
@@ -324,6 +354,9 @@ impl WindowHandler for Painter {
                 self.paint();
             }
         });
+        if self.link.closes.load(Ordering::SeqCst) {
+            self.window.request_close();
+        }
     }
 
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
@@ -421,5 +454,36 @@ impl Drop for Canvas {
         self.painter.destroy();
         // SAFETY: nothing draws with the context after its painter.
         let _ = unsafe { self.context.make_not_current() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_whose_painting_panics_is_done_and_the_next_is_painted() {
+        let link = Link::new(Arc::default(), None);
+        let frame = || Painting {
+            primitives: Vec::new(),
+            pixels_per_point: 1.0,
+            background: [0.0; 4],
+            set: Vec::new(),
+            free: Vec::new(),
+        };
+        link.paint(frame());
+        panics::caught((), || {
+            link.paint_with(|_| panic!("a frame that does not paint"));
+        });
+        assert!(!link.is_painting());
+        assert!(matches!(link.next(), Some(Sent::Painted)));
+
+        link.paint(frame());
+        let mut painted = false;
+        link.paint_with(|given| {
+            painted = given.is_some();
+            Ok(())
+        });
+        assert!(painted);
     }
 }

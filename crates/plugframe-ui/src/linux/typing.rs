@@ -5,7 +5,7 @@
 //! not take it, those after it waiting: the main thread waits for none. What the input method composes shows in the
 //! field, as egui draws it, and its candidates by the field's cursor. A key it took comes to the editor as a key an
 //! input method takes, which types nothing. Without an input method, or with one that stops answering, the keys type
-//! what the keyboard's layout says.
+//! what the keyboard's layout says, until one is there again: as it starts, or as the next field is typed in.
 //!
 //! A thread of its own connects, and hands on what the input method says until the window closes.
 
@@ -24,10 +24,10 @@ use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use x11rb::protocol::xproto::KeyPressEvent;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::{Message, Type};
+use zbus::names::OwnedUniqueName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::errors::NoInputMethod;
-use super::keys;
 use super::painter::{Link, Sent};
 use super::window::WindowContext;
 use super::x11;
@@ -65,7 +65,7 @@ pub(super) enum Said {
         keycode: u32,
         released: bool,
     },
-    /// It is gone.
+    /// It is gone. Another may be `Ready` later.
     Gone,
 }
 
@@ -125,78 +125,172 @@ impl Context {
 enum Reached {
     #[default]
     Connecting,
+    /// Connected to the desktop, which has no input method now.
+    Waiting(Connection),
     Open(Context),
     /// The window closed, or goes on without an input method.
     Over,
 }
 
+/// The window's way to an input method, by which what comes over another one before it is told apart.
 #[derive(Clone, Default)]
-struct Line(Arc<Mutex<Reached>>);
+pub(super) struct Line(Arc<Mutex<Reached>>);
 
 impl Line {
     fn reached(&self) -> MutexGuard<'_, Reached> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Notes where the thread got to, unless the line is over: whether it is not.
+    fn reach(&self, now: Reached) -> bool {
+        let mut reached = self.reached();
+        if matches!(*reached, Reached::Over) {
+            return false;
+        }
+        *reached = now;
+        true
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(*self.reached(), Reached::Open(_))
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     fn call(&self, call: &Call) -> Option<NonZeroU32> {
         match &*self.reached() {
             Reached::Open(context) => context.call(call),
-            Reached::Connecting | Reached::Over => None,
+            Reached::Connecting | Reached::Waiting(_) | Reached::Over => None,
         }
     }
 
     /// Lets the input method go, which ends the thread.
     fn hang_up(&self) {
         let reached = mem::replace(&mut *self.reached(), Reached::Over);
-        if let Reached::Open(context) = reached {
-            context.call(&Call::Destroy);
-            if let Err(error) = context.connection.close() {
-                log::debug!("the input method's connection did not close: {error}");
+        let connection = match reached {
+            Reached::Open(context) => {
+                context.call(&Call::Destroy);
+                context.connection
             }
+            Reached::Waiting(connection) => connection,
+            Reached::Connecting | Reached::Over => return,
+        };
+        if let Err(error) = connection.close() {
+            log::debug!("the input method's connection did not close: {error}");
         }
     }
 }
 
-/// Connects to the input method, and hands what it says to `link` until `line` is over.
-fn listen(line: &Line, link: &Link) -> zbus::Result<()> {
-    let connection = Connection::session()?;
-    let messages = MessageIterator::from(&connection);
+/// Has the desktop's bus give `connection` the messages of `rule`.
+fn watch(connection: &Connection, rule: &str) -> zbus::Result<()> {
+    connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "AddMatch",
+            &(rule,),
+        )
+        .map(drop)
+}
+
+/// Opens an input context on the input method named `name` on the bus: the context, and the name that is the input
+/// method's alone. The desktop starts one for the name they share, where it can.
+fn open(connection: &Connection, name: &str) -> zbus::Result<(Context, Option<OwnedUniqueName>)> {
     let reply = connection.call_method(
-        Some(PORTAL),
+        Some(name),
         "/org/freedesktop/IBus",
         Some("org.freedesktop.IBus.Portal"),
         "CreateInputContext",
         &("plugframe",),
     )?;
     let path: OwnedObjectPath = reply.body().deserialize()?;
-    for rule in [
-        format!("type='signal',sender='{PORTAL}',interface='{CONTEXT}',path='{path}'"),
-        format!("type='signal',member='NameOwnerChanged',arg0='{PORTAL}'"),
-    ] {
-        connection.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "AddMatch",
-            &(rule,),
-        )?;
-    }
-    let context = Context { connection, path };
+    watch(
+        connection,
+        &format!("type='signal',sender='{PORTAL}',interface='{CONTEXT}',path='{path}'"),
+    )?;
+    let context = Context {
+        connection: connection.clone(),
+        path,
+    };
     context.call(&Call::Capabilities);
-    {
-        let mut reached = line.reached();
-        if matches!(*reached, Reached::Over) {
-            return Ok(());
-        }
-        *reached = Reached::Open(context);
-    }
-    link.send(Sent::Said(Said::Ready));
-    for message in messages {
-        if let Some(said) = said(&message?) {
-            link.send(Sent::Said(said));
+    let owner = reply.header().sender().map(|name| name.to_owned().into());
+    Ok((context, owner))
+}
+
+/// Connects to the input method, and to each that takes its place, and hands what it says to `link` until `line` is
+/// over.
+fn listen(line: &Line, link: &Link) -> zbus::Result<()> {
+    let say = |said| link.send(Sent::Said(line.clone(), said));
+    let connection = Connection::session()?;
+    let mut messages = MessageIterator::from(&connection);
+    watch(
+        &connection,
+        &format!("type='signal',member='NameOwnerChanged',arg0='{PORTAL}'"),
+    )?;
+    let mut name = PORTAL.to_owned();
+    while line.reach(Reached::Waiting(connection.clone())) {
+        let owner = match open(&connection, &name) {
+            Ok((context, owner)) => {
+                if !line.reach(Reached::Open(context)) {
+                    break;
+                }
+                say(Said::Ready);
+                owner
+            }
+            Err(error) => {
+                // As on a desktop without one.
+                log::info!("{}", NoInputMethod(error));
+                None
+            }
+        };
+        let mut open = line.is_open();
+        // Until another input method is there.
+        loop {
+            let Some(message) = messages.next() else {
+                return Ok(());
+            };
+            let message = message?;
+            match changed_owner(&message) {
+                // Of the input method the context is on, which the desktop started for it.
+                Some(new) if open && new == owner => {}
+                Some(new) => {
+                    if mem::take(&mut open) {
+                        line.reach(Reached::Waiting(connection.clone()));
+                        say(Said::Gone);
+                    }
+                    // By its own name, for which the desktop starts none: one that ends as soon as it is started is not
+                    // started over and over.
+                    if let Some(new) = new {
+                        name = new.to_string();
+                        break;
+                    }
+                }
+                None if open => {
+                    if let Some(said) = said(&message) {
+                        say(said);
+                    }
+                }
+                None => {}
+            }
         }
     }
     Ok(())
+}
+
+/// Who has the input method's name on the bus as of `message`, no one where it was given up; none for a message of
+/// anything else.
+fn changed_owner(message: &Message) -> Option<Option<OwnedUniqueName>> {
+    let header = message.header();
+    if message.message_type() != Type::Signal
+        || header.member().map(|member| member.as_str()) != Some("NameOwnerChanged")
+    {
+        return None;
+    }
+    let (_name, _old, new): (String, String, String) = message.body().deserialize().ok()?;
+    Some(OwnedUniqueName::try_from(new).ok())
 }
 
 /// What `message` says; none for one that is not for the editor, or that is not as IBus has it.
@@ -230,7 +324,6 @@ fn said(message: &Message) -> Option<Said> {
                     released: state & RELEASED != 0,
                 })
             }
-            "NameOwnerChanged" => Some(Said::Gone),
             _ => None,
         },
         Type::MethodCall => None,
@@ -356,7 +449,9 @@ pub(crate) struct Composer {
     /// The window's input, which egui takes as it draws.
     input: Rc<RefCell<RawInput>>,
     /// The input method, from the first field typed in on.
-    line: RefCell<Option<Line>>,
+    line: RefCell<Line>,
+    /// A field was typed in as of the last frame.
+    typed_in: Cell<bool>,
     composition: RefCell<Composition>,
     /// The call that has the input method drop a composition: what it says before the answer is of that one.
     dropping: Cell<Option<NonZeroU32>>,
@@ -376,6 +471,7 @@ pub(crate) fn take_text_input(
         window: window.clone(),
         input,
         line: RefCell::default(),
+        typed_in: Cell::new(false),
         composition: RefCell::default(),
         dropping: Cell::new(None),
         queue: RefCell::default(),
@@ -388,24 +484,27 @@ pub(crate) fn take_text_input(
 
 impl Composer {
     fn call(&self, call: &Call) -> Option<NonZeroU32> {
-        self.line.borrow().as_ref()?.call(call)
+        self.line.borrow().call(call)
     }
 
+    /// Reaches for an input method, anew where the last reaching found none: calling one may have the desktop start it.
     fn connect(&self) {
         let mut line = self.line.borrow_mut();
-        if line.is_some() {
+        if line.is_open() {
             return;
         }
-        let new = line.insert(Line::default()).clone();
+        line.hang_up();
+        *line = Line::default();
+        let new = line.clone();
         let link = Arc::clone(self.window.link());
         let listening = thread::Builder::new()
             .name("plugframe input method".to_owned())
             .spawn(move || {
                 if let Err(error) = listen(&new, &link) {
-                    // As on a desktop without one.
                     log::info!("{}", NoInputMethod(error));
                 }
-                link.send(Sent::Said(Said::Gone));
+                new.hang_up();
+                link.send(Sent::Said(new, Said::Gone));
             });
         if let Err(error) = listening {
             log::warn!("{}", NoInputMethod(error));
@@ -441,12 +540,7 @@ impl Composer {
 
     /// Asks the input method about `key`, which the display gave as `raw`.
     fn ask(&self, key: &KeyboardEvent, raw: &KeyPressEvent) -> Option<NonZeroU32> {
-        let typed = match &key.key {
-            Key::Character(text) => text.chars().next().map(keys::keysym),
-            Key::Named(_) => None,
-        };
-        // A key that types nothing by itself, as a dead key, is known by its keysym alone.
-        let keysym = typed.or_else(|| x11::current()?.keysym(raw))?;
+        let keysym = x11::current()?.keysym(raw)?;
         let mut state = u32::from(u16::from(raw.state));
         if key.state == KeyState::Up {
             state |= RELEASED;
@@ -454,8 +548,12 @@ impl Composer {
         self.call(&Call::Key(keysym, kernel_keycode(raw), state))
     }
 
-    /// Takes what the input method said: the keys that are the editor's now, in order.
-    pub(super) fn hear(&self, said: Said) -> Vec<Pressed> {
+    /// Takes what the input method on `line` said: the keys that are the editor's now, in order. What came over a line
+    /// before this one is none of the window's.
+    pub(super) fn hear(&self, line: &Line, said: Said) -> Vec<Pressed> {
+        if !self.line.borrow().is(line) {
+            return Vec::new();
+        }
         match said {
             Said::Ready => self.window.request_redraw(),
             Said::Answered { call, took } => {
@@ -500,14 +598,12 @@ impl Composer {
             return Vec::new();
         }
         log::warn!("the input method does not answer: the editor goes on without one");
+        self.line.borrow().hang_up();
         self.go_without()
     }
 
-    /// Goes on without an input method, for as long as the window is open: the keys it has are the editor's.
+    /// Goes on without an input method until one is `Ready`: the keys it has are the editor's.
     fn go_without(&self) -> Vec<Pressed> {
-        if let Some(line) = &*self.line.borrow() {
-            line.hang_up();
-        }
         self.told.set(false);
         self.dropping.set(None);
         let events = self.composition.borrow_mut().ended();
@@ -528,7 +624,7 @@ impl Composer {
             }
         }
         let typed_in = ime.is_some();
-        if typed_in {
+        if !self.typed_in.replace(typed_in) && typed_in {
             self.connect();
         }
         if typed_in != self.told.get() {
@@ -559,9 +655,7 @@ impl Composer {
 
 impl Drop for Composer {
     fn drop(&mut self) {
-        if let Some(line) = &*self.line.borrow() {
-            line.hang_up();
-        }
+        self.line.borrow().hang_up();
     }
 }
 
@@ -571,6 +665,7 @@ mod tests {
     use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KeyButMask};
 
     use super::*;
+    use crate::platform::keys;
 
     fn pressed(text: &str, code: Code) -> Pressed {
         let raw = KeyPressEvent {

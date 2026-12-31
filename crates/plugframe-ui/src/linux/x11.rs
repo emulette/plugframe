@@ -2,18 +2,19 @@
 //! thread's own. A window may close at any time, the host's among them: what the display refuses is as if it were not
 //! there.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use baseview::{Error, HandlerError};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
-use keyboard_types::{KeyState, KeyboardEvent};
+use keyboard_types::{Key, KeyState, KeyboardEvent};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::Event;
-use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
+use x11rb::protocol::xkb::{self, ConnectionExt as _, MapPart, VMod};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
     ConnectionExt as _, EventMask, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask,
@@ -73,6 +74,26 @@ pub(super) fn id(window: &impl HasWindowHandle) -> Option<Window> {
     }
 }
 
+/// Where a window is among those around it, on the screen in pixels.
+#[derive(Clone, Copy)]
+pub(super) struct Placed {
+    /// It and every window it is in are shown.
+    viewable: bool,
+    pub(super) own: Rect,
+    /// The top-level window it is in, with the window manager's frame around it, and without.
+    pub(super) outer: Rect,
+    pub(super) content: Rect,
+    /// The part of the screen the top-level window is on that windows open in.
+    pub(super) work: Rect,
+}
+
+/// A key as the display gave it.
+pub(super) struct Given {
+    pub(super) event: KeyPressEvent,
+    /// The key is held: the display repeats it, as a release with a press at the same moment.
+    pub(super) repeats: bool,
+}
+
 /// Where the pointer is, in pixels, and whether a button is held.
 pub(super) struct Pointer {
     pub(super) on_screen: Pos2,
@@ -89,6 +110,10 @@ pub(super) struct Display {
     takers: RefCell<Vec<(Window, (Window, InputFocus))>>,
     /// The keys the display gave the editor's windows, which the windows' own threads take as well.
     keys: RefCell<VecDeque<KeyPressEvent>>,
+    /// The key whose release the display gave last as a part of its repeating, with when.
+    repeated: Cell<Option<(u8, u32)>>,
+    /// Where the editor's windows are, until the display tells of a change.
+    placed: RefCell<Vec<(Window, Placed)>>,
     /// The clipboard, from its first use on.
     clipboard: RefCell<Option<arboard::Clipboard>>,
 }
@@ -98,58 +123,139 @@ impl Display {
         let (connection, screen) = RustConnection::connect(None).map_err(NoDisplay)?;
         let root = connection.setup().roots[screen].root;
         let atoms = Atoms::new(&connection)?.reply()?;
+        // The protocol has a client name the version of the extension it speaks before it asks anything of it.
+        connection.xkb_use_extension(1, 0)?.reply()?;
+        // What `work_area` hangs on.
+        connection.change_window_attributes(
+            root,
+            &ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
+        )?;
+        connection
+            .randr_select_input(root, NotifyMask::SCREEN_CHANGE | NotifyMask::CRTC_CHANGE)?
+            .check()?;
         Ok(Self {
             connection,
             root,
             atoms,
             takers: RefCell::default(),
             keys: RefCell::default(),
+            repeated: Cell::new(None),
+            placed: RefCell::default(),
             clipboard: RefCell::default(),
         })
     }
 
-    /// Runs `run` with the clipboard; none where there is none, or `run` fails with it, as for one that holds no text.
+    /// Runs `run` with the clipboard, which stays open from then on.
     pub(super) fn with_clipboard<T>(
         &self,
         run: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
-    ) -> Option<T> {
+    ) -> Result<T, arboard::Error> {
         let mut clipboard = self.clipboard.borrow_mut();
-        let ran = match &mut *clipboard {
+        match &mut *clipboard {
             Some(clipboard) => run(clipboard),
             none => arboard::Clipboard::new().and_then(|opened| run(none.insert(opened))),
-        };
-        match ran {
-            Ok(given) => Some(given),
-            Err(arboard::Error::ContentNotAvailable) => None,
-            Err(error) => {
-                log::warn!("the editor did not reach the clipboard: {error}");
-                None
-            }
         }
     }
 
-    /// Has the display give this connection the keys of `window` too, for `raw_key`.
-    pub(super) fn watch_keys(&self, window: Window) -> Result<(), ReplyError> {
+    /// Has the display tell this connection of the keys of `window`, the editor's, too, for `raw_key`, and of its place,
+    /// for `placed`.
+    pub(super) fn watch(&self, window: Window) -> Result<(), ReplyError> {
         self.connection
             .change_window_attributes(
                 window,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::KEY_PRESS | EventMask::KEY_RELEASE),
+                &ChangeWindowAttributesAux::new().event_mask(
+                    EventMask::KEY_PRESS
+                        | EventMask::KEY_RELEASE
+                        | EventMask::STRUCTURE_NOTIFY
+                        | EventMask::PROPERTY_CHANGE,
+                ),
             )?
             .check()
     }
 
-    /// `key`, which the thread of `window` took, as the display gave it; none for one another program sent the window,
-    /// as a host that hands its own keys on does.
-    pub(super) fn raw_key(&self, window: Window, key: &KeyboardEvent) -> Option<KeyPressEvent> {
-        // The display's answer comes after every event it gave before, the window's thread's among them.
-        self.connection.get_input_focus().ok()?.reply().ok()?;
-        let mut keys = self.keys.borrow_mut();
+    /// Takes what the display told since it was last asked, without waiting for more: keeps the keys, and forgets where
+    /// the windows are if one of those around them, or the screen, changed.
+    fn take_events(&self) {
         while let Ok(Some(event)) = self.connection.poll_for_event() {
-            if let Event::KeyPress(raw) | Event::KeyRelease(raw) = event {
-                keys.push_back(raw);
+            match event {
+                Event::KeyPress(raw) | Event::KeyRelease(raw) => {
+                    self.keys.borrow_mut().push_back(raw);
+                }
+                Event::ConfigureNotify(_)
+                | Event::ReparentNotify(_)
+                | Event::MapNotify(_)
+                | Event::UnmapNotify(_)
+                | Event::DestroyNotify(_)
+                | Event::RandrScreenChangeNotify(_)
+                | Event::RandrNotify(_) => self.forget_places(),
+                Event::PropertyNotify(changed)
+                    if [
+                        self.atoms.WM_STATE,
+                        self.atoms._NET_CURRENT_DESKTOP,
+                        self.atoms._NET_WORKAREA,
+                    ]
+                    .contains(&changed.atom) =>
+                {
+                    self.forget_places();
+                }
+                _ => {}
             }
         }
+    }
+
+    /// Has `placed` ask the display again, as after a change of the editor's own, which the display may tell of later.
+    pub(super) fn forget_places(&self) {
+        self.placed.borrow_mut().clear();
+    }
+
+    /// Where `window`, one `watch` was given, is; none for one that is gone. The display is asked only once something
+    /// changed.
+    pub(super) fn placed(&self, window: Window) -> Option<Placed> {
+        self.take_events();
+        let known = self
+            .placed
+            .borrow()
+            .iter()
+            .find_map(|(known, placed)| (*known == window).then_some(*placed));
+        if known.is_some() {
+            return known;
+        }
+        // Watched before it is asked about, so that a change after the answer is told.
+        let ancestry = self.ancestry_with(window, |around| {
+            // One that went is no parent of `window` by now, which is told of itself.
+            let _ = self.connection.change_window_attributes(
+                around,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
+            );
+        });
+        let outer = self.rect(*ancestry.last()?)?;
+        let placed = Placed {
+            viewable: self
+                .connection
+                .get_window_attributes(window)
+                .ok()?
+                .reply()
+                .ok()?
+                .map_state
+                == MapState::VIEWABLE,
+            own: self.rect(window)?,
+            outer,
+            content: self.rect(self.top_level_of(&ancestry)?)?,
+            work: self.work_area(outer)?,
+        };
+        self.placed.borrow_mut().push((window, placed));
+        Some(placed)
+    }
+
+    /// `key`, which the thread of `window` took, as the display gave it; none for one another program sent the window,
+    /// as a host that hands its own keys on does.
+    pub(super) fn raw_key(&self, window: Window, key: &KeyboardEvent) -> Option<Given> {
+        // The display's answer comes after every event it gave before, the window's thread's among them.
+        self.connection.get_input_focus().ok()?.reply().ok()?;
+        self.take_events();
+        let mut keys = self.keys.borrow_mut();
         // The highest bit marks an event a program sent.
         let kind = match key.state {
             KeyState::Down => KEY_PRESS_EVENT,
@@ -161,38 +267,78 @@ impl Display {
                 && raw.response_type == kind
                 && code.is_none_or(|code| raw.detail == code)
         })?;
-        let raw = keys.remove(at)?;
+        let event = keys.remove(at)?;
         // Those before it are none the window's thread is still to give.
         let mut index = 0;
         keys.retain(|other| {
             index += 1;
             other.event != window || index > at
         });
-        Some(raw)
+        let this = (event.detail, event.time);
+        let repeats = match key.state {
+            KeyState::Up => {
+                // The display gives the two together, so that the press is there with the release.
+                let repeats = keys.iter().any(|next| {
+                    next.event == window
+                        && next.response_type == KEY_PRESS_EVENT
+                        && (next.detail, next.time) == this
+                });
+                self.repeated.set(repeats.then_some(this));
+                repeats
+            }
+            KeyState::Down => self.repeated.take() == Some(this),
+        };
+        Some(Given { event, repeats })
     }
 
-    /// The keysym of the key of `raw` on the keyboard's layout, with the modifiers held; none where it has none.
+    /// The keysym of the key of `raw` as the keyboard is laid out now, by the layout chosen and the modifiers held as it
+    /// was struck; none where it has none.
     pub(super) fn keysym(&self, raw: &KeyPressEvent) -> Option<u32> {
-        let mapping = self
+        self.keysym_with(raw, raw.state)
+    }
+
+    fn keysym_with(&self, raw: &KeyPressEvent, state: KeyButMask) -> Option<u32> {
+        let map = self
             .connection
-            .get_keyboard_mapping(raw.detail, 1)
+            .xkb_get_map(
+                xkb::ID::USE_CORE_KBD.into(),
+                MapPart::KEY_TYPES,
+                MapPart::KEY_SYMS,
+                0,
+                0,
+                raw.detail,
+                1,
+                0,
+                0,
+                0,
+                0,
+                VMod::default(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
             .ok()?
             .reply()
-            .ok()?;
-        let state = u16::from(raw.state);
-        let held = |modifier: KeyButMask| usize::from(state & u16::from(modifier) != 0);
-        // The two layouts X11 tells of come first, two keysyms each, and the first's with AltGr after them.
-        let layout = usize::from(state >> 13 & 1);
-        let level = held(KeyButMask::SHIFT);
-        let at = if held(KeyButMask::MOD5) == 1 {
-            4 + level
-        } else {
-            2 * layout + level
-        };
-        [at, level, 0]
-            .into_iter()
-            .filter_map(|at| mapping.keysyms.get(at).copied())
-            .find(|&keysym| keysym != x11rb::NO_SYMBOL)
+            .ok()?
+            .map;
+        keys::symbol(&map.types_rtrn?, map.syms_rtrn?.first()?, state)
+    }
+
+    /// What `key`, which the display gave as `raw`, types: baseview knows the keyboard as it was when the window opened,
+    /// and the keys that came to the window since alone. With Ctrl it is the key itself, without Shift, as baseview
+    /// gives a shortcut's.
+    pub(super) fn typed(&self, raw: &KeyPressEvent, key: &Key) -> Option<Key> {
+        if !matches!(key, Key::Character(_)) {
+            return None;
+        }
+        let mut state = raw.state;
+        if state.contains(KeyButMask::CONTROL) {
+            state = state.remove(KeyButMask::SHIFT | KeyButMask::LOCK);
+        }
+        self.keysym_with(raw, state).map(keys::typed)
     }
 
     /// Gives `raw`, a key the editor in `window` does not take, to the host's window around it, as if the editor were
@@ -265,15 +411,16 @@ impl Display {
 
     /// Whether `window` and every window it is in are shown.
     pub(super) fn is_viewable(&self, window: Window) -> bool {
-        self.connection
-            .get_window_attributes(window)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .is_some_and(|attributes| attributes.map_state == MapState::VIEWABLE)
+        self.placed(window).is_some_and(|placed| placed.viewable)
     }
 
     /// `window` and the windows it is in, from the inside out, without the root.
     fn ancestry(&self, window: Window) -> Vec<Window> {
+        self.ancestry_with(window, |_| {})
+    }
+
+    /// `ancestry`, with `found` called with each window around `window` before the display is asked what it is in.
+    fn ancestry_with(&self, window: Window, found: impl Fn(Window)) -> Vec<Window> {
         let mut ancestry = vec![window];
         let mut inner = window;
         while ancestry.len() < DEEPEST
@@ -285,6 +432,7 @@ impl Display {
             && tree.parent != x11rb::NONE
             && tree.parent != self.root
         {
+            found(tree.parent);
             ancestry.push(tree.parent);
             inner = tree.parent;
         }

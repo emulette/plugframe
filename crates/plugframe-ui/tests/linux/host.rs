@@ -17,12 +17,14 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
     AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ButtonPressEvent,
-    ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask, GetGeometryReply,
-    InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask, MOTION_NOTIFY_EVENT, MapState,
-    Motion, MotionNotifyEvent, Window, WindowClass,
+    ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    GetGeometryReply, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask,
+    MOTION_NOTIFY_EVENT, MapState, Motion, MotionNotifyEvent, PropMode, SELECTION_NOTIFY_EVENT,
+    SelectionNotifyEvent, Window, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// Long past what the editor takes, for a machine under load.
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -188,6 +190,17 @@ impl Host {
         self.parameters.normalized(index)
     }
 
+    /// How many windows are in the host's.
+    pub fn windows(&self) -> usize {
+        let tree = self
+            .connection
+            .query_tree(self.window)
+            .expect("the display answers")
+            .reply()
+            .expect("the host's window is there");
+        tree.children.len()
+    }
+
     /// The editor's window in the host's.
     pub fn editor_window(&self) -> Window {
         let tree = self
@@ -261,6 +274,15 @@ impl Host {
     /// Presses the key with the X11 keycode `key`, and lets it go, as the user does.
     pub fn strike(&self, key: u8) {
         self.fake(KEY_PRESS_EVENT, key, (0, 0));
+        self.fake(KEY_RELEASE_EVENT, key, (0, 0));
+    }
+
+    /// Presses `key`, which stays held until `let_key_go`.
+    pub fn hold_key(&self, key: u8) {
+        self.fake(KEY_PRESS_EVENT, key, (0, 0));
+    }
+
+    pub fn let_key_go(&self, key: u8) {
         self.fake(KEY_RELEASE_EVENT, key, (0, 0));
     }
 
@@ -345,6 +367,102 @@ impl Host {
             .expect("the display says")
             .owner
             != x11rb::NONE
+    }
+
+    /// Takes the clipboard as a host does that gives what it copied on this thread alone, in `give_copied`.
+    pub fn copy(&self) {
+        self.connection
+            .set_selection_owner(self.window, self.atom("CLIPBOARD"), x11rb::CURRENT_TIME)
+            .expect("the display answers")
+            .check()
+            .expect("the host's window takes the clipboard");
+    }
+
+    /// Gives `text`, which the host copied, to those that asked for it since.
+    pub fn give_copied(&self, text: &str) {
+        self.focus();
+        while let Some(event) = self
+            .connection
+            .poll_for_event()
+            .expect("the display answers")
+        {
+            let Event::SelectionRequest(asked) = event else {
+                continue;
+            };
+            let utf8 = self.atom("UTF8_STRING");
+            let property = if asked.target == utf8 {
+                self.connection
+                    .change_property8(
+                        PropMode::REPLACE,
+                        asked.requestor,
+                        asked.property,
+                        utf8,
+                        text.as_bytes(),
+                    )
+                    .expect("the display answers")
+                    .check()
+                    .expect("who asked is there");
+                asked.property
+            } else {
+                x11rb::NONE
+            };
+            self.send(
+                asked.requestor,
+                SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: 0,
+                    time: asked.time,
+                    requestor: asked.requestor,
+                    selection: asked.selection,
+                    target: asked.target,
+                    property,
+                },
+            );
+        }
+    }
+
+    fn atom(&self, name: &str) -> u32 {
+        self.connection
+            .intern_atom(false, name.as_bytes())
+            .expect("the display answers")
+            .reply()
+            .expect("the display names an atom")
+            .atom
+    }
+
+    /// Moves the host's window, as the user drags it.
+    pub fn move_to(&self, at: (i32, i32)) {
+        self.connection
+            .configure_window(self.window, &ConfigureWindowAux::new().x(at.0).y(at.1))
+            .expect("the display answers")
+            .check()
+            .expect("the host's window is there");
+    }
+
+    /// Has the key with the X11 keycode `key` type `keysyms`, without and with Shift, as another layout of the
+    /// keyboard has it, until what is given back drops.
+    pub fn lay_out(&self, key: u8, keysyms: [u32; 2]) -> impl Drop {
+        struct Before(RustConnection, u8, u8, Vec<u32>);
+        impl Drop for Before {
+            fn drop(&mut self) {
+                let Self(connection, key, per_key, keysyms) = self;
+                let _ = connection
+                    .change_keyboard_mapping(1, *key, *per_key, keysyms)
+                    .map(|cookie| cookie.check());
+            }
+        }
+        let (connection, _) = RustConnection::connect(None).expect("the display answers");
+        let before = connection
+            .get_keyboard_mapping(key, 1)
+            .expect("the display answers")
+            .reply()
+            .expect("the key is on the keyboard");
+        connection
+            .change_keyboard_mapping(1, key, 2, &keysyms)
+            .expect("the display answers")
+            .check()
+            .expect("the display takes a layout");
+        Before(connection, key, before.keysyms_per_keycode, before.keysyms)
     }
 
     fn fake(&self, kind: u8, detail: u8, at: (i16, i16)) {

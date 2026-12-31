@@ -72,12 +72,9 @@ pub(crate) fn has_keys(window: &impl HasWindowHandle) -> bool {
 /// The largest size the editor in `window` can have on the screen its window is on, in logical pixels, as
 /// `frame::fit_size` has it; none where the display does not say.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
-    let (display, own) = (x11::current()?, id(window)?);
-    let view = display.rect(own)?;
-    let (outer, content) = display.frames(own)?;
-    let work = display.work_area(outer)?;
+    let placed = x11::current()?.placed(id(window)?)?;
     let [work, outer, content, view] =
-        [work, outer, content, view].map(|rect| logical(window, rect));
+        [placed.work, placed.outer, placed.content, placed.own].map(|rect| logical(window, rect));
     Some(frame::fit_size(work, outer, content, view))
 }
 

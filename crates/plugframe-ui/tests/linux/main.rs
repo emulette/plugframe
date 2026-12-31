@@ -5,10 +5,13 @@
 #![cfg(target_os = "linux")]
 
 mod host;
+mod input_method;
 
 use std::cell::{Cell, RefCell};
 use std::env;
-use std::process::Command;
+use std::fs;
+use std::path::Path;
+use std::process::{self, Command};
 use std::rc::Rc;
 
 use plugframe::testing::HostEdit;
@@ -17,6 +20,7 @@ use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, vec2};
 use plugframe_ui::{Item, editor, widgets};
 
 use host::Host;
+use input_method::{InputMethod, SYLLABLE};
 
 const GAIN: Param<f64> = Param::new(&LIST, 0);
 /// The X11 keycodes of the keys a test strikes.
@@ -24,6 +28,8 @@ const A: u8 = 38;
 const C: u8 = 54;
 const V: u8 = 55;
 const CONTROL: u8 = 37;
+const SHIFT: u8 = 50;
+const CAPS_LOCK: u8 = 66;
 const ESCAPE: u8 = 9;
 const DOWN: u8 = 116;
 const ENTER: u8 = 36;
@@ -71,6 +77,30 @@ fn opengl_stays_loaded_as_the_editor_closes() {
     assert!(!loaded.is_null());
 }
 
+/// The process may end right after, and its libraries with it, which the window's thread is not to be in then.
+#[test]
+fn a_closed_editor_leaves_no_window_and_no_thread_behind() {
+    let host = Host::new(&LIST);
+    // A thread has the name of the one that started it, unless it is given its own: the test's, for those of the editor.
+    let named = |task: &Path| fs::read_to_string(task.join("comm")).ok();
+    let own = named(Path::new("/proc/thread-self"));
+    let threads = || {
+        fs::read_dir("/proc/self/task")
+            .expect("the system lists the threads")
+            .filter(|task| task.as_ref().is_ok_and(|task| named(&task.path()) == own))
+            .count()
+    };
+    // What the first editor starts may stay.
+    drop(host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {})));
+    let before = threads();
+    for _ in 0..10 {
+        let open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
+        assert_eq!(host.editor_size(), (200, 100));
+        drop(open);
+        assert_eq!((host.windows(), threads()), (0, before));
+    }
+}
+
 /// As in a host started from a terminal on a Wayland desktop. The test runs itself again with the variable set, which
 /// this process, whose other tests run meanwhile, is not to have.
 #[test]
@@ -90,14 +120,10 @@ fn an_editor_opens_where_the_environment_names_another_egl_platform() {
         return;
     }
     let host = Host::new(&LIST);
-    let open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
+    let _open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
     assert_eq!(host.editor_size(), (200, 100));
     // The host's own windows may be Wayland's.
     assert_eq!(env::var_os(VARIABLE).as_deref(), Some(PLATFORM.as_ref()));
-    drop(open);
-    // SAFETY: ends the process. The libraries' exit handlers are left out, as libEGL's now and then finds the heap
-    // corrupted when a process ends right after its editor closed, which is not what this test is about.
-    unsafe { libc::_exit(0) };
 }
 
 #[test]
@@ -229,6 +255,189 @@ fn a_text_copied_is_pasted() {
     host.strike_with(CONTROL, V);
     host.strike_with(CONTROL, V);
     host.until(&*open, || *text.borrow() == "aa");
+}
+
+/// Clicks the one field of `field`'s editor, which takes the keys.
+fn click_field(host: &Host, open: &dyn plugframe::OpenEditor) {
+    host.take_keys();
+    host.point((60, 12));
+    host.click();
+    host.until(open, || !host.has_keys());
+}
+
+#[test]
+fn a_key_types_by_the_keyboard_as_it_is_whatever_changed_it_out_of_the_editor() {
+    let host = Host::new(&LIST);
+    let (editor, text) = field();
+    let open = host.open(editor);
+    host.take_keys();
+    host.point((700, 500));
+
+    host.strike(CAPS_LOCK);
+    click_field(&host, &*open);
+    host.strike(A);
+    host.until(&*open, || !text.borrow().is_empty());
+    host.strike(CAPS_LOCK);
+    assert_eq!(*text.borrow(), "A");
+
+    // Shift is let go once the host's window has the keys again.
+    host.hold_key(SHIFT);
+    host.strike(A);
+    host.until(&*open, || text.borrow().len() == 2);
+    host.take_keys();
+    host.point((700, 500));
+    host.let_key_go(SHIFT);
+    click_field(&host, &*open);
+    host.strike(A);
+    // The second click where the first was may select what is typed over then.
+    host.until(&*open, || text.borrow().ends_with('a'));
+}
+
+#[test]
+fn a_key_types_and_is_a_shortcut_by_the_layout_chosen_after_the_editor_opened() {
+    const EF: [u32; 2] = [0x6c6, 0x6e6];
+    let host = Host::new(&LIST);
+    let (editor, text) = field();
+    let open = host.open(editor);
+    click_field(&host, &*open);
+    {
+        // The Russian ф and Ф, by the keysyms such layouts name them by.
+        let _russian = host.lay_out(A, EF);
+        host.strike(A);
+        host.strike_with(SHIFT, A);
+        host.until(&*open, || text.borrow().chars().count() == 2);
+        assert_eq!(*text.borrow(), "фФ");
+    }
+    // As on AZERTY, A is where a US keyboard has another letter: Ctrl with it selects all, which is typed over.
+    let _french = host.lay_out(V, [u32::from('a'), u32::from('A')]);
+    host.strike_with(CONTROL, V);
+    host.strike(C);
+    host.until(&*open, || *text.borrow() == "c");
+}
+
+#[test]
+fn a_key_held_is_pressed_once_and_repeated_until_it_is_let_go() {
+    let host = Host::new(&LIST);
+    let text = Rc::new(RefCell::new(String::new()));
+    let taken = Rc::new(RefCell::new(Vec::new()));
+    let (shown, seen) = (Rc::clone(&text), Rc::clone(&taken));
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |ui, (), frame| {
+        ui.text_edit_singleline(&mut *shown.borrow_mut());
+        seen.borrow_mut()
+            .extend(frame.raw_keys().iter().map(|key| (key.pressed, key.repeat)));
+    }));
+    click_field(&host, &*open);
+    host.hold_key(A);
+    host.until(&*open, || text.borrow().len() > 3);
+    host.let_key_go(A);
+    host.until(&*open, || taken.borrow().last() == Some(&(false, false)));
+    let taken = taken.borrow();
+    assert_eq!(taken.first(), Some(&(true, false)));
+    let repeated = &taken[1..taken.len() - 1];
+    assert!(repeated.iter().all(|key| *key == (true, true)), "{taken:?}");
+}
+
+#[test]
+fn a_text_the_host_copied_is_pasted_though_the_host_gives_it_on_its_main_thread_alone() {
+    let host = Host::new(&LIST);
+    let (editor, text) = field();
+    let open = host.open(editor);
+    click_field(&host, &*open);
+    host.copy();
+    host.strike_with(CONTROL, V);
+    host.until(&*open, || {
+        host.give_copied("from the host");
+        *text.borrow() == "from the host"
+    });
+}
+
+#[test]
+fn the_size_that_fits_follows_the_host_s_window() {
+    let host = Host::new(&LIST);
+    let fits = Rc::new(Cell::new(None));
+    let fit = Rc::clone(&fits);
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |_, (), frame| {
+        fit.set(frame.fit_size());
+    }));
+    host.until(&*open, || fits.get().is_some());
+    let before = fits.get();
+    host.move_to((0, 200));
+    host.until(&*open, || fits.get() != before);
+    host.move_to((0, 0));
+    host.until(&*open, || fits.get() == before);
+}
+
+/// The input method may start after the editor, start anew, or stop answering for a while. The test runs itself again on
+/// a bus of its own, away from the desktop's input method.
+#[test]
+fn an_input_method_is_typed_with_whenever_it_is_there() {
+    const NAME: &str = "an_input_method_is_typed_with_whenever_it_is_there";
+    const VARIABLE: &str = "PLUGFRAME_TEST_BUS";
+    if env::var_os(VARIABLE).is_none() {
+        // Keeps the display's pointer and keys from the other tests meanwhile.
+        let _host = Host::new(&LIST);
+        // The usual bus starts the services installed, the desktop's own input method among them.
+        let config = env::temp_dir().join(format!("plugframe-test-bus-{}.conf", process::id()));
+        fs::write(
+            &config,
+            r#"<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default">
+            <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>
+            </policy></busconfig>"#,
+        )
+        .expect("the test's temporary folder can be written");
+        let status = Command::new("dbus-run-session")
+            .arg("--config-file")
+            .arg(&config)
+            .arg("--")
+            .arg(env::current_exe().expect("the test knows its program"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(VARIABLE, "1")
+            .status()
+            .expect("dbus-run-session runs");
+        let _ = fs::remove_file(config);
+        assert!(status.success(), "{status}");
+        return;
+    }
+    let host = Host::new(&LIST);
+    let (editor, text) = field();
+    let open = host.open(editor);
+    let typed = |expected: &str| {
+        host.strike(A);
+        host.until(&*open, || !text.borrow().is_empty());
+        assert_eq!(text.take(), expected);
+    };
+    click_field(&host, &*open);
+    typed("a");
+
+    let input_method = InputMethod::start();
+    host.until(&*open, || input_method.has_focus());
+    typed(SYLLABLE);
+    // Its answer is there in time, though the host comes to it late.
+    input_method.slow_down(true);
+    host.strike(A);
+    host.until(&*open, || input_method.asked() > 1);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a host held up for longer than the editor waits for an answer"
+    )]
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    host.until(&*open, || !text.borrow().is_empty());
+    assert_eq!(text.take(), SYLLABLE);
+    input_method.slow_down(false);
+
+    drop(input_method);
+    let input_method = InputMethod::start();
+    host.until(&*open, || input_method.has_focus());
+    typed(SYLLABLE);
+
+    input_method.hang(true);
+    typed("a");
+    input_method.hang(false);
+    host.take_keys();
+    host.until(&*open, || host.has_keys());
+    click_field(&host, &*open);
+    host.until(&*open, || input_method.has_focus());
+    typed(SYLLABLE);
 }
 
 /// Opens an editor whose button opens a menu, and its menu: the choice made is in the cell given back.

@@ -494,6 +494,9 @@ struct EditorWindow<S> {
     retry_at: Cell<Option<Instant>>,
     /// The keys the window took since the last frame, as the system gave them, which the editor's next frame gets.
     raw_keys: RefCell<Vec<RawKey>>,
+    /// The pastes that wait for the clipboard's text, each by the field it was typed in, if any.
+    #[cfg(target_os = "linux")]
+    pastes: RefCell<Vec<Option<egui::Id>>>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
     /// The window has the keyboard, as each frame's input says: the system tells only as it changes, and egui's own
@@ -646,6 +649,8 @@ impl<S: 'static> EditorWindow<S> {
             redraw_at: Cell::new(None),
             retry_at: Cell::new(None),
             raw_keys: RefCell::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            pastes: RefCell::new(Vec::new()),
             input,
             focused: Cell::new(true),
             hovered: RefCell::new(Vec::new()),
@@ -1761,12 +1766,26 @@ impl<S: 'static> EditorWindow<S> {
         match key {
             Some(egui::Key::C) => self.push(egui::Event::Copy),
             Some(egui::Key::X) => self.push(egui::Event::Cut),
-            Some(egui::Key::V) => {
-                if let Some(text) = clipboard::text() {
-                    self.push(egui::Event::Paste(text));
-                }
-            }
+            Some(egui::Key::V) => self.paste(),
             _ => {}
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn paste(&self) {
+        if let Some(text) = clipboard::text() {
+            self.push(egui::Event::Paste(text));
+        }
+    }
+
+    /// Has the clipboard read, whose text `pasted` takes, for the field that has the focus.
+    #[cfg(target_os = "linux")]
+    fn paste(&self) {
+        let mut pastes = self.pastes.borrow_mut();
+        pastes.push(self.egui.memory(|memory| memory.focused()));
+        // One read is under way: its text is for this one too.
+        if pastes.len() == 1 {
+            clipboard::read(&self.window);
         }
     }
 
@@ -1965,6 +1984,22 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             Event::Window(_) => EventStatus::Captured,
             Event::Keyboard(key) => self.on_key(key),
             _ => EventStatus::Ignored,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pasted(&self, text: Option<String>) {
+        panics::caught((), || {
+            let pastes = self.pastes.take();
+            let Some(text) = text else {
+                return;
+            };
+            // A field left meanwhile takes nothing, nor does the one the focus went to.
+            let focused = self.egui.memory(|memory| memory.focused());
+            for _ in pastes.iter().filter(|&&field| field == focused) {
+                self.push(egui::Event::Paste(text.clone()));
+            }
+            self.window.request_redraw();
         })
     }
 

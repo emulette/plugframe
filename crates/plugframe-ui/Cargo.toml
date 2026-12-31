@@ -154,7 +154,9 @@ percent-encoding = "2.3.2"
 x11rb = { version = "0.13.2", default-features = false, features = [
     "randr",
     "resource_manager",
+    "xkb",
 ] }
+xkeysym = "0.2.1"
 zbus = { version = "5.19.0", default-features = false, features = [
     "async-io",
     "blocking-api",
