@@ -20,3 +20,4 @@ The changes:
   the standard library's in place of hashbrown's.
 - Each `unsafe` block says why it is sound, and nested `if`s are collapsed, as plugframe's lints ask.
 - A question the host asks while the view is in no window is answered with nothing in place of a panic.
+- A range of text whose end is past the largest number is answered with nothing in place of an overflow.

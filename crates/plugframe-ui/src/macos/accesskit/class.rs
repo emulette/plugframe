@@ -171,6 +171,10 @@ macro_rules! stateful_class {
 pub(super) use stateful_class;
 
 /// Frees the object's state, then deallocates it as its superclass does.
+///
+/// # Safety
+///
+/// The runtime calls it, as the `dealloc` of an object of `T`'s class.
 unsafe extern "C" fn dealloc<T: Stateful>(this: *mut AnyObject, _cmd: Sel) {
     let registered = T::registered();
     // SAFETY: the runtime deallocates an object of `T`'s class, alive until the superclass's `dealloc` returns; its

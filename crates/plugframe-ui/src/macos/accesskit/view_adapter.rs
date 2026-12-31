@@ -80,7 +80,7 @@ fn associated_object(view: &NSView) -> Option<&AssociatedObject> {
 // Without its adapter, as after the adapter is dropped, the view answers as an `NSView`, the superclass of baseview's
 // view class.
 
-unsafe extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject> {
+extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject> {
     caught(null_mut(), || {
         let Some(associated) = associated_object(this) else {
             // SAFETY: NSView's `accessibilityChildren` takes nothing and gives an array it does not own, or nil.
@@ -94,7 +94,7 @@ unsafe extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject
     })
 }
 
-unsafe extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
+extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
     caught(null_mut(), || {
         let Some(associated) = associated_object(this) else {
             // SAFETY: NSView's `accessibilityFocusedUIElement` takes nothing and gives an object it does not own, or
@@ -109,7 +109,7 @@ unsafe extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
     })
 }
 
-unsafe extern "C" fn hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSObject {
+extern "C" fn hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSObject {
     caught(null_mut(), || {
         let Some(associated) = associated_object(this) else {
             // SAFETY: NSView's `accessibilityHitTest:` takes a point and gives an object it does not own, or nil.
@@ -184,15 +184,15 @@ impl ViewAdapter {
             add_method(
                 class,
                 sel!(accessibilityChildren),
-                children as unsafe extern "C" fn(_, _) -> _,
+                children as extern "C" fn(_, _) -> _,
             ) && add_method(
                 class,
                 sel!(accessibilityFocusedUIElement),
-                focus as unsafe extern "C" fn(_, _) -> _,
+                focus as extern "C" fn(_, _) -> _,
             ) && add_method(
                 class,
                 sel!(accessibilityHitTest:),
-                hit_test as unsafe extern "C" fn(_, _, _) -> _,
+                hit_test as extern "C" fn(_, _, _) -> _,
             )
         };
         if !added {

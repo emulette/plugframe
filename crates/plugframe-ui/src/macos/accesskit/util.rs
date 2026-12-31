@@ -14,8 +14,8 @@ pub(crate) fn from_ns_range<'a>(node: &'a NodeRef<'a>, ns_range: NSRange) -> Opt
     let pos = node.text_position_from_global_utf16_index(ns_range.location)?;
     let mut range = pos.to_degenerate_range();
     if ns_range.length > 0 {
-        let end =
-            node.text_position_from_global_utf16_index(ns_range.location + ns_range.length)?;
+        let end = ns_range.location.checked_add(ns_range.length)?;
+        let end = node.text_position_from_global_utf16_index(end)?;
         range.set_end(end);
     }
     Some(range)
@@ -111,4 +111,38 @@ pub(crate) fn to_color_attribute(color: Color) -> Id<AnyObject> {
     // SAFETY: a `CGColorRef` is a Core Foundation object, which an Objective-C retain retains, from the color, still
     // alive.
     unsafe { Id::retain(cg_color as *mut AnyObject) }.expect("a color has its CGColor")
+}
+
+#[cfg(test)]
+mod tests {
+    use accesskit::{Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+    use accesskit_consumer::Tree;
+
+    use super::*;
+
+    #[test]
+    fn a_range_that_ends_past_the_text_or_the_largest_number_is_none() {
+        let (field, run) = (NodeId(0), NodeId(1));
+        let mut text = Node::new(Role::TextRun);
+        text.set_value("abc");
+        text.set_character_lengths([1, 1, 1]);
+        let mut input = Node::new(Role::TextInput);
+        input.set_children(vec![run]);
+        let update = TreeUpdate {
+            nodes: vec![(field, input), (run, text)],
+            tree: Some(TreeInfo::new(field)),
+            tree_id: TreeId::ROOT,
+            focus: field,
+        };
+        let tree = Tree::new(update, false);
+        let field = tree.state().root();
+        for (location, length, text) in [(1, 2, Some("bc")), (1, 3, None), (1, usize::MAX, None)] {
+            let range = from_ns_range(&field, NSRange::new(location, length));
+            assert_eq!(
+                range.map(|range| range.text()).as_deref(),
+                text,
+                "{length} from {location}"
+            );
+        }
+    }
 }

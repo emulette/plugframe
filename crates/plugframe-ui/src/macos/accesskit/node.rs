@@ -1306,219 +1306,198 @@ mod methods {
         unsafe {
             builder.add_method(
                 sel!(accessibilityParent),
-                parent as unsafe extern "C" fn(_, _) -> _,
+                parent as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityWindow),
-                window as unsafe extern "C" fn(_, _) -> _,
+                window as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityTopLevelUIElement),
-                top_level as unsafe extern "C" fn(_, _) -> _,
+                top_level as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityChildren),
-                children as unsafe extern "C" fn(_, _) -> _,
+                children as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityChildrenInNavigationOrder),
-                children_in_navigation_order as unsafe extern "C" fn(_, _) -> _,
+                children_in_navigation_order as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilitySelectedChildren),
-                selected_children as unsafe extern "C" fn(_, _) -> _,
+                selected_children as extern "C" fn(_, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityFrame),
-                frame as unsafe extern "C" fn(_, _) -> _,
-            );
-            builder.add_method(
-                sel!(accessibilityRole),
-                role as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityFrame), frame as extern "C" fn(_, _) -> _);
+            builder.add_method(sel!(accessibilityRole), role as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(accessibilitySubrole),
-                sub_role as unsafe extern "C" fn(_, _) -> _,
+                sub_role as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityRoleDescription),
-                role_description as unsafe extern "C" fn(_, _) -> _,
+                role_description as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityIdentifier),
-                identifier as unsafe extern "C" fn(_, _) -> _,
+                identifier as extern "C" fn(_, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityTitle),
-                title as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityTitle), title as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(accessibilityHelp),
-                description as unsafe extern "C" fn(_, _) -> _,
+                description as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityPlaceholderValue),
-                placeholder as unsafe extern "C" fn(_, _) -> _,
+                placeholder as extern "C" fn(_, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityValue),
-                value as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityValue), value as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(setAccessibilityValue:),
-                set_value as unsafe extern "C" fn(_, _, _),
+                set_value as extern "C" fn(_, _, _),
             );
             builder.add_method(
                 sel!(accessibilityMinValue),
-                min_value as unsafe extern "C" fn(_, _) -> _,
+                min_value as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityMaxValue),
-                max_value as unsafe extern "C" fn(_, _) -> _,
+                max_value as extern "C" fn(_, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityURL),
-                url as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityURL), url as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(accessibilityOrientation),
-                orientation as unsafe extern "C" fn(_, _) -> _,
+                orientation as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(isAccessibilityElement),
-                is_accessibility_element as unsafe extern "C" fn(_, _) -> _,
+                is_accessibility_element as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(isAccessibilityFocused),
-                is_focused as unsafe extern "C" fn(_, _) -> _,
+                is_focused as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(isAccessibilityEnabled),
-                is_enabled as unsafe extern "C" fn(_, _) -> _,
+                is_enabled as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(setAccessibilityFocused:),
-                set_focused as unsafe extern "C" fn(_, _, _),
+                set_focused as extern "C" fn(_, _, _),
             );
             builder.add_method(
                 sel!(accessibilityPerformPress),
-                press as unsafe extern "C" fn(_, _) -> _,
+                press as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityPerformIncrement),
-                increment as unsafe extern "C" fn(_, _) -> _,
+                increment as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityPerformDecrement),
-                decrement as unsafe extern "C" fn(_, _) -> _,
+                decrement as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityNotifiesWhenDestroyed),
-                notifies_when_destroyed as unsafe extern "C" fn(_, _) -> _,
+                notifies_when_destroyed as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityNumberOfCharacters),
-                number_of_characters as unsafe extern "C" fn(_, _) -> _,
+                number_of_characters as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilitySelectedText),
-                selected_text as unsafe extern "C" fn(_, _) -> _,
+                selected_text as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilitySelectedTextRange),
-                selected_text_range as unsafe extern "C" fn(_, _) -> _,
+                selected_text_range as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityInsertionPointLineNumber),
-                insertion_point_line_number as unsafe extern "C" fn(_, _) -> _,
+                insertion_point_line_number as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityRangeForLine:),
-                range_for_line as unsafe extern "C" fn(_, _, _) -> _,
+                range_for_line as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityRangeForPosition:),
-                range_for_position as unsafe extern "C" fn(_, _, _) -> _,
+                range_for_position as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityStringForRange:),
-                string_for_range as unsafe extern "C" fn(_, _, _) -> _,
+                string_for_range as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityAttributedStringForRange:),
-                attributed_string_for_range as unsafe extern "C" fn(_, _, _) -> _,
+                attributed_string_for_range as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityFrameForRange:),
-                frame_for_range as unsafe extern "C" fn(_, _, _) -> _,
+                frame_for_range as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityLineForIndex:),
-                line_for_index as unsafe extern "C" fn(_, _, _) -> _,
+                line_for_index as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityRangeForIndex:),
-                range_for_index as unsafe extern "C" fn(_, _, _) -> _,
+                range_for_index as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityStyleRangeForIndex:),
-                style_range_for_index as unsafe extern "C" fn(_, _, _) -> _,
+                style_range_for_index as extern "C" fn(_, _, _) -> _,
             );
             builder.add_method(
                 sel!(setAccessibilitySelectedTextRange:),
-                set_selected_text_range as unsafe extern "C" fn(_, _, _),
+                set_selected_text_range as extern "C" fn(_, _, _),
             );
             builder.add_method(
                 sel!(isAccessibilityRequired),
-                is_required as unsafe extern "C" fn(_, _) -> _,
+                is_required as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(isAccessibilitySelected),
-                is_selected as unsafe extern "C" fn(_, _) -> _,
+                is_selected as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(setAccessibilitySelected:),
-                set_selected as unsafe extern "C" fn(_, _, _),
+                set_selected as extern "C" fn(_, _, _),
             );
             builder.add_method(
                 sel!(accessibilityAttributeValue:),
-                accessibility_attribute_value as unsafe extern "C" fn(_, _, _) -> _,
+                accessibility_attribute_value as extern "C" fn(_, _, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityRows),
-                rows as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityRows), rows as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(accessibilitySelectedRows),
-                selected_rows as unsafe extern "C" fn(_, _) -> _,
+                selected_rows as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityPerformPick),
-                pick as unsafe extern "C" fn(_, _) -> _,
+                pick as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityLinkedUIElements),
-                linked_ui_elements as unsafe extern "C" fn(_, _) -> _,
+                linked_ui_elements as extern "C" fn(_, _) -> _,
             );
-            builder.add_method(
-                sel!(accessibilityTabs),
-                tabs as unsafe extern "C" fn(_, _) -> _,
-            );
+            builder.add_method(sel!(accessibilityTabs), tabs as extern "C" fn(_, _) -> _);
             builder.add_method(
                 sel!(isAccessibilityModal),
-                is_modal as unsafe extern "C" fn(_, _) -> _,
+                is_modal as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityActionNames),
-                action_names as unsafe extern "C" fn(_, _) -> _,
+                action_names as extern "C" fn(_, _) -> _,
             );
             builder.add_method(
                 sel!(accessibilityPerformAction:),
-                perform_action as unsafe extern "C" fn(_, _, _),
+                perform_action as extern "C" fn(_, _, _),
             );
             builder.add_method(
                 sel!(isAccessibilitySelectorAllowed:),
-                is_selector_allowed as unsafe extern "C" fn(_, _, _) -> _,
+                is_selector_allowed as extern "C" fn(_, _, _) -> _,
             );
         }
     }
@@ -1528,154 +1507,143 @@ mod methods {
         object.map_or(null_mut(), |object| Id::autorelease_return(object).cast())
     }
 
-    unsafe extern "C" fn parent(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn parent(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.parent()))
     }
 
-    unsafe extern "C" fn window(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn window(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.window()))
     }
 
-    unsafe extern "C" fn top_level(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn top_level(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.top_level()))
     }
 
-    unsafe extern "C" fn children(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn children(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.children()))
     }
 
-    unsafe extern "C" fn children_in_navigation_order(
-        this: &PlatformNode,
-        _cmd: Sel,
-    ) -> *mut AnyObject {
+    extern "C" fn children_in_navigation_order(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.children_in_navigation_order()))
     }
 
-    unsafe extern "C" fn selected_children(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn selected_children(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.selected_children()))
     }
 
-    unsafe extern "C" fn frame(this: &PlatformNode, _cmd: Sel) -> NSRect {
+    extern "C" fn frame(this: &PlatformNode, _cmd: Sel) -> NSRect {
         caught(NSRect::default(), || this.frame())
     }
 
-    unsafe extern "C" fn role(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn role(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(Some(this.role())))
     }
 
-    unsafe extern "C" fn sub_role(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn sub_role(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.sub_role()))
     }
 
-    unsafe extern "C" fn role_description(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn role_description(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.role_description()))
     }
 
-    unsafe extern "C" fn identifier(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn identifier(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.identifier()))
     }
 
-    unsafe extern "C" fn title(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn title(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.title()))
     }
 
-    unsafe extern "C" fn description(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn description(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.description()))
     }
 
-    unsafe extern "C" fn placeholder(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn placeholder(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.placeholder()))
     }
 
-    unsafe extern "C" fn value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.value()))
     }
 
-    unsafe extern "C" fn set_value(this: &PlatformNode, _cmd: Sel, value: &NSObject) {
+    extern "C" fn set_value(this: &PlatformNode, _cmd: Sel, value: &NSObject) {
         caught((), || this.set_value(value))
     }
 
-    unsafe extern "C" fn min_value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn min_value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.min_value()))
     }
 
-    unsafe extern "C" fn max_value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn max_value(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.max_value()))
     }
 
-    unsafe extern "C" fn url(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn url(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.url()))
     }
 
-    unsafe extern "C" fn orientation(this: &PlatformNode, _cmd: Sel) -> NSAccessibilityOrientation {
+    extern "C" fn orientation(this: &PlatformNode, _cmd: Sel) -> NSAccessibilityOrientation {
         caught(NSAccessibilityOrientation::Unknown, || this.orientation())
     }
 
-    unsafe extern "C" fn is_accessibility_element(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_accessibility_element(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_accessibility_element()))
     }
 
-    unsafe extern "C" fn is_focused(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_focused(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_focused()))
     }
 
-    unsafe extern "C" fn is_enabled(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_enabled(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_enabled()))
     }
 
-    unsafe extern "C" fn set_focused(this: &PlatformNode, _cmd: Sel, focused: Bool) {
+    extern "C" fn set_focused(this: &PlatformNode, _cmd: Sel, focused: Bool) {
         caught((), || this.set_focused(focused.as_bool()))
     }
 
-    unsafe extern "C" fn press(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn press(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.press()))
     }
 
-    unsafe extern "C" fn increment(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn increment(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.increment()))
     }
 
-    unsafe extern "C" fn decrement(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn decrement(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.decrement()))
     }
 
-    unsafe extern "C" fn notifies_when_destroyed(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn notifies_when_destroyed(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.notifies_when_destroyed()))
     }
 
-    unsafe extern "C" fn number_of_characters(this: &PlatformNode, _cmd: Sel) -> NSInteger {
+    extern "C" fn number_of_characters(this: &PlatformNode, _cmd: Sel) -> NSInteger {
         caught(0, || this.number_of_characters())
     }
 
-    unsafe extern "C" fn selected_text(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn selected_text(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.selected_text()))
     }
 
-    unsafe extern "C" fn selected_text_range(this: &PlatformNode, _cmd: Sel) -> NSRange {
+    extern "C" fn selected_text_range(this: &PlatformNode, _cmd: Sel) -> NSRange {
         caught(NSRange::default(), || this.selected_text_range())
     }
 
-    unsafe extern "C" fn insertion_point_line_number(this: &PlatformNode, _cmd: Sel) -> NSInteger {
+    extern "C" fn insertion_point_line_number(this: &PlatformNode, _cmd: Sel) -> NSInteger {
         caught(0, || this.insertion_point_line_number())
     }
 
-    unsafe extern "C" fn range_for_line(
-        this: &PlatformNode,
-        _cmd: Sel,
-        line_index: NSInteger,
-    ) -> NSRange {
+    extern "C" fn range_for_line(this: &PlatformNode, _cmd: Sel, line_index: NSInteger) -> NSRange {
         caught(NSRange::default(), || this.range_for_line(line_index))
     }
 
-    unsafe extern "C" fn range_for_position(
-        this: &PlatformNode,
-        _cmd: Sel,
-        point: NSPoint,
-    ) -> NSRange {
+    extern "C" fn range_for_position(this: &PlatformNode, _cmd: Sel, point: NSPoint) -> NSRange {
         caught(NSRange::default(), || this.range_for_position(point))
     }
 
-    unsafe extern "C" fn string_for_range(
+    extern "C" fn string_for_range(
         this: &PlatformNode,
         _cmd: Sel,
         range: NSRange,
@@ -1683,7 +1651,7 @@ mod methods {
         caught(null_mut(), || returned(this.string_for_range(range)))
     }
 
-    unsafe extern "C" fn attributed_string_for_range(
+    extern "C" fn attributed_string_for_range(
         this: &PlatformNode,
         _cmd: Sel,
         range: NSRange,
@@ -1693,27 +1661,19 @@ mod methods {
         })
     }
 
-    unsafe extern "C" fn frame_for_range(this: &PlatformNode, _cmd: Sel, range: NSRange) -> NSRect {
+    extern "C" fn frame_for_range(this: &PlatformNode, _cmd: Sel, range: NSRange) -> NSRect {
         caught(NSRect::default(), || this.frame_for_range(range))
     }
 
-    unsafe extern "C" fn line_for_index(
-        this: &PlatformNode,
-        _cmd: Sel,
-        index: NSInteger,
-    ) -> NSInteger {
+    extern "C" fn line_for_index(this: &PlatformNode, _cmd: Sel, index: NSInteger) -> NSInteger {
         caught(0, || this.line_for_index(index))
     }
 
-    unsafe extern "C" fn range_for_index(
-        this: &PlatformNode,
-        _cmd: Sel,
-        index: NSInteger,
-    ) -> NSRange {
+    extern "C" fn range_for_index(this: &PlatformNode, _cmd: Sel, index: NSInteger) -> NSRange {
         caught(NSRange::default(), || this.range_for_index(index))
     }
 
-    unsafe extern "C" fn style_range_for_index(
+    extern "C" fn style_range_for_index(
         this: &PlatformNode,
         _cmd: Sel,
         index: NSInteger,
@@ -1721,23 +1681,23 @@ mod methods {
         caught(NSRange::default(), || this.style_range_for_index(index))
     }
 
-    unsafe extern "C" fn set_selected_text_range(this: &PlatformNode, _cmd: Sel, range: NSRange) {
+    extern "C" fn set_selected_text_range(this: &PlatformNode, _cmd: Sel, range: NSRange) {
         caught((), || this.set_selected_text_range(range))
     }
 
-    unsafe extern "C" fn is_required(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_required(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_required()))
     }
 
-    unsafe extern "C" fn is_selected(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_selected(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_selected()))
     }
 
-    unsafe extern "C" fn set_selected(this: &PlatformNode, _cmd: Sel, selected: Bool) {
+    extern "C" fn set_selected(this: &PlatformNode, _cmd: Sel, selected: Bool) {
         caught((), || this.set_selected(selected.as_bool()))
     }
 
-    unsafe extern "C" fn accessibility_attribute_value(
+    extern "C" fn accessibility_attribute_value(
         this: &PlatformNode,
         _cmd: Sel,
         attr: &NSString,
@@ -1747,43 +1707,39 @@ mod methods {
         })
     }
 
-    unsafe extern "C" fn rows(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn rows(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.rows()))
     }
 
-    unsafe extern "C" fn selected_rows(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn selected_rows(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.selected_rows()))
     }
 
-    unsafe extern "C" fn pick(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn pick(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.pick()))
     }
 
-    unsafe extern "C" fn linked_ui_elements(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn linked_ui_elements(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.linked_ui_elements()))
     }
 
-    unsafe extern "C" fn tabs(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn tabs(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(this.tabs()))
     }
 
-    unsafe extern "C" fn is_modal(this: &PlatformNode, _cmd: Sel) -> Bool {
+    extern "C" fn is_modal(this: &PlatformNode, _cmd: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_modal()))
     }
 
-    unsafe extern "C" fn action_names(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
+    extern "C" fn action_names(this: &PlatformNode, _cmd: Sel) -> *mut AnyObject {
         caught(null_mut(), || returned(Some(this.action_names())))
     }
 
-    unsafe extern "C" fn perform_action(this: &PlatformNode, _cmd: Sel, action: &NSString) {
+    extern "C" fn perform_action(this: &PlatformNode, _cmd: Sel, action: &NSString) {
         caught((), || this.perform_action(action))
     }
 
-    unsafe extern "C" fn is_selector_allowed(
-        this: &PlatformNode,
-        _cmd: Sel,
-        selector: Sel,
-    ) -> Bool {
+    extern "C" fn is_selector_allowed(this: &PlatformNode, _cmd: Sel, selector: Sel) -> Bool {
         caught(Bool::NO, || Bool::new(this.is_selector_allowed(selector)))
     }
 }
