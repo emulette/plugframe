@@ -719,7 +719,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
             if state == 0 {
-                self.shared.processing.store(false, Ordering::Relaxed);
+                self.shared.processing.stop();
                 self.shared.audio.reset();
                 self.restart_incoming();
             }
@@ -743,10 +743,13 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let transport = transport(unsafe { data.processContext.as_ref() });
             let parameters = &self.shared.instance.parameters;
             let frames = data.numSamples.max(0) as usize;
+            let mode = process_mode(data.processMode);
             // Noted before the block's changes are taken, which the controller's values would take effect ahead of. A
             // host that does not process hands over its changes in calls without frames, which are no processing.
             if frames > 0 {
-                self.shared.processing.store(true, Ordering::Relaxed);
+                self.shared
+                    .processing
+                    .block(self.shared.processing.now(), mode);
             }
             // SAFETY: the host passes valid parameter changes for the call, or null.
             let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
@@ -814,7 +817,6 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     outputs.push(channel);
                 }
             }
-            let mode = process_mode(data.processMode);
             // An effect whose channels hold its input processes as many frames as they hold.
             let plain = !(P::MIDI_INPUT || P::MIDI_OUTPUT || apart || !shape.output);
             let block = if plain && outputs.is_empty() {

@@ -63,6 +63,7 @@ mod midi;
 mod orchestral;
 mod parameters;
 mod presonus;
+mod processing;
 mod processor;
 mod programs;
 mod progress;

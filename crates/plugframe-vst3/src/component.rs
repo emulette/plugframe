@@ -55,6 +55,7 @@ use crate::gain_reduction::ReductionMeter;
 use crate::midi;
 use crate::orchestral::IInfo;
 use crate::presonus::IGainReductionInfo;
+use crate::processing::HostProcessing;
 use crate::programs;
 use crate::progress::HostProgress;
 use crate::reaper;
@@ -87,11 +88,15 @@ pub(crate) struct Shared<P: Vst3Plugin> {
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
     program: AtomicUsize,
-    /// Whether the host processes, from a block to the end of processing: it then sends the processor each change and
-    /// tells the controller the values besides, at a time of its own.
-    pub(crate) processing: AtomicBool,
+    /// Whether the host processes: it then sends the processor each change and tells the controller the values besides,
+    /// at a time of its own.
+    pub(crate) processing: HostProcessing,
     /// Whether the host set the I/O mode to offline processing, which the next set-up's `Setup::offline_edit` takes.
     pub(crate) offline_io: AtomicBool,
+    /// Whether a timer of the contexts' or the handler's run loop tells the host the plugin's notices: the one of an
+    /// editor's frame then leaves them to it.
+    #[cfg(target_os = "linux")]
+    pub(crate) ticks: AtomicBool,
 }
 
 /// What `Shared::program` holds before a factory preset is chosen or a state restored: the program change parameter is
@@ -221,7 +226,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
     pub(crate) editor: RefCell<Option<Rc<KeptEditor>>>,
-    /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
+    /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`; on Linux, where the
+    /// contexts' run loop takes no timer, while the host gives a handler whose run loop does.
     notices: RefCell<Option<NoticesTimer>>,
     /// REAPER's function that says what it restores a state for, where REAPER is the host, from `initialize` to
     /// `terminate`.
@@ -230,6 +236,9 @@ pub(crate) struct Component<P: Vst3Plugin> {
     /// that one gives none; on its UI thread alone.
     #[cfg(target_os = "linux")]
     context_run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
+    /// Whether that run loop took the notices' timer as the host initialized the component.
+    #[cfg(target_os = "linux")]
+    context_ticks: Cell<bool>,
 }
 
 /// Every interface the class has, those only some plugins offer last.
@@ -321,8 +330,10 @@ impl<P: Vst3Plugin> Component<P> {
                 active: Mutex::new(false),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
-                processing: AtomicBool::new(false),
+                processing: HostProcessing::default(),
                 offline_io: AtomicBool::new(false),
+                #[cfg(target_os = "linux")]
+                ticks: AtomicBool::new(false),
             }),
             key: KeyBus::default(),
             aux: AuxBuses::new(P::AUX_INPUTS, P::AUX_OUTPUTS),
@@ -341,6 +352,8 @@ impl<P: Vst3Plugin> Component<P> {
             reaper: Mutex::new(None),
             #[cfg(target_os = "linux")]
             context_run_loop: RefCell::new(None),
+            #[cfg(target_os = "linux")]
+            context_ticks: Cell::new(false),
         }
     }
 
@@ -364,26 +377,32 @@ impl<P: Vst3Plugin> Component<P> {
     #[cfg(target_os = "linux")]
     pub(crate) fn run_loop(&self) -> Option<ComPtr<IRunLoop>> {
         let of_a_context = self.context_run_loop.borrow().clone();
-        of_a_context.or_else(|| self.shared.handler()?.cast())
+        of_a_context.or_else(|| self.handler_run_loop())
     }
 
-    /// Has the run loop of the handler the host gave now tell it the plugin's notices, where its contexts give none: the
-    /// contexts' tells them from `initialize` to `terminate`, whatever the handler.
+    #[cfg(target_os = "linux")]
+    fn handler_run_loop(&self) -> Option<ComPtr<IRunLoop>> {
+        self.shared.handler()?.cast()
+    }
+
+    /// Has the run loop of the handler the host gave now tell it the plugin's notices, where its contexts' took no
+    /// timer: the contexts' tells them from `initialize` to `terminate`, whatever the handler.
     #[cfg(target_os = "linux")]
     pub(crate) fn handler_changed(&self) {
-        let by_a_context = self.context_run_loop.borrow().is_some();
-        if !by_a_context {
-            self.start_notices();
+        if !self.context_ticks.get() {
+            self.start_notices(self.handler_run_loop());
         }
     }
 
-    /// Has the host's run loop, where it gave one, tell it the plugin's notices from here on; whether it does.
+    /// Has `run_loop`, where the host gave it, tell the host the plugin's notices from here on; whether it does.
     #[cfg(target_os = "linux")]
-    fn start_notices(&self) -> bool {
-        let timer = self
-            .run_loop()
-            .and_then(|run_loop| self.shared.notices_timer(run_loop));
+    fn start_notices(&self, run_loop: Option<ComPtr<IRunLoop>>) -> bool {
+        let timer = run_loop.and_then(|run_loop| {
+            let tick = |shared: &Arc<Shared<P>>| shared.tell_notices();
+            self.shared.notices_timer(run_loop, tick)
+        });
         let started = timer.is_some();
+        self.shared.ticks.store(started, Ordering::Relaxed);
         // The one before is released once the cell is no longer borrowed, as its release calls the host.
         let _before = self.notices.replace(timer);
         started
@@ -391,18 +410,15 @@ impl<P: Vst3Plugin> Component<P> {
 }
 
 impl<P: Vst3Plugin> Shared<P> {
-    /// A timer of `run_loop` that tells the host the plugin's notices, until it is dropped.
+    /// A timer of `run_loop` that calls `tick`, which tells the host the plugin's notices, until it is dropped.
     #[cfg(target_os = "linux")]
     pub(crate) fn notices_timer(
         self: &Arc<Self>,
         run_loop: ComPtr<IRunLoop>,
+        tick: impl Fn(&Arc<Self>) + 'static,
     ) -> Option<NoticesTimer> {
         let shared = Arc::clone(self);
-        NoticesTimer::start(
-            run_loop,
-            NOTICE_PERIOD,
-            Box::new(move || shared.tell_notices()),
-        )
+        NoticesTimer::start(run_loop, NOTICE_PERIOD, Box::new(move || tick(&shared)))
     }
 
     /// On the host's UI thread: takes the host's handler, or lets it go. The progresses the one before shows end there,
@@ -596,8 +612,9 @@ impl<P: Vst3Plugin> Shared<P> {
     fn set_active(&self, active: bool) -> bool {
         let mut is_active = self.active_lock();
         *is_active = false;
-        self.processing.store(false, Ordering::Relaxed);
         self.audio.set(None);
+        // After the process call running now, which may have noted its block meanwhile.
+        self.processing.stop();
         if !active {
             return true;
         }
@@ -915,10 +932,15 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
                 *self.notices.borrow_mut() = timer;
             }
             #[cfg(target_os = "linux")]
-            if !self.start_notices() {
-                log::info!(
-                    "the host's contexts give no run loop that takes a timer: it is told the plugin's notices once its handler or its editor's frame gives one"
-                );
+            {
+                let of_a_context = self.context_run_loop.borrow().clone();
+                self.context_ticks.set(self.start_notices(of_a_context));
+                self.handler_changed();
+                if !self.shared.ticks.load(Ordering::Relaxed) {
+                    log::info!(
+                        "the host's contexts give no run loop that takes a timer: it is told the plugin's notices once its handler or its editor's frame gives one"
+                    );
+                }
             }
             kResultOk
         })
@@ -926,7 +948,10 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
 
     unsafe fn terminate(&self) -> tresult {
         panics::caught(kInternalError, || {
-            self.notices.borrow_mut().take();
+            // Released once the cell is no longer borrowed, as its release calls the host.
+            drop(self.notices.take());
+            #[cfg(target_os = "linux")]
+            self.shared.ticks.store(false, Ordering::Relaxed);
             *self.reaper.lock().unwrap_or_else(PoisonError::into_inner) = None;
             self.shared.set_handler(None);
             kResultOk

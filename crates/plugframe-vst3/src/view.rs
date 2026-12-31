@@ -7,13 +7,16 @@
 //! the view passes it to the editor, which draws at it, and gives the host its size in pixels at that scale.
 //!
 //! On Linux the editor's windows take their input on threads of their own, and the host's run loop has the UI thread
-//! hand it to the editor: from the frame the host gives the view, as the SDK has it, or from its contexts.
+//! hand it to the editor: from the frame the host gives the view, as the SDK has it, or from its contexts or its
+//! component handler.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::{KeptEditor, OpenedEditor};
 use plugframe::{AuxDirection, HostEdits, ParentWindow, Preset, TransportRequest, panics};
@@ -133,7 +136,7 @@ pub(crate) struct View<P: Vst3Plugin> {
     /// The run loop of the host's contexts or handler, for a host whose frame gives none.
     #[cfg(target_os = "linux")]
     run_loop: Option<ComPtr<IRunLoop>>,
-    /// What tells the host the plugin's notices while it gives a run loop by the frame alone.
+    /// What tells the host the plugin's notices while no timer of its contexts' or its handler's run loop does.
     #[cfg(target_os = "linux")]
     notices: RefCell<Option<Timer>>,
 }
@@ -336,10 +339,16 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
                 unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr());
             #[cfg(target_os = "linux")]
             {
+                // The handler may come after the frame, and its run loop's timer with it.
+                let tick = |shared: &Arc<Shared<P>>| {
+                    if !shared.ticks.load(Ordering::Relaxed) {
+                        shared.tell_notices();
+                    }
+                };
                 let timer = self
                     .frame_run_loop()
-                    .filter(|_| self.run_loop.is_none())
-                    .and_then(|run_loop| self.shared.notices_timer(run_loop));
+                    .filter(|_| !self.shared.ticks.load(Ordering::Relaxed))
+                    .and_then(|run_loop| self.shared.notices_timer(run_loop, tick));
                 let _before = self.notices.replace(timer);
             }
             kResultOk

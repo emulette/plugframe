@@ -11,10 +11,7 @@ use plugframe::wrapper::gain_adjustment;
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::presonus::IGainReductionInfoTrait;
-
-/// How long the last answer stands without a block, in milliseconds. A host draws more often than blocks come, and the
-/// longest blocks hosts give, of 8192 frames, last 372 ms at 22.05 kHz: past this, processing has stopped.
-const STANDS_MS: u64 = 500;
+use crate::processing::{STOPPED_MS, milliseconds};
 
 /// What `ReductionMeter::most` holds with no block since the host last asked.
 const NO_BLOCK: u32 = 0;
@@ -52,16 +49,16 @@ impl ReductionMeter {
     }
 
     /// What the host shows, `now` after the meter was made: minus the most of the blocks since it last asked; without
-    /// one the last answer, until `STANDS_MS` passed, and then 0.
+    /// one the last answer, as a host draws more often than blocks come, until `STOPPED_MS` passed, and then 0.
     fn value(&self, now: Duration) -> f64 {
-        let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+        let now = milliseconds(now);
         let most = self.most.swap(NO_BLOCK, Ordering::Relaxed);
         if let Some(bits) = most.checked_sub(1) {
             let value = gain_adjustment(f32::from_bits(bits));
             self.shown.store(value.to_bits(), Ordering::Relaxed);
             self.shown_at.store(now, Ordering::Relaxed);
             value
-        } else if now.saturating_sub(self.shown_at.load(Ordering::Relaxed)) < STANDS_MS {
+        } else if now.saturating_sub(self.shown_at.load(Ordering::Relaxed)) < STOPPED_MS {
             f64::from_bits(self.shown.load(Ordering::Relaxed))
         } else {
             0.0
@@ -209,8 +206,8 @@ mod tests {
         let at = Duration::from_millis;
         meter.add(6.0);
         assert_eq!(meter.value(at(1000)), -6.0);
-        assert_eq!(meter.value(at(1000 + STANDS_MS - 1)), -6.0);
-        assert_eq!(meter.value(at(1000 + STANDS_MS)), 0.0);
+        assert_eq!(meter.value(at(1000 + STOPPED_MS - 1)), -6.0);
+        assert_eq!(meter.value(at(1000 + STOPPED_MS)), 0.0);
         meter.add(3.0);
         assert_eq!(meter.value(at(3000)), -3.0, "blocks come again");
         // A block that lowered nothing is one too.

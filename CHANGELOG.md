@@ -13,7 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: automation takes effect at its frame also where the host processes without playing its transport, whenever the host tells the plugin's controller the same values.
 - VST3: an effect whose main input the host turned off, or gives no buffers for, processes silence, so that its tail goes on, where it fell silent at once.
 - `cargo plugframe validate` builds clap-validator without the flags `RUSTFLAGS` or a cargo configuration sets for the plugin, as a sanitizer's, with which it could fail to build.
-- VST3: on Linux, a host that gives its run loop only by its component handler or the editor's frame is told the plugin's notices, as a changed latency.
+- VST3: on Linux, a host that gives a run loop that takes timers only by its component handler or the editor's frame is told the plugin's notices, as a changed latency.
 - plugframe-ui: on Linux, a text field takes the input method again after it was restarted, started after the editor, or stopped answering for a while, where Korean could not be typed until the editor was opened again.
 - plugframe-ui: on Linux, a key types and is a shortcut by the keyboard's current layout, Caps Lock and Shift, where the editor kept those from when it opened.
 - plugframe-ui: on Linux, pasting text copied in the host no longer freezes the host for about 24 seconds.
@@ -23,6 +23,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Linux, the editor draws on after a panic while it painted a frame.
 - cargo-plugframe: on Linux, a VST3 bundle built for another architecture has its library in that architecture's folder.
 - cargo-plugframe: on Linux, `doctor` looks for the linker `cc`, which every build needs, and asks for a C++ compiler for the VST3 validator alone.
+- VST3: a parameter the host changes while it gives the plugin no blocks, as one it bypasses, takes the value at once, where the plugin kept the old one until the host processed again.
+- VST3: on Linux, a host that closes the plugin or its editor within a call from its run loop no longer has the plugin use freed memory.
+- VST3: a note velocity or poly pressure that is no number reaches the plugin as 0.
 - CLAP: an editor's context the plugin keeps after the host removed it, as in a dialog left open, no longer reaches the host, which could crash it.
 - CLAP: on Windows and Linux, the host is told that the editor took its scale also where the host refuses the size that goes with it.
 - CLAP: a host may set the editor's size within a request the editor makes as it closes, where the call failed.

@@ -308,7 +308,7 @@ impl Incoming {
             if noteId != NO_ID {
                 self.keep(noteId, channel, key);
             }
-            let note = with_id(Note::new(channel, key, velocity.clamp(0.0, 1.0)), noteId);
+            let note = with_id(Note::new(channel, key, level(velocity)), noteId);
             // VST3 tunes a note on in cents, plugframe's tuning expression in semitones.
             tuned = note
                 .id
@@ -333,7 +333,7 @@ impl Incoming {
             if noteId != NO_ID {
                 self.forget(noteId);
             }
-            let note = with_id(Note::new(channel, key, velocity.clamp(0.0, 1.0)), noteId);
+            let note = with_id(Note::new(channel, key, level(velocity)), noteId);
             Message::NoteOff(self.tagged(note, offset, noteId, true))
         } else if kind == enums::as_u32(kPolyPressureEvent) {
             // SAFETY: the event's type says it is poly pressure.
@@ -345,7 +345,7 @@ impl Incoming {
             } = unsafe { event.__field0.polyPressure };
             let (channel, key) = channel_key(channel, pitch)?;
             let expression =
-                NoteExpression::new(channel, key, Expression::Pressure, pressure.clamp(0.0, 1.0));
+                NoteExpression::new(channel, key, Expression::Pressure, level(pressure));
             Message::Expression(match given_id(noteId) {
                 Some(id) => expression.with_id(id),
                 None => expression,
@@ -426,6 +426,15 @@ fn channel_key(channel: i16, pitch: i16) -> Option<(u8, u8)> {
     let channel = u8::try_from(channel).ok().filter(|&channel| channel < 16)?;
     let key = u8::try_from(pitch).ok().filter(|&key| key < 128)?;
     Some((channel, key))
+}
+
+/// The velocity or pressure from 0 to 1 the host's `value` is; none of it for a NaN.
+fn level(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
 }
 
 /// The note of the octave VST3's `pitch` is, 0 to 11, C 0.
@@ -1283,6 +1292,31 @@ mod tests {
                 busIndex: 1,
                 ..host_event(7, enums::as_u32(kNoteOnEvent), note_on(61, 0.5, -1))
             },
+            // Of no number for a velocity or a pressure.
+            host_event(7, enums::as_u32(kNoteOnEvent), note_on(62, f32::NAN, -1)),
+            host_event(
+                7,
+                enums::as_u32(kPolyPressureEvent),
+                Event__type0 {
+                    polyPressure: PolyPressureEvent {
+                        channel: 0,
+                        pitch: 62,
+                        pressure: f32::NAN,
+                        noteId: -1,
+                    },
+                },
+            ),
+            host_event(
+                7,
+                enums::as_u32(kNoteOffEvent),
+                Event__type0 {
+                    noteOff: NoteOffEvent {
+                        velocity: f32::NAN,
+                        // SAFETY: `note_off` gives a note off.
+                        ..unsafe { note_off(62, -1).noteOff }
+                    },
+                },
+            ),
         ])
         .to_com_ptr::<IEventList>()
         .expect("the class implements the interface it is cast to");
@@ -1339,6 +1373,17 @@ mod tests {
                     (4, Ok(Message::NoteOn(Note::new(0, 60, 0.5).with_id(3)))),
                     (6, expression(Expression::Tuning, 60.0)),
                     (6, expression(Expression::Pressure, 0.25)),
+                    (7, Ok(Message::NoteOn(Note::new(0, 62, 0.0)))),
+                    (
+                        7,
+                        Ok(Message::Expression(NoteExpression::new(
+                            0,
+                            62,
+                            Expression::Pressure,
+                            0.0
+                        )))
+                    ),
+                    (7, Ok(Message::NoteOff(Note::new(0, 62, 0.0)))),
                 ]
             );
             assert_eq!(log.frames, [8]);
@@ -2477,13 +2522,16 @@ mod tests {
         // With the transport playing, and from a host that says nothing of it.
         for context in [&raw mut playing, std::ptr::null_mut()] {
             let mut block = data(8);
+            // However long this thread waits between the calls.
+            block.processMode = enums::as_i32(ProcessModes_::kOffline);
+            let mut next = block;
             block.processContext = context;
             block.inputParameterChanges = changes.as_ptr();
             // SAFETY: the data, its context and its changes live for the call.
             assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
             assert_eq!(told(1.0), 0.5, "the value the host sent the processor");
             // SAFETY: the data lives for the call.
-            assert_eq!(unsafe { component.process(&mut data(8)) }, kResultOk);
+            assert_eq!(unsafe { component.process(&mut next) }, kResultOk);
             assert_eq!(told(1.0), 0.5, "after a block without changes");
             // SAFETY: a plain call on the component.
             assert_eq!(unsafe { component.setProcessing(0) }, kResultOk);

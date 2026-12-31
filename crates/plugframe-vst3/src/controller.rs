@@ -7,7 +7,6 @@ use std::ptr;
 use std::rc::Rc;
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::KeptEditor;
 use plugframe::{panics, wrapper};
@@ -323,7 +322,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some(index) = self.shared.instance.parameters.index_of(id) else {
                 return kInvalidArgument;
             };
-            if self.shared.processing.load(Ordering::Relaxed)
+            if self.shared.processing.is_on(self.shared.processing.now())
                 && !self.shared.instance.changes_latency(index)
             {
                 return kResultOk;

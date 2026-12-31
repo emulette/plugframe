@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -44,10 +45,10 @@ impl Timer {
         period: Duration,
         tick: Box<dyn Fn()>,
     ) -> Option<Self> {
-        let handler = ComWrapper::new(Ticking {
+        let handler = ComWrapper::new(Ticking(Rc::new(Callback {
             tick,
             running: Cell::new(false),
-        })
+        })))
         .to_com_ptr::<ITimerHandler>()
         .expect("the class implements the interface it is cast to");
         let period = TimerInterval::try_from(period.as_millis()).ok()?;
@@ -65,10 +66,12 @@ impl Drop for Timer {
 }
 
 /// The callback with what keeps it from running within itself.
-struct Ticking {
+struct Callback {
     tick: Box<dyn Fn()>,
     running: Cell<bool>,
 }
+
+struct Ticking(Rc<Callback>);
 
 impl Class for Ticking {
     type Interfaces = (ITimerHandler,);
@@ -76,11 +79,13 @@ impl Class for Ticking {
 
 impl ITimerHandlerTrait for Ticking {
     unsafe fn onTimer(&self) {
-        if self.running.replace(true) {
+        // The timer may be dropped within the callback, as by a host that closes the plugin there, and this with it.
+        let callback = Rc::clone(&self.0);
+        if callback.running.replace(true) {
             return;
         }
-        panics::caught((), || (self.tick)());
-        self.running.set(false);
+        panics::caught((), || (callback.tick)());
+        callback.running.set(false);
     }
 }
 
@@ -124,7 +129,7 @@ impl Calls {
         let handler = ComWrapper::new(Answering {
             heard,
             bell: Arc::clone(&bell),
-            call,
+            call: call.into(),
         })
         .to_com_ptr::<IEventHandler>()
         .expect("the class implements the interface it is cast to");
@@ -156,7 +161,7 @@ impl Drop for Calls {
 struct Answering {
     heard: UnixStream,
     bell: Arc<Bell>,
-    call: Box<dyn Fn()>,
+    call: Rc<dyn Fn()>,
 }
 
 impl Class for Answering {
@@ -170,7 +175,9 @@ impl IEventHandlerTrait for Answering {
             let _ = (&self.heard).read(&mut [0]);
             // Before the call, so that what comes during it rings again.
             self.bell.rang.store(false, Ordering::SeqCst);
-            (self.call)();
+            // The calls may be dropped within this one, as by a host that closes the editor there, and this with them.
+            let call = Rc::clone(&self.call);
+            call();
         });
     }
 }
@@ -180,7 +187,6 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use std::os::fd::BorrowedFd;
     use std::ptr;
-    use std::rc::Rc;
 
     use plugframe::wrapper::NOTICE_PERIOD;
     use plugframe::{Editor, HostNotifier, Notice, Parameters, Plugin, PluginError, Setup};
@@ -242,6 +248,10 @@ pub(crate) mod tests {
     pub(crate) struct Looping {
         timers: RefCell<Vec<(ComPtr<ITimerHandler>, TimerInterval)>>,
         descriptors: RefCell<Vec<(ComPtr<IEventHandler>, FileDescriptor)>>,
+        /// Whether it takes no timer.
+        timerless: bool,
+        /// What the host does as a timer is let go, once.
+        letting_go: Cell<Option<Box<dyn Fn()>>>,
     }
 
     impl Looping {
@@ -267,17 +277,42 @@ pub(crate) mod tests {
                 );
                 stream.read(&mut [0]).is_ok_and(|read| read > 0)
             });
-            ready
-                // SAFETY: the clone holds the handler for the call.
-                .map(|(handler, descriptor)| unsafe { handler.onFDIsSet(descriptor) })
-                .count()
+            // The clone's references go before the calls.
+            let ready: Vec<_> = ready
+                .map(|(handler, descriptor)| (handler.as_ptr(), descriptor))
+                .collect();
+            for &(handler, descriptor) in &ready {
+                let registered =
+                    |(known, _): &(ComPtr<IEventHandler>, _)| known.as_ptr() == handler;
+                if self.descriptors.borrow().iter().any(registered) {
+                    // SAFETY: the loop's reference keeps the handler alive as the call starts, and as a host may, it
+                    // holds none for the call itself.
+                    if let Some(handler) = unsafe { ComRef::from_raw(handler) } {
+                        // SAFETY: as above.
+                        unsafe { handler.onFDIsSet(descriptor) };
+                    }
+                }
+            }
+            ready.len()
         }
 
         fn fire(&self) {
-            let timers = self.timers.borrow().clone();
-            for (handler, _) in timers {
-                // SAFETY: the clone holds the handler for the call.
-                unsafe { handler.onTimer() };
+            let handlers: Vec<_> = self
+                .timers
+                .borrow()
+                .iter()
+                .map(|(handler, _)| handler.as_ptr())
+                .collect();
+            for handler in handlers {
+                let registered =
+                    |(known, _): &(ComPtr<ITimerHandler>, _)| known.as_ptr() == handler;
+                if self.timers.borrow().iter().any(registered) {
+                    // SAFETY: as in `answer`.
+                    if let Some(handler) = unsafe { ComRef::from_raw(handler) } {
+                        // SAFETY: as in `answer`.
+                        unsafe { handler.onTimer() };
+                    }
+                }
             }
         }
 
@@ -346,6 +381,9 @@ pub(crate) mod tests {
             handler: *mut ITimerHandler,
             milliseconds: TimerInterval,
         ) -> tresult {
+            if self.timerless {
+                return kNotImplemented;
+            }
             // SAFETY: the plugin passes its live handler.
             let Some(handler) = (unsafe { ComRef::from_raw(handler) }) else {
                 return kInvalidArgument;
@@ -360,6 +398,9 @@ pub(crate) mod tests {
             self.timers
                 .borrow_mut()
                 .retain(|(known, _)| known.as_ptr() != handler);
+            if let Some(letting_go) = self.letting_go.take() {
+                letting_go();
+            }
             kResultOk
         }
     }
@@ -427,6 +468,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// A host's context whose run loop takes no timer.
+    fn timerless() -> ComPtr<FUnknown> {
+        ComWrapper::new(Looping {
+            timerless: true,
+            ..Looping::default()
+        })
+        .to_com_ptr()
+        .expect("the class implements the interface it is cast to")
+    }
+
     #[test]
     fn the_host_s_run_loop_tells_it_the_notices_whichever_context_gives_it() {
         let looping = ComWrapper::new(Looping::default());
@@ -474,19 +525,49 @@ pub(crate) mod tests {
         let handler = looping
             .to_com_ptr::<IComponentHandler>()
             .expect("the class implements the interface it is cast to");
+        let timerless = timerless();
+        for context in [ptr::null_mut(), timerless.as_ptr()] {
+            let controller = made(ptr::null_mut());
+            // SAFETY: the instance, the context and the handler are alive for the calls.
+            unsafe {
+                assert_eq!(controller.initialize(context), kResultOk);
+                assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
+                assert_eq!(looping.periods().len(), 1);
+                assert_eq!(controller.setComponentHandler(ptr::null_mut()), kResultOk);
+                assert_eq!(looping.periods(), []);
+                assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
+                assert_eq!(looping.periods().len(), 1);
+                assert_eq!(controller.terminate(), kResultOk);
+            }
+            assert_eq!(looping.periods(), []);
+        }
+    }
+
+    #[test]
+    fn a_host_may_take_its_handler_back_as_the_instance_ends_its_timer() {
+        let (looping, _) = Looping::given();
+        let handler = looping
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
         let controller = made(ptr::null_mut());
+        let taken_back = Rc::new(Cell::new(None));
+        looping.letting_go.set(Some(Box::new({
+            let (controller, taken_back) = (controller.clone(), Rc::clone(&taken_back));
+            move || {
+                // SAFETY: the instance is alive for the call.
+                taken_back.set(Some(unsafe {
+                    controller.setComponentHandler(ptr::null_mut())
+                }));
+            }
+        })));
         // SAFETY: the instance and the handler are alive for the calls.
         unsafe {
             assert_eq!(controller.initialize(ptr::null_mut()), kResultOk);
             assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
-            assert_eq!(looping.periods().len(), 1);
-            assert_eq!(controller.setComponentHandler(ptr::null_mut()), kResultOk);
-            assert_eq!(looping.periods(), []);
-            assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
-            assert_eq!(looping.periods().len(), 1);
+            assert_eq!(taken_back.get(), None);
             assert_eq!(controller.terminate(), kResultOk);
         }
-        assert_eq!(looping.periods(), []);
+        assert_eq!(taken_back.get(), Some(kResultOk));
     }
 
     #[test]
@@ -495,7 +576,12 @@ pub(crate) mod tests {
         let context = of_the_context
             .to_com_ptr::<FUnknown>()
             .expect("the class implements the interface it is cast to");
-        for (context, timers) in [(ptr::null_mut(), 1), (context.as_ptr(), 0)] {
+        let timerless = timerless();
+        for (context, timers) in [
+            (ptr::null_mut(), 1),
+            (timerless.as_ptr(), 1),
+            (context.as_ptr(), 0),
+        ] {
             let looping = ComWrapper::new(Looping::default());
             let frame = looping
                 .to_com_ptr::<IPlugFrame>()
@@ -521,6 +607,86 @@ pub(crate) mod tests {
                 assert_eq!(controller.terminate(), kResultOk);
             }
         }
+    }
+
+    #[test]
+    fn the_notices_go_from_the_handler_s_run_loop_to_the_frame_s_and_back_as_the_handler_does() {
+        let (of_the_handler, of_the_frame) = (Looping::given().0, Looping::given().0);
+        let looping = of_the_handler
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        let frame = of_the_frame
+            .to_com_ptr::<IPlugFrame>()
+            .expect("the class implements the interface it is cast to");
+        let dirty = Arc::new(AtomicBool::new(false));
+        let without = ComWrapper::new(Dirtying(Arc::clone(&dirty)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        let controller = made(ptr::null_mut());
+        // SAFETY: the instance, the view, the handlers and the frame are alive for the calls, and the view comes with
+        // one reference, which this takes.
+        unsafe {
+            assert_eq!(controller.initialize(ptr::null_mut()), kResultOk);
+            assert_eq!(controller.setComponentHandler(looping.as_ptr()), kResultOk);
+            let view = ComPtr::from_raw(controller.createView(ViewType::kEditor))
+                .expect("the plugin has an editor");
+            assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+            assert_eq!(of_the_frame.periods(), []);
+            assert_eq!(controller.setComponentHandler(without.as_ptr()), kResultOk);
+            assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+            assert_eq!(of_the_frame.periods().len(), 1);
+            // The handler's run loop has the notices again: the frame's timer leaves them to it.
+            assert_eq!(controller.setComponentHandler(looping.as_ptr()), kResultOk);
+            of_the_frame.fire();
+            assert_eq!(controller.setComponentHandler(without.as_ptr()), kResultOk);
+            of_the_frame.fire();
+            assert!(dirty.load(Ordering::Relaxed), "not told before");
+            assert_eq!(controller.terminate(), kResultOk);
+        }
+    }
+
+    #[test]
+    fn a_callback_outlives_the_timer_and_the_calls_dropped_within_it() {
+        /// Whether a callback that holds it is freed.
+        struct Freed(Rc<Cell<bool>>);
+
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        /// A callback that lets go of what `held` holds, and notes in `kept` whether it is there still.
+        fn dropping<T: 'static>(
+            held: &Rc<RefCell<Option<T>>>,
+            kept: &Rc<Cell<bool>>,
+        ) -> Box<dyn Fn()> {
+            let freed = Rc::new(Cell::new(false));
+            let own = Freed(Rc::clone(&freed));
+            let (held, kept) = (Rc::clone(held), Rc::clone(kept));
+            Box::new(move || {
+                let _own = &own;
+                // Held apart from the callback, which is gone after the drop where nothing keeps it.
+                let (freed, kept) = (Rc::clone(&freed), Rc::clone(&kept));
+                drop(held.take());
+                kept.set(!freed.get());
+            })
+        }
+
+        let (looping, run_loop) = Looping::given();
+        let kept = Rc::new(Cell::new(false));
+        let timer = Rc::new(RefCell::new(None));
+        *timer.borrow_mut() =
+            Timer::start(run_loop.clone(), NOTICE_PERIOD, dropping(&timer, &kept));
+        looping.fire();
+        assert!(kept.replace(false), "the timer's");
+        let calls = Rc::new(RefCell::new(None));
+        *calls.borrow_mut() = Calls::start(run_loop, dropping(&calls, &kept));
+        let ask = calls.borrow().as_ref().map(Calls::asking);
+        ask.expect("the run loop takes a descriptor")();
+        assert_eq!(looping.answer(), 1);
+        assert!(kept.get(), "the calls'");
+        assert_eq!((looping.periods().len(), looping.answer()), (0, 0));
     }
 
     #[test]
