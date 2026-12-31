@@ -19,6 +19,7 @@
 @interface PF_CONTAINER : NSView
 {
 @public
+	/// Null once the instance is freed.
 	const PfPlugin* handle;
 	AudioUnit unit;
 	NSSize asked;
@@ -120,20 +121,30 @@
 
 @end
 
+// Each held for its call, within which the host may let it go.
+
 static void Detach(void* view)
 {
-	[(__bridge PF_CONTAINER*)view detach];
+	NS_VALID_UNTIL_END_OF_SCOPE PF_CONTAINER* const container = (__bridge PF_CONTAINER*)view;
+	[container detach];
 }
 
 static void Attach(void* view)
 {
-	[(__bridge PF_CONTAINER*)view attach];
+	NS_VALID_UNTIL_END_OF_SCOPE PF_CONTAINER* const container = (__bridge PF_CONTAINER*)view;
+	[container attach];
+}
+
+static void Orphan(void* view)
+{
+	((__bridge PF_CONTAINER*)view)->handle = nullptr;
 }
 
 __attribute__((constructor)) static void PF_RegisterViewHooks()
 {
 	gDetachView = &Detach;
 	gAttachView = &Attach;
+	gOrphanView = &Orphan;
 }
 
 extern "C" PfCocoaView plugframe_au_cocoa_view()

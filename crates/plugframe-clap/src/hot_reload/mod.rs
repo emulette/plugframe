@@ -6,16 +6,16 @@
 //! The host holds the shell's plugin and extension tables, never the library's, so that what it keeps stays valid across
 //! a swap. A swap happens on the main thread, on a timer: the host's where it has timer support, a run loop or thread
 //! timer where not. The descriptors are the first library's, which the host scanned. A swap that would change what the
-//! host keeps of an instance, its parameters, ports and extensions, is refused: loading the plugin again takes it. A
-//! swap is not seamless: the old instance's output stops at a block and the new one's starts, and what the host sends
-//! the old one while the new one is made is lost.
+//! host keeps of an instance, its parameters, ports and extensions, or whose new instance does not take the old one's
+//! state, is refused: loading the plugin again takes it. A swap is not seamless: the old instance's output stops at a
+//! block and the new one's starts, and what the host sends the old one while the new one is made is lost.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Instant, SystemTime};
 
 use clap_sys::entry::clap_plugin_entry;
@@ -29,7 +29,7 @@ use clap_sys::ext::audio_ports::{
     clap_host_audio_ports, clap_plugin_audio_ports,
 };
 use clap_sys::ext::audio_ports_activation::clap_plugin_audio_ports_activation;
-use clap_sys::ext::audio_ports_config::clap_plugin_audio_ports_config;
+use clap_sys::ext::audio_ports_config::{clap_audio_ports_config, clap_plugin_audio_ports_config};
 use clap_sys::ext::configurable_audio_ports::{
     clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
 };
@@ -190,7 +190,7 @@ static PROXIES: Mutex<Vec<ProxyPointer>> = Mutex::new(Vec::new());
 /// The timer that looks for a new library where a host has no timer support, from the first such instance until the
 /// entry is let go.
 static FALLBACK_TIMER: Mutex<Option<FallbackTimer>> = Mutex::new(None);
-/// When the library was last looked at.
+/// When the library was last looked at; held while it is.
 static LAST_LOOK: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The fallback timer, kept where the entry's `deinit` finds it.
@@ -486,6 +486,8 @@ unsafe extern "C" fn factory_create(
         end_gestures: AtomicBool::new(false),
         timer: AtomicU32::new(CLAP_INVALID_ID),
         latency_untold: AtomicBool::new(false),
+        swapping: AtomicBool::new(false),
+        destroyed: AtomicBool::new(false),
     }));
     // SAFETY: just made, and not yet the host's.
     unsafe {
@@ -836,6 +838,11 @@ struct Proxy {
     /// A swap changed the latency since the host last activated the plugin, which the host is told as it activates it
     /// again; only the main thread changes it.
     latency_untold: AtomicBool,
+    /// Whether a swap of the instance is under way, on the main thread.
+    swapping: AtomicBool,
+    /// Whether the host destroyed the plugin within that swap, as an event loop the plugin runs lets it: the swap then
+    /// calls the host no more, and the look frees the proxy after it.
+    destroyed: AtomicBool,
 }
 
 impl Proxy {
@@ -863,12 +870,19 @@ impl Proxy {
         unsafe { &*self.host }
     }
 
-    /// The host's extension of `id`, of type `T`.
+    fn destroyed(&self) -> bool {
+        self.destroyed.load(Ordering::Relaxed)
+    }
+
+    /// The host's extension of `id`, of type `T`; none once the host destroyed the plugin, as it may be gone too.
     ///
     /// # Safety
     ///
     /// `T` is the type of the extension `id` names.
     unsafe fn host_extension<T>(&self, id: &CStr) -> Option<&T> {
+        if self.destroyed() {
+            return None;
+        }
         let host = self.host();
         // SAFETY: the host's own function; the extension is of the id's type, as the caller says.
         unsafe { host.get_extension?(host, id.as_ptr()).cast::<T>().as_ref() }
@@ -1006,9 +1020,24 @@ unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
             };
         }
     }
-    proxy.end_retired(true);
-    // SAFETY: the shell's own box, which the host lets go with no call under way.
-    let proxy = unsafe { Box::from_raw(ptr::from_ref(proxy).cast_mut()) };
+    if proxy.swapping.load(Ordering::Relaxed) {
+        proxy.destroyed.store(true, Ordering::Relaxed);
+        return;
+    }
+    // SAFETY: the shell's own box, which the host lets go with no call under way, nor a swap.
+    unsafe { free(proxy) };
+}
+
+/// Frees `proxy` and ends its instances.
+///
+/// # Safety
+///
+/// On the main thread, `proxy` is one `factory_create` made, which nothing uses after this call.
+unsafe fn free(proxy: *const Proxy) {
+    // SAFETY: as the caller says.
+    unsafe { (*proxy).end_retired(true) };
+    // SAFETY: as above.
+    let proxy = unsafe { Box::from_raw(proxy.cast_mut()) };
     if let Some(instance) = proxy.instance.into_inner() {
         instance.destroy();
     }
@@ -1435,41 +1464,67 @@ fn gui_hide(proxy: &Proxy, hidden: bool) {
 
 // Reloading.
 
-/// On the main thread, every period: ends the instances swapped out that are done, and swaps every instance for one of
-/// the library where it changed.
+/// On the main thread, every period: looks at the library.
 fn tick() {
-    {
-        let mut last = lock(&LAST_LOOK);
-        if last.is_some_and(|last| last.elapsed() < HOT_RELOAD_PERIOD) {
-            return;
-        }
-        *last = Some(Instant::now());
+    look(new_build);
+}
+
+/// The library's new build, loaded, where it changed.
+fn new_build() -> Option<&'static Image> {
+    let mut loaded = lock(&LOADED);
+    let loaded = loaded.as_mut()?;
+    if !loaded.library.changed(SystemTime::now()) {
+        return None;
     }
+    load(loaded)
+}
+
+/// On the main thread: ends the instances swapped out that are done, and swaps every instance for one of the image
+/// `build` gives, if any; nothing within `HOT_RELOAD_PERIOD` of the last look.
+fn look(build: impl FnOnce() -> Option<&'static Image>) {
+    // A look within a look, as an editor that runs the event loop while it opens lets another instance's timer tick,
+    // leaves the swaps to the one under way.
+    let mut last = match LAST_LOOK.try_lock() {
+        Ok(last) => last,
+        Err(TryLockError::Poisoned(last)) => last.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if last.is_some_and(|last| last.elapsed() < HOT_RELOAD_PERIOD) {
+        return;
+    }
+    *last = Some(Instant::now());
     let proxies = lock(&PROXIES).clone();
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: a proxy the host has not destroyed, on the main thread, where it destroys them.
         unsafe { (*proxy).end_retired(false) };
     }
-    let image = {
-        let mut loaded = lock(&LOADED);
-        let Some(loaded) = loaded.as_mut() else {
-            return;
-        };
-        if !loaded.library.changed(SystemTime::now()) {
-            return;
-        }
-        match load(loaded) {
-            Some(image) => image,
-            None => return,
-        }
+    let Some(image) = build() else {
+        return;
     };
     let began = Instant::now();
-    let (mut swapped, mut kept) = (0, 0);
-    for &ProxyPointer(proxy) in &proxies {
+    let mut swapped = 0;
+    let mut kept = Vec::new();
+    // Looked for anew after each swap, within which the host may destroy plugins and make others, of the old library.
+    let next = |kept: &[ProxyPointer]| {
+        lock(&PROXIES).iter().copied().find(|pointer| {
+            // SAFETY: as above.
+            let proxy = unsafe { &*pointer.0 };
+            !ptr::eq(proxy.hold().image, image) && !kept.contains(pointer)
+        })
+    };
+    while let Some(pointer) = next(&kept) {
+        // SAFETY: as above; one destroyed within its swap is freed after it, below.
+        let proxy = unsafe { &*pointer.0 };
+        proxy.swapping.store(true, Ordering::Relaxed);
         // SAFETY: as above.
-        let proxy = unsafe { &*proxy };
-        // SAFETY: as above.
-        match unsafe { swap(proxy, image) } {
+        let result = unsafe { swap(proxy, image) };
+        proxy.swapping.store(false, Ordering::Relaxed);
+        if proxy.destroyed() {
+            // SAFETY: the host destroyed it, and the swap that kept it is over.
+            unsafe { free(proxy) };
+            continue;
+        }
+        match result {
             Ok(()) => swapped += 1,
             Err(why) => {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
@@ -1479,18 +1534,19 @@ fn tick() {
                     .hold()
                     .image
                     .tell(image.generation, Some(&why.to_string()));
-                kept += 1;
+                kept.push(pointer);
             }
         }
     }
     // New instances come from the new library, unless an instance kept the old one: the host's parameters are the old
     // one's.
-    if kept == 0 {
+    if kept.is_empty() {
         CURRENT.store(ptr::from_ref(image).cast_mut(), Ordering::Release);
     }
     log::info!(
-        "hot reload: generation {}: {swapped} instances swapped, {kept} kept, in {} ms",
+        "hot reload: generation {}: {swapped} instances swapped, {} kept, in {} ms",
         image.generation,
+        kept.len(),
         began.elapsed().as_millis()
     );
 }
@@ -1519,8 +1575,9 @@ fn compare(old: &Instance, new: &Instance) -> Result<Changes, SwapError> {
     unsafe {
         changes.parameter_info = compare_parameters(old, new)?;
         changes.audio_port_names = compare_audio_ports(old, new)?;
+        compare_configurations(old, new)?;
         changes.note_port_names = compare_note_ports(old, new)?;
-        changes.remote_controls = remote_controls(old) != remote_controls(new);
+        changes.remote_controls = !same_remote_controls(old, new);
     }
     Ok(changes)
 }
@@ -1633,6 +1690,58 @@ unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, Sw
     Ok(renamed)
 }
 
+/// An error where the list of the audio ports' configurations changed, of which the host may select one it read before.
+///
+/// # Safety
+///
+/// On the main thread, both instances initialized.
+unsafe fn compare_configurations(old: &Instance, new: &Instance) -> Result<(), SwapError> {
+    let (Some(a), Some(b)) = (
+        old.extension_ref::<clap_plugin_audio_ports_config>(AUDIO_PORTS_CONFIG),
+        new.extension_ref::<clap_plugin_audio_ports_config>(AUDIO_PORTS_CONFIG),
+    ) else {
+        return Ok(());
+    };
+    let count = |configurations: &clap_plugin_audio_ports_config, instance: &Instance| {
+        // SAFETY: the instance's own function.
+        configurations
+            .count
+            .map_or(0, |count| unsafe { count(instance.plugin) })
+    };
+    let info = |configurations: &clap_plugin_audio_ports_config, instance: &Instance, index| {
+        // SAFETY: zeroed, a configuration is all numbers, flags, pointers and arrays of them.
+        let mut info: clap_audio_ports_config = unsafe { std::mem::zeroed() };
+        // SAFETY: the instance's own function, writing the configuration.
+        let got = configurations
+            .get
+            .is_some_and(|get| unsafe { get(instance.plugin, index, &mut info) });
+        got.then_some(info)
+    };
+    let kind = |kind: *const c_char| {
+        // SAFETY: a port's type is null or a nul-terminated string the plugin keeps.
+        (!kind.is_null()).then(|| unsafe { CStr::from_ptr(kind) })
+    };
+    let n = count(a, old);
+    let same = n == count(b, new)
+        && (0..n).all(|index| match (info(a, old, index), info(b, new, index)) {
+            (None, None) => true,
+            (Some(p), Some(q)) => {
+                p.id == q.id
+                    && p.name == q.name
+                    && p.input_port_count == q.input_port_count
+                    && p.output_port_count == q.output_port_count
+                    && p.has_main_input == q.has_main_input
+                    && p.main_input_channel_count == q.main_input_channel_count
+                    && kind(p.main_input_port_type) == kind(q.main_input_port_type)
+                    && p.has_main_output == q.has_main_output
+                    && p.main_output_channel_count == q.main_output_channel_count
+                    && kind(p.main_output_port_type) == kind(q.main_output_port_type)
+            }
+            _ => false,
+        });
+    same.then_some(()).ok_or(SwapError::AudioPortsConfig)
+}
+
 /// Whether the note ports' names changed; an error where anything else of them did.
 ///
 /// # Safety
@@ -1683,41 +1792,36 @@ unsafe fn compare_note_ports(old: &Instance, new: &Instance) -> Result<bool, Swa
     Ok(renamed)
 }
 
-/// The instance's pages of remote controls, as bytes to compare.
+/// Whether `old` and `new` have the same pages of remote controls.
 ///
 /// # Safety
 ///
-/// On the main thread, the instance initialized.
-unsafe fn remote_controls(instance: &Instance) -> Vec<Vec<u8>> {
-    let Some(controls) = instance.extension_ref::<clap_plugin_remote_controls>(REMOTE_CONTROLS)
-    else {
-        return Vec::new();
-    };
-    // SAFETY: the instance's own function.
-    let count = controls
-        .count
-        .map_or(0, |count| unsafe { count(instance.plugin) });
-    (0..count)
-        .map(|index| {
-            // SAFETY: zeroed, a page is all numbers and arrays of them.
+/// On the main thread, both instances initialized.
+unsafe fn same_remote_controls(old: &Instance, new: &Instance) -> bool {
+    let pages = |instance: &Instance| {
+        let controls = instance.extension_ref::<clap_plugin_remote_controls>(REMOTE_CONTROLS)?;
+        // SAFETY: the instance's own function.
+        let count = controls
+            .count
+            .map_or(0, |count| unsafe { count(instance.plugin) });
+        let page = |index| {
+            // SAFETY: zeroed, a page is all numbers, a flag and arrays of them.
             let mut page: clap_remote_controls_page = unsafe { std::mem::zeroed() };
             let got = controls.get.is_some_and(|get| {
                 // SAFETY: the instance's own function, writing the page.
                 unsafe { get(instance.plugin, index, &mut page) }
             });
-            if !got {
-                return Vec::new();
-            }
-            // SAFETY: a page is plain data, read as its bytes.
-            unsafe {
-                std::slice::from_raw_parts(
-                    ptr::from_ref(&page).cast::<u8>(),
-                    size_of::<clap_remote_controls_page>(),
-                )
-            }
-            .to_vec()
-        })
-        .collect()
+            got.then_some((
+                page.section_name,
+                page.page_id,
+                page.page_name,
+                page.param_ids,
+                page.is_for_preset,
+            ))
+        };
+        Some((0..count).map(page).collect::<Vec<_>>())
+    };
+    pages(old) == pages(new)
 }
 
 fn voice_info(instance: &Instance) -> Option<(u32, u32, u64)> {
@@ -1932,7 +2036,7 @@ fn reopen_editor(proxy: &Proxy, instance: &Instance, told: &GuiTold) {
 }
 
 /// Swaps `proxy`'s instance for one of `image`, on the main thread; why not, leaving it as it is, where the new one
-/// cannot take its place.
+/// cannot take its place. One the host destroys within it is the look's to free.
 ///
 /// # Safety
 ///
@@ -1944,6 +2048,11 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     if !new.init() {
         new.destroy();
         return Err(SwapError::NotInitialized);
+    }
+    // Here and below, a new instance whose host is gone goes no further: it tells the host of what it is told.
+    if proxy.destroyed() {
+        new.destroy();
+        return Ok(());
     }
     // Told first what the host told the old one, the ports' configuration among it, which their info follows.
     let told = proxy.told().clone();
@@ -1957,7 +2066,12 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
         }
     };
     if !carry_state(&old, &new) {
-        log::warn!("hot reload: the new instance did not take the old one's state");
+        new.destroy();
+        return Err(SwapError::State);
+    }
+    if proxy.destroyed() {
+        new.destroy();
+        return Ok(());
     }
     if let Some(activation) = told.activated {
         new.mark_swap_activation();
@@ -1969,8 +2083,13 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     let latency_changed = told.activated.is_some() && old.latency() != new.latency();
     let tail_changed = old.tail() != new.tail();
     let voices_changed = voice_info(&old) != voice_info(&new);
+    if proxy.destroyed() {
+        new.destroy();
+        return Ok(());
+    }
     // The old editor closes before the old instance goes, its gestures with it.
-    if told.gui.is_some()
+    let gui = proxy.told().gui.clone();
+    if gui.is_some()
         && let Some(destroy) = old
             .extension_ref::<clap_plugin_gui>(GUI)
             .and_then(|gui| gui.destroy)
@@ -1993,7 +2112,7 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     proxy.end_retired(false);
 
     let instance = proxy.hold();
-    if let Some(gui) = &told.gui {
+    if let Some(gui) = &gui {
         reopen_editor(proxy, &instance, gui);
     }
     drop(instance);
@@ -2008,7 +2127,7 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
             let flags = CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT | info;
             call!(params.rescan, proxy.host, flags);
             // The gestures' ends go out at the next flush or block, which a host not processing gives on request.
-            if gestures_open {
+            if gestures_open && !proxy.destroyed() {
                 call!(params.request_flush, proxy.host);
             }
         }
@@ -2040,10 +2159,325 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
             call!(curves.changed, proxy.host, flags);
         }
         // The host is told the new latency as it activates the plugin again, which it is asked to.
-        if latency_changed {
+        if latency_changed && !proxy.destroyed() {
             proxy.latency_untold.store(true, Ordering::Release);
             call!(proxy.host().request_restart, proxy.host);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::mem::ManuallyDrop;
+    use std::ptr::NonNull;
+
+    use clack_plugin::entry::DefaultPluginFactory as _;
+    use clack_plugin::host::HostInfo;
+    use clack_plugin::plugin::PluginInstance;
+    use plugframe::{Layout, Parameter, Parameters, Plugin, PluginError, Setup, StateKind};
+
+    use super::*;
+    use crate::ClapPlugin;
+    use crate::plugin::Clap;
+    use crate::testing::{GAIN, HOST, Passing};
+
+    const FIRST_BUILD: u8 = 0;
+    const NEXT_BUILD: u8 = 1;
+    const WITH_ANOTHER_LAYOUT: u8 = 2;
+    const REFUSING_THE_STATE: u8 = 3;
+
+    /// A build of one plugin.
+    struct Build<const KIND: u8>;
+
+    thread_local! {
+        /// The builds of the instances the test made, and how many of the instances live.
+        static MADE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        static LIVING: Cell<usize> = const { Cell::new(0) };
+        /// What the host does as an instance of the next build is made, and each time it is next told to read the
+        /// parameters again, the last first.
+        static ON_MADE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static ON_RESCAN: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+        /// Whether the host is gone, and whether it was called since.
+        static GONE: Cell<bool> = const { Cell::new(false) };
+        static CALLED_GONE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    impl<const KIND: u8> Drop for Build<KIND> {
+        fn drop(&mut self) {
+            LIVING.set(LIVING.get() - 1);
+        }
+    }
+
+    impl<const KIND: u8> Plugin for Build<KIND> {
+        const NAME: &'static str = "Build";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        const LAYOUTS: &'static [Layout] = if KIND == WITH_ANOTHER_LAYOUT {
+            &[Layout::Stereo, Layout::Mono, Layout::Quad]
+        } else {
+            &[Layout::Stereo, Layout::Mono]
+        };
+        type Processor = Passing;
+
+        fn new() -> Self {
+            MADE.with_borrow_mut(|made| made.push(KIND));
+            LIVING.set(LIVING.get() + 1);
+            if KIND == NEXT_BUILD
+                && let Some(act) = ON_MADE.take()
+            {
+                act();
+            }
+            Build
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn check_state(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if KIND == REFUSING_THE_STATE {
+                return Err("the test refuses it".into());
+            }
+            Ok(())
+        }
+    }
+
+    impl<const KIND: u8> ClapPlugin for Build<KIND> {
+        const ID: &'static str = "dev.plugframe.test.build";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    /// # Safety
+    ///
+    /// `host` is the test's, a static.
+    unsafe extern "C" fn create<const KIND: u8>(
+        _factory: *const clap_plugin_factory,
+        host: *const clap_host,
+        _id: *const c_char,
+    ) -> *const clap_plugin {
+        let host = NonNull::new(host.cast_mut()).expect("the shell gives its host");
+        let descriptor = Box::leak(Box::new(Clap::<Build<KIND>>::get_descriptor()));
+        // The plugin's `destroy` frees what the instance holds.
+        ManuallyDrop::new(PluginInstance::new::<Clap<Build<KIND>>>(
+            // SAFETY: as the caller says.
+            unsafe { HostInfo::from_raw(host) },
+            descriptor,
+            Clap::<Build<KIND>>::new_shared,
+            Clap::<Build<KIND>>::new_main_thread,
+        ))
+        .as_raw()
+    }
+
+    extern "C" fn untold(_generation: u32, _refusal: *const c_char) {}
+
+    /// The library of a build, as loaded.
+    fn image<const KIND: u8>() -> &'static Image {
+        Box::leak(Box::new(Image {
+            generation: u32::from(KIND),
+            entry: ptr::null(),
+            factory: Box::leak(Box::new(clap_plugin_factory {
+                get_plugin_count: None,
+                get_plugin_descriptor: None,
+                create_plugin: Some(create::<KIND>),
+            })),
+            notice: untold,
+        }))
+    }
+
+    /// # Safety
+    ///
+    /// `id` is writable.
+    unsafe extern "C" fn register(_host: *const clap_host, _period: u32, id: *mut clap_id) -> bool {
+        // SAFETY: the shell passes its id to write.
+        unsafe { *id = 1 };
+        true
+    }
+
+    extern "C" fn rescan(_host: *const clap_host, _flags: u32) {
+        CALLED_GONE.set(CALLED_GONE.get() || GONE.get());
+        let act = ON_RESCAN.with_borrow_mut(Vec::pop);
+        if let Some(act) = act {
+            act();
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `id` is nul-terminated.
+    unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        static TIMERS: clap_host_timer_support = clap_host_timer_support {
+            register_timer: Some(register),
+            unregister_timer: None,
+        };
+        static PARAMETERS: clap_host_params = clap_host_params {
+            rescan: Some(rescan),
+            clear: None,
+            request_flush: None,
+        };
+        CALLED_GONE.set(CALLED_GONE.get() || GONE.get());
+        // SAFETY: the shell and the plugin ask with a nul-terminated id.
+        match unsafe { CStr::from_ptr(id) } {
+            id if id == CLAP_EXT_TIMER_SUPPORT => (&raw const TIMERS).cast(),
+            id if id == CLAP_EXT_PARAMS => (&raw const PARAMETERS).cast(),
+            _ => ptr::null(),
+        }
+    }
+
+    static READING_HOST: clap_host = clap_host {
+        get_extension: Some(extension),
+        ..HOST
+    };
+
+    /// Loads the first build, for a test that has the shell's statics to itself while it holds the guard.
+    fn shell() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        let alone = lock(&ALONE);
+        CURRENT.store(
+            ptr::from_ref(image::<FIRST_BUILD>()).cast_mut(),
+            Ordering::Release,
+        );
+        alone
+    }
+
+    /// A plugin the host makes of the shell.
+    fn plugin() -> *const clap_plugin {
+        // SAFETY: the shell's own functions, as a host calls them on the test's thread, its main thread.
+        unsafe {
+            let plugin = factory_create(
+                ptr::null(),
+                &READING_HOST,
+                c"dev.plugframe.test.build".as_ptr(),
+            );
+            assert!(plugin_init(plugin));
+            plugin
+        }
+    }
+
+    /// The generation of the library `plugin`'s instance is of.
+    fn generation(plugin: *const clap_plugin) -> u8 {
+        // SAFETY: a plugin the shell made, not destroyed.
+        let proxy = unsafe { Proxy::of(plugin) }.expect("the shell's plugin");
+        proxy.hold().image.generation as u8
+    }
+
+    /// Looks at the library, whose period is over, as `image` is its new build.
+    fn look_at(image: &'static Image) {
+        *lock(&LAST_LOOK) = None;
+        look(|| Some(image));
+    }
+
+    #[test]
+    fn a_build_that_does_not_fit_what_the_host_keeps_or_the_state_is_not_swapped_in() {
+        let _alone = shell();
+        let plugin = plugin();
+        for refused in [
+            image::<WITH_ANOTHER_LAYOUT>(),
+            image::<REFUSING_THE_STATE>(),
+        ] {
+            look_at(refused);
+            assert_eq!(generation(plugin), FIRST_BUILD, "{}", refused.generation);
+        }
+        look_at(image::<NEXT_BUILD>());
+        assert_eq!(generation(plugin), NEXT_BUILD);
+        // SAFETY: the shell's plugin, destroyed once.
+        unsafe { plugin_destroy(plugin) };
+        assert_eq!(LIVING.get(), 0);
+    }
+
+    #[test]
+    fn a_host_may_destroy_and_make_plugins_and_look_again_within_a_swap() {
+        thread_local! {
+            static MADE_WITHIN: Cell<*const clap_plugin> = const { Cell::new(ptr::null()) };
+            static LOOKED_WITHIN: Cell<bool> = const { Cell::new(false) };
+        }
+        let _alone = shell();
+        // Told by the new instance, as it takes the state, and by the shell, once that is in place.
+        for (told_before, running) in [(0, FIRST_BUILD), (1, NEXT_BUILD)] {
+            CURRENT.store(
+                ptr::from_ref(image::<FIRST_BUILD>()).cast_mut(),
+                Ordering::Release,
+            );
+            let (swapped, waiting) = (plugin(), plugin());
+            ON_RESCAN.set(vec![Box::new(move || {
+                assert_eq!(generation(swapped), running);
+                // The period may be over within a swap.
+                if let Ok(mut last) = LAST_LOOK.try_lock() {
+                    *last = None;
+                }
+                look(|| {
+                    LOOKED_WITHIN.set(true);
+                    None
+                });
+                for plugin in [waiting, swapped] {
+                    // SAFETY: the shell's plugins, each destroyed once.
+                    unsafe { plugin_destroy(plugin) };
+                }
+                MADE_WITHIN.set(plugin());
+            })]);
+            for _ in 0..told_before {
+                ON_RESCAN.with_borrow_mut(|acts| acts.push(Box::new(|| ())));
+            }
+            look_at(image::<NEXT_BUILD>());
+            assert!(!LOOKED_WITHIN.get());
+            let made = MADE_WITHIN.get();
+            assert_eq!(generation(made), NEXT_BUILD);
+            assert_eq!(
+                MADE.take(),
+                [
+                    FIRST_BUILD,
+                    FIRST_BUILD,
+                    NEXT_BUILD,
+                    FIRST_BUILD,
+                    NEXT_BUILD
+                ],
+                "none for the plugin destroyed before its turn"
+            );
+            // SAFETY: as above.
+            unsafe { plugin_destroy(made) };
+            assert_eq!(LIVING.get(), 0);
+        }
+    }
+
+    #[test]
+    fn a_host_that_destroyed_the_plugin_within_a_swap_is_called_no_more() {
+        let _alone = shell();
+        // As the new instance is made, and as the host is told by it and by the shell.
+        for told_before in [None, Some(0), Some(1)] {
+            let plugin = plugin();
+            let destroy = Box::new(move || {
+                // SAFETY: the shell's plugin, destroyed once.
+                unsafe { plugin_destroy(plugin) };
+                GONE.set(told_before.is_some());
+            });
+            match told_before {
+                // The new instance may still ask for the host's extensions, as it is not yet made.
+                None => {
+                    ON_MADE.set(Some(destroy));
+                    ON_RESCAN.set(vec![Box::new(|| CALLED_GONE.set(true))]);
+                }
+                Some(told_before) => {
+                    ON_RESCAN.set(vec![destroy]);
+                    for _ in 0..told_before {
+                        ON_RESCAN.with_borrow_mut(|acts| acts.push(Box::new(|| ())));
+                    }
+                }
+            }
+            look_at(image::<NEXT_BUILD>());
+            GONE.set(false);
+            assert!(!CALLED_GONE.get(), "{told_before:?}");
+            assert_eq!(LIVING.get(), 0, "{told_before:?}");
+            CURRENT.store(
+                ptr::from_ref(image::<FIRST_BUILD>()).cast_mut(),
+                Ordering::Release,
+            );
+        }
+    }
 }

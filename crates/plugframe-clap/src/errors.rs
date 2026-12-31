@@ -117,8 +117,10 @@ pub(crate) enum SwapError {
     Parameter,
     AudioPortCount,
     AudioPort,
+    AudioPortsConfig,
     NotePortCount,
     NotePort,
+    State,
 }
 
 impl fmt::Display for SwapError {
@@ -132,8 +134,10 @@ impl fmt::Display for SwapError {
             Self::Parameter => "a parameter's id, range, default or flags changed",
             Self::AudioPortCount => "the number of audio ports changed",
             Self::AudioPort => "an audio port changed",
+            Self::AudioPortsConfig => "the audio ports' configurations changed",
             Self::NotePortCount => "the number of note ports changed",
             Self::NotePort => "a note port changed",
+            Self::State => "the new instance did not take the old one's state",
         })
     }
 }

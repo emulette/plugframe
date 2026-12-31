@@ -41,3 +41,5 @@ PfCocoaView PF_ReloadImageCocoaView(const PfPlugin* plugin);
 /// Set by the AU view: closes and opens again a view's editor around a swap.
 extern void (*gDetachView)(void* view);
 extern void (*gAttachView)(void* view);
+/// Set by the AU view: has a view reach its handle no more, which is about to go.
+extern void (*gOrphanView)(void* view);

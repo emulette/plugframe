@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `cargo plugframe` refuses a value of the wrong type in `[package.metadata.plugframe]`, as `formats = "clap"`, which it ignored before: write a text in quotes and a list as `["clap"]`.
+- A hot reload no longer swaps in a build that does not take the running instance's state, or, in CLAP, one whose layouts changed: the instance keeps the build it has, and the log and the editor's badge say why.
 - `cargo plugframe bundle` and `validate` refuse an empty `formats`, where they did nothing and reported success: name a format, or leave the key out for both.
 
 ### Fixed
@@ -56,6 +57,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: a key held as the editor loses the keyboard is let go, for egui and in `Frame::raw_keys`, where it stayed down.
 - plugframe-ui: a `LevelMeter` whose range has an end that is not finite shows no level, where it was drawn anew without end.
 - plugframe-ui: a zoom outside 1/40 to 40, as a damaged state may give, is ignored, where the editor opened at a size without bounds or of almost nothing.
+- A hot reload no longer hangs or crashes where the host makes or removes plugins, or opens or closes their editors, during a swap.
+- AU: under hot reload, a view the host keeps after its plugin is gone no longer crashes the host.
+- AU and AAX: under hot reload, a sample rate, a track's name or other set-up the host gives during a swap reaches the new build.
+- macOS: a hot reload shell the host lets go and loads again in one process loads the newest build, where it could get an older one.
 - `cargo plugframe aax` on macOS refuses a target folder whose path has a character the AAX SDK's build breaks on, as `&` or `(`, where the build failed and could write a stray file beside the folder.
 - `cargo plugframe bundle --hot-reload` builds the shell with the workspace's cargo configuration, wherever it is run from.
 - `cargo plugframe` no longer panics on an argument that is no Unicode, and takes such a path for `--aax-sdk` and `--aax-validator`.

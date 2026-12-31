@@ -31,7 +31,7 @@ pub const HOT_RELOAD_PERIOD: Duration = Duration::from_millis(300);
 /// adds, write the file in more than one step; a second without a change is well past the last of them.
 const SETTLED_AFTER: Duration = Duration::from_secs(1);
 
-/// What the copies of a shell's library are named by, before the process, the shell and the generation.
+/// What the copies of a shell's library are named by, before the process, the shell and the time.
 const COPY_PREFIX: &str = "plugframe-hot-reload-";
 
 /// How old a copy another process left in the temporary folder must be before a shell removes it: long past the
@@ -146,8 +146,6 @@ pub struct Library {
     /// What tells this shell's copies from another's in the same process.
     shell: String,
     generations: u32,
-    /// The number in the next copy's name, unless a file has it.
-    next_copy: u32,
     loaded: Option<Stamp>,
 }
 
@@ -160,7 +158,6 @@ impl Library {
             path,
             shell: format!("{shell:x}"),
             generations: 0,
-            next_copy: 0,
             loaded: None,
         }
     }
@@ -205,19 +202,21 @@ impl Library {
         Ok(copy)
     }
 
-    /// Makes the file of the next copy, empty, at the first number whose name no file has. A shell the host unloaded
-    /// and loaded again in one process counts from 0 as the one before it did, at the same address, whose copies
-    /// Windows keeps on disk, locked, while their images stay loaded.
-    fn create_copy(&mut self) -> io::Result<(PathBuf, fs::File)> {
+    /// Makes the file of the next copy, empty, named by the time: a path the process loaded before is not to come again,
+    /// though its file is gone, as macOS gives the image loaded from it. A count would start again in a shell the host
+    /// let go and loaded again in one process, whose statics are new and may be at the same address.
+    fn create_copy(&self) -> io::Result<(PathBuf, fs::File)> {
         loop {
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default();
             let copy = std::env::temp_dir().join(format!(
                 "{COPY_PREFIX}{}-{}-{}{}",
                 std::process::id(),
                 self.shell,
-                self.next_copy,
+                now.as_nanos(),
                 std::env::consts::DLL_SUFFIX
             ));
-            self.next_copy = self.next_copy.wrapping_add(1);
             match fs::File::create_new(&copy) {
                 Ok(file) => return Ok((copy, file)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -557,9 +556,15 @@ mod tests {
         assert_eq!(fs::read(&kept).expect("the copy before"), b"before");
         assert_eq!(fs::read(&copy).expect("the copy"), b"again");
         assert_eq!(library.generations(), 1, "a name taken is no generation");
+        // Loaded, a copy is removed, but macOS goes on giving its image for the path.
+        fs::remove_file(&copy).expect("removed");
+        let next = Library::new(folder.join("library"), 3)
+            .copy()
+            .expect("copied");
+        assert_ne!(next, copy);
         let _ = fs::remove_dir_all(folder);
         let _ = fs::remove_file(kept);
-        let _ = fs::remove_file(copy);
+        let _ = fs::remove_file(next);
     }
 
     #[test]

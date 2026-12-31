@@ -6,9 +6,10 @@
 //! The host holds the shell's objects, never the library's: a component with every interface plugframe's has, views,
 //! and a frame the library's view resizes through, so that what the host keeps stays valid across a swap. A swap
 //! happens on the main thread, from a run loop or thread timer. The class infos are the first library's, which the host
-//! scanned. A swap that would change what the host keeps of an instance, its parameters, buses and interfaces, is
-//! refused: loading the plugin again takes it. A swap is not seamless: the old instance's output stops at a block and
-//! the new one's starts, and what the host sends the old one while the new one is made is lost.
+//! scanned. A swap that would change what the host keeps of an instance, its parameters, buses and interfaces, or whose
+//! new instance does not take the old one's state, is refused: loading the plugin again takes it. A swap is not
+//! seamless: the old instance's output stops at a block and the new one's starts, and what the host sends the old one
+//! while the new one is made is lost.
 
 #![expect(non_snake_case, reason = "the methods have the C++ interfaces' names")]
 
@@ -574,8 +575,7 @@ impl Proxy {
         })
     }
 
-    /// On the main thread: ends the swapped-out instances no call holds; every one where `all`, as the host terminates
-    /// the component.
+    /// On the main thread: ends the swapped-out instances no call holds.
     fn end_retired(&self) {
         let mut retiring = lock(&self.retiring);
         let mut kept = Vec::new();
@@ -1128,11 +1128,13 @@ impl ViewProxy {
     ///
     /// On the main thread.
     unsafe fn rebind(&self, controller: &ComPtr<IEditController>) {
-        let attached = self.told.borrow().attached.clone();
-        if let Some(old) = self.inner.borrow_mut().take() {
+        let open = self.told.borrow().attached.is_some();
+        // Taken out in a statement of its own: the host may call the view back as the old one closes.
+        let old = self.inner.borrow_mut().take();
+        if let Some(old) = old {
             // SAFETY: the old library's view's own functions: it closes before the new one opens.
             unsafe {
-                if attached.is_some() {
+                if open {
                     old.removed();
                 }
                 old.setFrame(ptr::null_mut());
@@ -1151,12 +1153,17 @@ impl ViewProxy {
         unsafe {
             new.setFrame(shell.as_ref().map_or(ptr::null_mut(), ComPtr::as_ptr));
             #[cfg(windows)]
-            if let (Some(scale), Some(support)) = (
-                self.told.borrow().scale,
-                new.cast::<IPlugViewContentScaleSupport>(),
-            ) {
-                support.setContentScaleFactor(scale);
+            {
+                // Read in a statement of its own: the host may give the view a size as the scale changes.
+                let scale = self.told.borrow().scale;
+                if let (Some(scale), Some(support)) =
+                    (scale, new.cast::<IPlugViewContentScaleSupport>())
+                {
+                    support.setContentScaleFactor(scale);
+                }
             }
+            // As the host has it by now.
+            let attached = self.told.borrow().attached.clone();
             if let Some((parent, kind)) = &attached {
                 new.attached(*parent, kind.as_ptr().cast());
             }
@@ -1336,8 +1343,8 @@ impl IBStreamTrait for Memory {
 
 // Reloading.
 
-/// On the main thread, every period: ends the instances swapped out that are done, and swaps every instance for one of
-/// the library where it changed.
+/// On the main thread, every period: looks at the library. The timer skips a tick within a tick, as an editor that runs
+/// the event loop while it opens lets one come.
 fn tick() {
     {
         let mut last = lock(&LAST_LOOK);
@@ -1346,29 +1353,51 @@ fn tick() {
         }
         *last = Some(Instant::now());
     }
+    look(new_build);
+}
+
+/// The library's new build, loaded, where it changed.
+fn new_build() -> Option<&'static Image> {
+    let mut loaded = lock(&LOADED);
+    let loaded = loaded.as_mut()?;
+    if !loaded.library.changed(SystemTime::now()) {
+        return None;
+    }
+    load(loaded)
+}
+
+/// On the main thread: ends the instances swapped out that are done, and swaps every instance for one of the image
+/// `build` gives, if any.
+fn look(build: impl FnOnce() -> Option<&'static Image>) {
     let proxies = lock(&PROXIES).clone();
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: a component the host has not terminated, on the main thread, where it terminates them.
         unsafe { (*proxy).end_retired() };
     }
-    let image = {
-        let mut loaded = lock(&LOADED);
-        let Some(loaded) = loaded.as_mut() else {
-            return;
-        };
-        if !loaded.library.changed(SystemTime::now()) {
-            return;
-        }
-        match load(loaded) {
-            Some(image) => image,
-            None => return,
-        }
+    let Some(image) = build() else {
+        return;
     };
     let began = Instant::now();
-    let (mut swapped, mut kept) = (0, 0);
-    for &ProxyPointer(proxy) in &proxies {
-        // SAFETY: as above.
-        let proxy = unsafe { &*proxy };
+    let mut swapped = 0;
+    let mut kept = Vec::new();
+    // Looked for anew after each swap, within which the host may terminate components and make others, of the old
+    // library. Kept through its own swap, within which the host may let it go.
+    let next = |kept: &[ProxyPointer]| {
+        lock(&PROXIES).iter().copied().find_map(|pointer| {
+            // SAFETY: as above.
+            let proxy = unsafe { &*pointer.0 };
+            if ptr::eq(proxy.hold().image, image) || kept.contains(&pointer) {
+                return None;
+            }
+            let &ObjectPointer(this) = proxy.this.get()?;
+            // SAFETY: the component's own pointer, alive as it is listed.
+            let component = unsafe { ComRef::from_raw(this.cast::<FUnknown>()) }?.to_com_ptr();
+            Some((pointer, component))
+        })
+    };
+    while let Some((pointer, _component)) = next(&kept) {
+        // SAFETY: the component, kept.
+        let proxy = unsafe { &*pointer.0 };
         // SAFETY: as above.
         match unsafe { swap(proxy, image) } {
             Ok(()) => swapped += 1,
@@ -1380,18 +1409,19 @@ fn tick() {
                     .hold()
                     .image
                     .tell(image.generation, Some(&why.to_string()));
-                kept += 1;
+                kept.push(pointer);
             }
         }
     }
     // New instances come from the new library, unless an instance kept the old one: the host's parameters are the old
     // one's.
-    if kept == 0 {
+    if kept.is_empty() {
         CURRENT.store(ptr::from_ref(image).cast_mut(), Ordering::Release);
     }
     log::info!(
-        "hot reload: generation {}: {swapped} instances swapped, {kept} kept, in {} ms",
+        "hot reload: generation {}: {swapped} instances swapped, {} kept, in {} ms",
         image.generation,
+        kept.len(),
         began.elapsed().as_millis()
     );
 }
@@ -1500,7 +1530,7 @@ unsafe fn same_note_expressions(old: &Instance, new: &Instance) -> bool {
 ///
 /// # Safety
 ///
-/// On the main thread, `proxy` initialized and not terminated.
+/// On the main thread, `proxy` initialized and not terminated, but by the host within the swap; the component is kept.
 unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     // SAFETY: the library's factory, with the component's class.
     let new = unsafe { Instance::create(image, &proxy.class) }.ok_or(SwapError::NoInstance)?;
@@ -1558,17 +1588,18 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
             bytes: RefCell::default(),
             at: std::cell::Cell::default(),
         });
-        if let Some(stream) = memory.to_com_ptr::<IBStream>()
-            && old.component().getState(stream.as_ptr()) == kResultOk
-        {
+        let carried = memory.to_com_ptr::<IBStream>().filter(|stream| {
+            let saved = old.component().getState(stream.as_ptr()) == kResultOk;
             memory.at.set(0);
-            if new.component().setState(stream.as_ptr()) != kResultOk {
-                log::warn!("hot reload: the new instance did not take the old one's state");
-            }
-            memory.at.set(0);
-            if let Some(controller) = new.controller.as_ref() {
-                controller.setComponentState(stream.as_ptr());
-            }
+            saved && new.component().setState(stream.as_ptr()) == kResultOk
+        });
+        let Some(stream) = carried else {
+            new.end(&Told::default());
+            return Err(SwapError::State);
+        };
+        memory.at.set(0);
+        if let Some(controller) = new.controller.as_ref() {
+            controller.setComponentState(stream.as_ptr());
         }
         if let (Some(processor), Some(mut setup)) = (new.processor.as_ref(), told.setup) {
             processor.setupProcessing(&mut setup);
@@ -1590,6 +1621,11 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     };
     let controller = new.controller.clone();
     drop(old);
+    // The host may have terminated the component as the plugin ran the event loop.
+    if !proxy.registered.load(Ordering::Acquire) {
+        new.end(&told);
+        return Ok(());
+    }
 
     // The new instance takes the old one's place under what the host told it, which no call of the host's changes
     // meanwhile: what the host told the old one as the new one was made, the new one is told too.
@@ -1625,18 +1661,373 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     // The views go to the new instance, the old one's editors closing first.
     let views = lock(&proxy.views).clone();
     if let Some(controller) = controller.as_ref() {
-        for ViewPointer(view) in views {
-            // SAFETY: a view the host holds, on the main thread.
-            unsafe { (*view).rebind(controller) };
+        for pointer in views {
+            // The host may have let it go as another closed or opened.
+            if !lock(&proxy.views).contains(&pointer) {
+                continue;
+            }
+            // SAFETY: a view the host holds, on the main thread, kept while it is rebound, within which the host may let
+            // it go.
+            unsafe {
+                let view = &*pointer.0;
+                let _kept = ComRef::from_raw(view.host_view()).map(|view| view.to_com_ptr());
+                view.rebind(controller);
+            }
         }
     }
     proxy.handler().end_gestures();
     lock(&proxy.retiring).push((retired, now.clone()));
     proxy.end_retired();
-    if let Some(handler) = now.handler.as_ref() {
+    if let Some(handler) = now.handler.as_ref()
+        && proxy.registered.load(Ordering::Acquire)
+    {
         let flags = flags | RestartFlags_::kParamValuesChanged as int32;
         // SAFETY: the host's handler, on the main thread.
         unsafe { handler.restartComponent(flags) };
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{
+        Editor, EditorContext, OpenEditor, Parameter, Parameters, ParentWindow, Plugin,
+        PluginError, Range, Setup, StateKind,
+    };
+
+    use super::*;
+    use crate::Vst3Plugin;
+    use crate::stream::tests::Passing;
+
+    const FIRST_BUILD: u8 = 0;
+    const NEXT_BUILD: u8 = 1;
+    const REFUSING_THE_STATE: u8 = 2;
+
+    thread_local! {
+        /// The builds of the instances the test made.
+        static MADE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        /// What the host does as an instance of the next build is made, as an editor next closes, and each time it is
+        /// next told to read the parameters again, the last first.
+        static ON_MADE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static ON_CLOSE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static ON_RESTART: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// A build of one plugin.
+    struct Build<const KIND: u8>;
+
+    impl<const KIND: u8> Plugin for Build<KIND> {
+        const NAME: &'static str = "Build";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[Parameter::new(
+            "gain",
+            "Gain",
+            Range::Linear { min: 0.0, max: 1.0 },
+            0.0,
+        )];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            MADE.with_borrow_mut(|made| made.push(KIND));
+            if KIND == NEXT_BUILD
+                && let Some(act) = ON_MADE.take()
+            {
+                act();
+            }
+            Build
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn check_state(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if KIND == REFUSING_THE_STATE {
+                return Err("the test refuses it".into());
+            }
+            Ok(())
+        }
+
+        fn editor(&self) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Closed))
+        }
+    }
+
+    impl<const KIND: u8> Vst3Plugin for Build<KIND> {
+        const CLASS_ID: [u32; 4] = [21, 22, 23, 24];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    struct Closed;
+
+    impl Editor for Closed {
+        fn size(&self) -> (f64, f64) {
+            (300.0, 200.0)
+        }
+
+        fn open(
+            &mut self,
+            _parent: ParentWindow,
+            _scale: Option<f64>,
+            _context: EditorContext,
+        ) -> Result<Box<dyn OpenEditor>, PluginError> {
+            Ok(Box::new(Shown))
+        }
+    }
+
+    /// An open editor, whose window tells the host as it closes.
+    struct Shown;
+
+    impl Drop for Shown {
+        fn drop(&mut self) {
+            if let Some(act) = ON_CLOSE.take() {
+                act();
+            }
+        }
+    }
+
+    impl OpenEditor for Shown {
+        fn set_size(&self, _width: f64, _height: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn show(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn hide(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+    }
+
+    struct HostHandler;
+
+    impl Class for HostHandler {
+        type Interfaces = (IComponentHandler,);
+    }
+
+    impl IComponentHandlerTrait for HostHandler {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            let act = ON_RESTART.with_borrow_mut(Vec::pop);
+            if let Some(act) = act {
+                act();
+            }
+            kResultOk
+        }
+    }
+
+    extern "C" fn untold(_generation: u32, _refusal: *const std::ffi::c_char) {}
+
+    /// The library of a build, as loaded.
+    fn build<const KIND: u8>() -> &'static Image {
+        Box::leak(Box::new(Image {
+            generation: u32::from(KIND),
+            factory: ComWrapper::new(crate::factory::Factory::<Build<KIND>>::new())
+                .to_com_ptr::<IPluginFactory>()
+                .expect("the library's factory"),
+            notice: untold,
+        }))
+    }
+
+    /// Loads the first build, for a test that has the shell's statics to itself while it holds the guard.
+    fn shell() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        let alone = lock(&ALONE);
+        let first = ptr::from_ref(build::<FIRST_BUILD>()).cast_mut();
+        FIRST.store(first, Ordering::Release);
+        CURRENT.store(first, Ordering::Release);
+        alone
+    }
+
+    /// A component the host makes of the shell and initializes, with its handler.
+    fn component() -> ComPtr<IComponent> {
+        let mut object = ptr::null_mut();
+        // SAFETY: the shell's own functions, as a host calls them on the test's thread, its main thread.
+        unsafe {
+            let class = crate::factory::class_id::<Build<FIRST_BUILD>>();
+            let result = Factory.createInstance(
+                class.as_ptr(),
+                IComponent::IID.as_ptr().cast(),
+                &mut object,
+            );
+            assert_eq!(result, kResultOk);
+            let component =
+                ComPtr::from_raw(object.cast::<IComponent>()).expect("the shell's component");
+            assert_eq!(component.initialize(ptr::null_mut()), kResultOk);
+            let handler = ComWrapper::new(HostHandler)
+                .to_com_ptr::<IComponentHandler>()
+                .expect("the host's handler");
+            controller(&component).setComponentHandler(handler.as_ptr());
+            component
+        }
+    }
+
+    fn controller(component: &ComPtr<IComponent>) -> ComPtr<IEditController> {
+        component.cast().expect("the component's controller")
+    }
+
+    fn end(component: ComPtr<IComponent>) {
+        // SAFETY: the shell's component, terminated once.
+        unsafe { component.terminate() };
+    }
+
+    #[cfg(target_os = "macos")]
+    const PLATFORM: FIDString = kPlatformTypeNSView;
+    #[cfg(windows)]
+    const PLATFORM: FIDString = kPlatformTypeHWND;
+
+    /// A view of `component`, open. On Linux one opens only with the host's run loop, which no test here gives.
+    #[cfg(not(target_os = "linux"))]
+    fn opened(component: &ComPtr<IComponent>) -> ComPtr<IPlugView> {
+        // SAFETY: the shell's own functions; the editor ignores its parent, which only needs to be a pointer.
+        unsafe {
+            let view = controller(component).createView(ViewType::kEditor);
+            let view = ComPtr::from_raw(view).expect("the shell's view");
+            let parent = ptr::NonNull::<c_void>::dangling().as_ptr();
+            assert_eq!(view.attached(parent, PLATFORM), kResultOk);
+            view
+        }
+    }
+
+    /// The builds the components the host initialized and has not terminated run.
+    fn running() -> Vec<u8> {
+        lock(&PROXIES)
+            .iter()
+            // SAFETY: a component the host has not terminated.
+            .map(|&ProxyPointer(proxy)| unsafe { (*proxy).hold() }.image.generation as u8)
+            .collect()
+    }
+
+    #[test]
+    fn a_build_that_refuses_the_state_is_not_swapped_in() {
+        let _alone = shell();
+        let component = component();
+        look(|| Some(build::<REFUSING_THE_STATE>()));
+        assert_eq!(running(), [FIRST_BUILD]);
+        look(|| Some(build::<NEXT_BUILD>()));
+        assert_eq!(running(), [NEXT_BUILD]);
+        end(component);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn the_host_may_call_a_view_and_let_another_go_as_the_old_editor_closes() {
+        thread_local! {
+            static SIZED: std::cell::Cell<tresult> = const { std::cell::Cell::new(kResultOk) };
+        }
+        let _alone = shell();
+        let component = component();
+        let (first, second) = (opened(&component), opened(&component));
+        let closing = first.clone();
+        ON_CLOSE.set(Some(Box::new(move || {
+            let mut size = ViewRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: the shell's view, alive, with a writable size.
+            SIZED.set(unsafe { closing.getSize(&mut size) });
+            drop(second);
+        })));
+        look(|| Some(build::<NEXT_BUILD>()));
+        assert_ne!(SIZED.get(), kResultOk, "no view is open meanwhile");
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!(first.isPlatformTypeSupported(PLATFORM), kResultOk);
+            assert_eq!(first.removed(), kResultOk);
+        }
+        drop(first);
+        end(component);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_host_that_terminated_the_component_as_the_old_editor_closes_hears_of_no_swap() {
+        thread_local! {
+            static RESTARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        let _alone = shell();
+        let component = component();
+        let view = opened(&component);
+        ON_CLOSE.set(Some(Box::new(move || {
+            end(component);
+            ON_RESTART.set(vec![Box::new(|| RESTARTED.set(true))]);
+        })));
+        look(|| Some(build::<NEXT_BUILD>()));
+        assert!(!RESTARTED.get());
+        drop(view);
+    }
+
+    #[test]
+    fn a_host_may_terminate_and_make_components_within_a_swap() {
+        thread_local! {
+            static MADE_WITHIN: RefCell<Option<ComPtr<IComponent>>> = const { RefCell::new(None) };
+        }
+        let _alone = shell();
+        // Told by the new instance, as it takes the state, and by the shell, once that is in place.
+        for (told_before, build_in_place) in [(0, FIRST_BUILD), (1, NEXT_BUILD)] {
+            CURRENT.store(FIRST.load(Ordering::Acquire), Ordering::Release);
+            let (swapped, waiting) = (component(), component());
+            ON_RESTART.set(vec![Box::new(move || {
+                assert_eq!(running(), [build_in_place, FIRST_BUILD]);
+                end(waiting);
+                end(swapped);
+                MADE_WITHIN.set(Some(component()));
+            })]);
+            for _ in 0..told_before {
+                ON_RESTART.with_borrow_mut(|acts| acts.push(Box::new(|| ())));
+            }
+            look(|| Some(build::<NEXT_BUILD>()));
+            assert_eq!(running(), [NEXT_BUILD]);
+            assert_eq!(
+                MADE.take(),
+                [
+                    FIRST_BUILD,
+                    FIRST_BUILD,
+                    NEXT_BUILD,
+                    FIRST_BUILD,
+                    NEXT_BUILD
+                ],
+                "none for the component terminated before its turn"
+            );
+            end(MADE_WITHIN.take().expect("made within the swap"));
+        }
+    }
+
+    #[test]
+    fn a_component_terminated_as_its_new_instance_is_made_keeps_the_old_one() {
+        let _alone = shell();
+        let component = component();
+        let ProxyPointer(proxy) = lock(&PROXIES)[0];
+        let ending = component.clone();
+        ON_MADE.set(Some(Box::new(move || end(ending))));
+        look(|| Some(build::<NEXT_BUILD>()));
+        assert_eq!(MADE.take(), [FIRST_BUILD, NEXT_BUILD]);
+        // SAFETY: the shell's component, which the test holds.
+        let generation = unsafe { (*proxy).hold() }.image.generation;
+        assert_eq!(generation, u32::from(FIRST_BUILD));
+        drop(component);
+    }
 }

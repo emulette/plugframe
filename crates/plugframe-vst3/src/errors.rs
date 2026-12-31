@@ -15,6 +15,7 @@ pub(crate) enum SwapError {
     Parameter,
     BusCount,
     Bus,
+    State,
 }
 
 impl fmt::Display for SwapError {
@@ -29,6 +30,7 @@ impl fmt::Display for SwapError {
             Self::Parameter => "a parameter's id, steps, default, unit or flags changed",
             Self::BusCount => "the number of buses changed",
             Self::Bus => "a bus changed",
+            Self::State => "the new instance did not take the old one's state",
         })
     }
 }
