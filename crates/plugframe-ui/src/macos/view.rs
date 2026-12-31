@@ -427,6 +427,15 @@ pub(crate) fn place_popup(
     true
 }
 
+/// Takes the window of the view of `window` off the screen; whether it was on it.
+pub(crate) fn take_off_screen(window: &impl HasWindowHandle) -> bool {
+    let Some(own) = own_window(window).filter(|own| own.isVisible()) else {
+        return false;
+    };
+    own.orderOut(None);
+    true
+}
+
 /// Turns `own`, a window baseview made with a title bar, into one whose view fills it, with no title bar or buttons to
 /// see, that cannot be dragged: a titled window still takes the keys, as one without a title bar cannot by default.
 fn make_popup(own: &NSWindow) {

@@ -2097,6 +2097,12 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             }
             if let Kind::Popup { shown, .. } = &self.kind {
                 if shown.close.get() {
+                    // baseview takes the view out of the window before it closes the window, which AppKit may show
+                    // empty for a frame, white in a light host. Off the screen since the last look, it shows nothing.
+                    #[cfg(target_os = "macos")]
+                    if view::take_off_screen(&self.window) {
+                        return;
+                    }
                     self.window.request_close();
                     return;
                 }
