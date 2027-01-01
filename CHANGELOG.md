@@ -7,6 +7,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- AU: in Logic Pro's Controls view, a new insert's logarithmic and skewed parameters no longer jump on the first
+  edit.
+
 ## [0.4.3] - 2026-12-31
 
 ### Fixed

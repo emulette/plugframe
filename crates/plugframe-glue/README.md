@@ -19,6 +19,8 @@ tools on macOS or Visual Studio's C++ tools on Windows. The crate carries Apple'
 changes its files note. It does not carry the AAX SDK, which you download from Avid. Keep every plugframe crate on the
 same version: the glue's C ABI changes between releases.
 
+- In Logic Pro, the sliders in Controls view use a linear scale so their initial positions match the values on
+  first edit. The plugin's own editor and other AU hosts keep their curves.
 - Logic Pro tells an AU it is not recording while it records, and applies a new AU latency only once playback starts
   again.
 - Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a project's bytes as

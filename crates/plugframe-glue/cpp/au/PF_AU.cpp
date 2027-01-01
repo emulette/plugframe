@@ -786,7 +786,10 @@ public:
 			outParameterInfo.flags |= kAudioUnitParameterFlag_IsGlobalMeta;
 		if (info.flags & PF_PARAMETER_RAMPS)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_CanRamp;
-		outParameterInfo.flags |= info.au_display;
+		// Logic places a new insert's sliders linearly but applies the display curve on the first edit,
+		// so even the smallest move can send the plugin a very different value.
+		if (!mInLogic.load(std::memory_order_relaxed))
+			outParameterInfo.flags |= info.au_display;
 		if (info.choices > 0)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Indexed;
 		else if (info.toggle)

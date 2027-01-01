@@ -84,6 +84,7 @@ const CUSTOM_UNIT: u32 = 26;
 /// `kAudioUnitParameterFlag_*`.
 const OMIT_FROM_PRESETS: u32 = 1 << 13;
 const VALUES_HAVE_STRINGS: u32 = 1 << 21;
+const DISPLAY_LOGARITHMIC: u32 = 1 << 22;
 const HIGH_RESOLUTION: u32 = 1 << 23;
 const CAN_RAMP: u32 = 1 << 25;
 const EXPERT_MODE: u32 = 1 << 26;
@@ -1239,6 +1240,13 @@ fn the_flags_say_what_a_parameter_is(component: Component) {
     assert_eq!(of(LOW_LATENCY.index()), [true, false, false, false, false]);
     assert_eq!(of(OFFLINE_FAIL.index()), [false, false, false, true, false]);
     assert_eq!(of(MACRO.index()), [false, true, true, false, true]);
+
+    let frequency = parameter_info(&unit, FREQUENCY);
+    assert_ne!(frequency.flags & DISPLAY_LOGARITHMIC, 0);
+    identify(&unit, c"com.apple.logic.pro");
+    let logic = parameter_info(&unit, FREQUENCY);
+    assert_eq!(logic.flags, frequency.flags & !DISPLAY_LOGARITHMIC);
+    assert_eq!(logic.default, frequency.default);
 }
 
 fn a_macro_s_dependents_are_listed_and_move_with_it(component: Component) {
