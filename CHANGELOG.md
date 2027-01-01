@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.4] - 2027-01-01
+
 ### Fixed
 
 - AU: in Logic Pro's Controls view, a new insert's logarithmic and skewed parameters no longer jump on the first
@@ -918,7 +920,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/emulette/plugframe/releases/tag/v0.4.4
 [0.4.3]: https://github.com/emulette/plugframe/releases/tag/v0.4.3
 [0.4.2]: https://github.com/emulette/plugframe/releases/tag/v0.4.2
 [0.4.1]: https://github.com/emulette/plugframe/releases/tag/v0.4.1
