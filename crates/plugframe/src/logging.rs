@@ -42,11 +42,17 @@ struct FileLogger {
 /// Starts logging for this process to the log of `P`, loaded as `format`: the plugin's crate and `P::LOG_CRATES` log
 /// from `info` up. Later calls do nothing.
 pub fn init<P: Plugin>(format: &str) {
-    let type_name = std::any::type_name::<P>();
-    let own_crate = type_name.split("::").next().unwrap_or(type_name);
-    let mut crates = vec![own_crate];
+    let mut crates = vec![own_crate::<P>(P::LOG_CRATE)];
     crates.extend_from_slice(P::LOG_CRATES);
     start_with_crates(P::NAME, P::VERSION, &crates, format);
+}
+
+fn own_crate<P>(declared: Option<&'static str>) -> &'static str {
+    if let Some(name) = declared {
+        return name;
+    }
+    let name = std::any::type_name::<P>();
+    name.split("::").next().unwrap_or(name)
 }
 
 /// Starts logging for this process to the log named `name`, without a plugin, as a standalone app of the plugin's does
@@ -300,6 +306,13 @@ mod tests {
         assert!(new.contains("from the one before"));
         assert_eq!(old.lines().count(), 1, "the long line alone");
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn an_explicit_log_target_takes_precedence_over_the_type_name() {
+        struct Example;
+        assert_eq!(own_crate::<Example>(None), env!("CARGO_CRATE_NAME"));
+        assert_eq!(own_crate::<Example>(Some("plugin_entry")), "plugin_entry");
     }
 
     #[test]

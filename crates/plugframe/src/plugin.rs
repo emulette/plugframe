@@ -274,6 +274,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// themselves. The other formats have nothing like it. An id none of the parameters has, that of a hidden or a
     /// read-only parameter, and one listed twice do not build. None by default.
     const OVERVIEW: &'static [&'static str] = &[];
+    /// The log target of this plugin's crate. Set this to `Some(env!("CARGO_CRATE_NAME"))` in the
+    /// crate defining the plugin to keep its full Rust type name out of log initialization.
+    /// By default the logger takes the first component of the plugin's type name.
+    const LOG_CRATE: Option<&'static str> = None;
     /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
     /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `my_plugin_ui`): the plugin's screen or measurement in crates of
     /// their own. None by default; other crates log only their warnings and errors.

@@ -7,6 +7,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Plugin::LOG_CRATE` lets a plugin use `Some(env!("CARGO_CRATE_NAME"))` for its log target
+  without using the plugin's full Rust type name at startup.
+
 ## [0.4.4] - 2027-01-01
 
 ### Fixed
