@@ -136,7 +136,9 @@ fn write(
             "--parallel",
         ]))
         .map_err(AuError::CMake)?;
-        bundle::strip_locals(&bundle::binary(package, next), build)?;
+        let binary = bundle::binary(package, next);
+        bundle::strip_locals(&binary, build)?;
+        bundle::note_folders(package, build, &binary, &path(package))?;
         let resources = next.join("Contents").join("Resources");
         bundle::copy_resources(package, &resources)?;
         if let (Some(icon), Some(name)) = (&au.icon, icon) {

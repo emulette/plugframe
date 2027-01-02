@@ -7,13 +7,14 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
+use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
 use serde_json::Value;
 
-#[cfg(target_os = "macos")]
+use crate::cargo::{self, Build};
+#[cfg(unix)]
 use crate::command;
 use crate::describe::{self, What};
 use crate::errors::{BuildError, DescriptionError, ManifestError};
@@ -198,10 +199,11 @@ pub(crate) fn module(library: &Path) -> Result<Option<Value>, DescriptionError> 
     }
 }
 
-/// Wraps `library` as the package's bundle of `format`, replacing the one built before; a VST3 bundle with the module
-/// info of `module`, what the plugin says of itself, where it is given.
+/// Wraps `library`, built as `build` says, as the package's bundle of `format`, replacing the one built before; a VST3
+/// bundle with the module info of `module`, what the plugin says of itself, where it is given.
 pub(crate) fn write(
     package: &Package,
+    build: &Build,
     format: Format,
     library: &Path,
     module: Option<&Value>,
@@ -212,9 +214,12 @@ pub(crate) fn write(
         error,
     };
     replace(&bundle, failed, |next| {
-        lay_out(package, format, next, library).map_err(|error| failed(&bundle, error))?;
+        let binary =
+            lay_out(package, format, next, library).map_err(|error| failed(&bundle, error))?;
         #[cfg(target_os = "macos")]
-        name_library(&binary(package, next), &package.bundle_name)?;
+        name_library(&binary, &package.bundle_name)?;
+        strip_locals(&binary, build)?;
+        note_folders(package, build, &binary, &bundle)?;
         if let Some(resources) = resources(format, next) {
             fill_resources(package, format, &resources, module)?;
         }
@@ -246,18 +251,21 @@ fn resources(format: Format, bundle: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Puts `library` in `bundle`, laid out as the package's of `format`; returns where.
 #[cfg(target_os = "macos")]
 fn lay_out(
     package: &Package,
     format: Format,
     bundle: &Path,
     library: &Path,
-) -> std::io::Result<()> {
+) -> io::Result<PathBuf> {
     let contents = bundle.join("Contents");
     fs::create_dir_all(contents.join("MacOS"))?;
-    fs::copy(library, contents.join("MacOS").join(&package.bundle_name))?;
+    let binary = binary(package, bundle);
+    fs::copy(library, &binary)?;
     fs::write(contents.join("Info.plist"), info_plist(package, format))?;
-    fs::write(contents.join("PkgInfo"), "BNDL????")
+    fs::write(contents.join("PkgInfo"), "BNDL????")?;
+    Ok(binary)
 }
 
 #[cfg(windows)]
@@ -266,24 +274,23 @@ fn lay_out(
     format: Format,
     bundle: &Path,
     library: &Path,
-) -> std::io::Result<()> {
+) -> io::Result<PathBuf> {
     match format {
         Format::Vst3 => {
             let binaries = bundle.join("Contents").join("x86_64-win");
             fs::create_dir_all(&binaries)?;
-            fs::copy(
-                library,
-                binaries.join(format!("{}.vst3", package.bundle_name)),
-            )?;
+            let binary = binaries.join(format!("{}.vst3", package.bundle_name));
+            fs::copy(library, &binary)?;
+            Ok(binary)
         }
         Format::Clap => {
             if let Some(parent) = bundle.parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::copy(library, bundle)?;
+            Ok(bundle.to_owned())
         }
     }
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -292,26 +299,25 @@ fn lay_out(
     format: Format,
     bundle: &Path,
     library: &Path,
-) -> std::io::Result<()> {
+) -> io::Result<PathBuf> {
     match format {
         Format::Vst3 => {
             let binaries = bundle
                 .join("Contents")
                 .join(format!("{}-linux", architecture(library)?));
             fs::create_dir_all(&binaries)?;
-            fs::copy(
-                library,
-                binaries.join(format!("{}.so", package.bundle_name)),
-            )?;
+            let binary = binaries.join(format!("{}.so", package.bundle_name));
+            fs::copy(library, &binary)?;
+            Ok(binary)
         }
         Format::Clap => {
             if let Some(parent) = bundle.parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::copy(library, bundle)?;
+            Ok(bundle.to_owned())
         }
     }
-    Ok(())
 }
 
 /// The architecture `library` is built for, which cargo's configuration may name another of than this machine's, as
@@ -389,15 +395,87 @@ fn name_library(binary: &Path, name: &str) -> Result<(), BuildError> {
     .map_err(BuildError::LibraryNotNamed)
 }
 
-/// Takes the local symbols out of `binary`, which CMake linked of the package's static library and the C++ glue and
-/// cargo's `strip` does not reach, in a release build: a development build keeps them, and the debug map with them,
-/// for a debugger. Before the bundle is signed, which stripping after undoes.
+/// Takes the local symbols out of `binary`, a bundle's, in a release build: the names of the plugin's own functions,
+/// which no host needs. cargo's `strip` does so only where the profile sets it, and never in a library CMake links. The
+/// library cargo built keeps them for reading a crash by, and a development build for a debugger, with the debug map.
+/// Before the bundle is signed, which stripping after undoes.
 #[cfg(target_os = "macos")]
-pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result<(), BuildError> {
+pub(crate) fn strip_locals(binary: &Path, build: &Build) -> Result<(), BuildError> {
     if !build.release {
         return Ok(());
     }
     command::run(Command::new("strip").arg("-x").arg(binary)).map_err(BuildError::NotStripped)
+}
+
+/// As on macOS, and the debug information with them, which Linux keeps in the library. Said in a note where `strip`
+/// does not: it may not be installed, or not read a library built for another processor.
+#[cfg(target_os = "linux")]
+fn strip_locals(binary: &Path, build: &Build) -> Result<(), BuildError> {
+    if !build.release {
+        return Ok(());
+    }
+    if let Err(error) = command::run(Command::new("strip").arg("--strip-unneeded").arg(binary)) {
+        crate::note(&format!(
+            "the bundle's library keeps its local symbols; set strip = \"symbols\" in the release profile to have the linker leave them out: {}",
+            BuildError::NotStripped(error)
+        ));
+    }
+    Ok(())
+}
+
+/// Windows keeps the symbols in a file of their own, beside the library cargo built.
+#[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the other systems' fail")]
+fn strip_locals(_binary: &Path, _build: &Build) -> Result<(), BuildError> {
+    Ok(())
+}
+
+/// Says in a note which folders of this machine `binary`, of a release build's `bundle`, still names: rustc's remaps
+/// reach neither `env!("CARGO_MANIFEST_DIR")` in the plugin's code nor the C and C++ a build script compiles.
+pub(crate) fn note_folders(
+    package: &Package,
+    build: &Build,
+    binary: &Path,
+    bundle: &Path,
+) -> Result<(), BuildError> {
+    if !build.release || build.hot_reload {
+        return Ok(());
+    }
+    let bytes = fs::read(binary).map_err(|error| BuildError::BundleNotWritten {
+        bundle: bundle.to_owned(),
+        error,
+    })?;
+    let folders = cargo::source_folders(package, build)?;
+    let named = named_folders(&bytes, folders.iter().map(|folder| folder.path.as_path()));
+    if !named.is_empty() {
+        let name = bundle.file_name().unwrap_or(bundle.as_os_str());
+        crate::note(&format!(
+            "{} names folders of this machine, as by env!(\"CARGO_MANIFEST_DIR\") or by __FILE__ in C a build script compiles: {}",
+            name.to_string_lossy(),
+            named.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// Those of `folders` whose paths `bytes` hold. One right below the root, as a container's `/src`, is not looked for:
+/// it says nothing of the machine, and the paths of sources elsewhere hold its name too.
+fn named_folders<'a>(bytes: &[u8], folders: impl Iterator<Item = &'a Path>) -> Vec<String> {
+    folders
+        .filter(|folder| {
+            folder
+                .components()
+                .filter(|part| matches!(part, Component::Normal(_)))
+                .count()
+                > 1
+        })
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .filter(|folder| {
+            bytes
+                .windows(folder.len())
+                .any(|window| window == folder.as_bytes())
+        })
+        .collect()
 }
 
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.
@@ -566,6 +644,17 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_of_this_machine_a_binary_names_is_found() {
+        let folders = ["/Users/me/plugin", "/Users/me/.cargo", "/src"];
+        let named = |bytes: &[u8]| named_folders(bytes, folders.iter().map(Path::new));
+        assert_eq!(
+            named(b"\0text/Users/me/plugin/assets\xff"),
+            ["/Users/me/plugin"]
+        );
+        assert!(named(b"cargo/registry/src/log/src/lib.rs").is_empty());
+    }
+
+    #[test]
     fn a_failed_bundle_build_keeps_the_previous_bundle() {
         let folder = tempfile::tempdir().unwrap();
         let mut package = crate::package::tests::package(None, None);
@@ -574,7 +663,13 @@ mod tests {
         fs::create_dir_all(&bundle).unwrap();
         fs::write(bundle.join("old"), "complete").unwrap();
         assert!(matches!(
-            write(&package, Format::Vst3, &folder.path().join("missing"), None),
+            write(
+                &package,
+                &Build::default(),
+                Format::Vst3,
+                &folder.path().join("missing"),
+                None
+            ),
             Err(BuildError::BundleNotWritten { .. })
         ));
         assert_eq!(fs::read(bundle.join("old")).unwrap(), b"complete");

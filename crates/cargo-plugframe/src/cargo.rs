@@ -3,6 +3,8 @@
 use std::env;
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::ffi::OsString;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -121,10 +123,10 @@ pub(crate) fn build_static_library(
 
 /// Builds the package's library, for a VST3 or CLAP bundle as `bundle` says; returns the file named `name` cargo says
 /// it built of it, wherever the build's target and profile put it. The paths of the sources it writes in the library
-/// are of the workspace and of cargo's home folder no more (`remaps`): in a release build all of them, in a
-/// development build those its code names, as a panic's location, its debug information left for a debugger to find
-/// the sources by; for a hot reload shell, which is never given out, as `cargo build` writes them. Cargo's diagnostics
-/// go to the terminal as they come.
+/// are of this machine's folders no more (`source_folders`): in a release build all of them, in a development build
+/// those its code names, as a panic's location, its debug information left for a debugger to find the sources by; for a
+/// hot reload shell, which is never given out, as `cargo build` writes them. Cargo's diagnostics go to the terminal as
+/// they come.
 fn built(
     package: &Package,
     build: &Build,
@@ -138,7 +140,7 @@ fn built(
         command.env_remove(BUNDLE);
     }
     if !build.hot_reload {
-        with_remaps(&mut command, package, build);
+        with_remaps(&mut command, package, build)?;
     }
     command
         .args([
@@ -193,6 +195,21 @@ fn shell_build(workspace_root: &Path, manifest: &Path, target_directory: &Path) 
 /// Runs the build `command`, which writes cargo's messages as JSON, its diagnostics going to the terminal as they
 /// come; returns the file named `name` cargo says it built of the target `target`.
 fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, BuildError> {
+    messages(command)?
+        .iter()
+        .filter(|message| {
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == target
+        })
+        .filter_map(|message| message["filenames"].as_array())
+        .flatten()
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
+        .ok_or_else(|| BuildError::NoLibrary(name.to_owned()))
+}
+
+/// Runs the build `command`, which writes cargo's messages as JSON, its diagnostics going to the terminal as they
+/// come; returns the messages.
+fn messages(command: &mut Command) -> Result<Vec<Value>, BuildError> {
     command.stderr(Stdio::inherit());
     let output = command
         .output()
@@ -200,50 +217,185 @@ fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, 
     if !output.status.success() {
         return Err(BuildError::Cargo(StepError::Status(output.status)));
     }
-    String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| {
-            message["reason"] == "compiler-artifact" && message["target"]["name"] == target
-        })
-        .filter_map(|message| message["filenames"].as_array().cloned())
-        .flatten()
-        .filter_map(|file| file.as_str().map(PathBuf::from))
-        .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
-        .ok_or_else(|| BuildError::NoLibrary(name.to_owned()))
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect())
 }
 
-/// Gives the build `command` the flags that write the paths of the sources as `built` says.
-fn with_remaps(command: &mut Command, package: &Package, build: &Build) {
-    let mut flags = remaps(&package.workspace_root, cargo_home().as_deref());
+/// Gives the build `command` the flags that write the paths of the sources as `built` says, before the user's own, so
+/// that rustc takes a remap of the user's over these where both match.
+fn with_remaps(command: &mut Command, package: &Package, build: &Build) -> Result<(), BuildError> {
+    let Some(user) = user_rustflags(package)? else {
+        crate::note(
+            "cargo builds for several targets, each with rustc flags of its own: the library keeps the paths of the sources on this machine",
+        );
+        return Ok(());
+    };
+    let mut flags = remaps(&source_folders(package, build)?);
     // rustc takes the scope once: the user's, where the user gives one.
-    let scoped = [
-        "CARGO_ENCODED_RUSTFLAGS",
-        "RUSTFLAGS",
-        "CARGO_BUILD_RUSTFLAGS",
-    ]
-    .iter()
-    .filter_map(env::var_os)
-    .any(|flags| flags.to_string_lossy().contains("--remap-path-scope"));
-    if !build.release && !scoped {
+    if !build.release && !user.contains("--remap-path-scope") {
         flags.push(MACRO_SCOPE.to_owned());
     }
-    match with_rustflags(
-        env::var_os("CARGO_ENCODED_RUSTFLAGS"),
-        env::var_os("RUSTFLAGS"),
-        env::var_os("CARGO_BUILD_RUSTFLAGS"),
-        &flags,
-    ) {
-        Rustflags::Encoded(encoded) => {
-            command.env("CARGO_ENCODED_RUSTFLAGS", encoded);
-        }
-        Rustflags::Build(flags) => {
-            command.env("CARGO_BUILD_RUSTFLAGS", flags);
-        }
-        Rustflags::Config(config) => {
-            command.args(["--config", &config]);
+    if !user.is_empty() {
+        flags.push(user);
+    }
+    command.env("CARGO_ENCODED_RUSTFLAGS", flags.join(ENCODED_SEPARATOR));
+    Ok(())
+}
+
+/// The flags `ask_rustflags` has cargo say. `None` where cargo builds for several targets whose flags differ, as
+/// `CARGO_ENCODED_RUSTFLAGS` gives all of them the same.
+fn user_rustflags(package: &Package) -> Result<Option<String>, BuildError> {
+    Ok(told_rustflags(&messages(&mut ask_rustflags(package)?)?))
+}
+
+/// The command that has cargo say the flags it gives rustc for the package, apart by `ENCODED_SEPARATOR`: of the
+/// environment or, where that gives none, of the configuration's tables that hold for the target it builds for.
+/// `CARGO_ENCODED_RUSTFLAGS` takes the place of them all, so what is added there has to come with them.
+///
+/// Cargo has no stable command that says them, but tells them to build scripts: a crate with nothing else in it is built
+/// for its script to pass them on.
+fn ask_rustflags(package: &Package) -> Result<Command, BuildError> {
+    let folder = package.target_directory.join("plugframe-rustflags");
+    let manifest = folder.join("Cargo.toml");
+    let written = || {
+        fs::create_dir_all(&folder)?;
+        write_changed(&manifest, FLAGS_MANIFEST)?;
+        write_changed(&folder.join("build.rs"), FLAGS_SCRIPT)?;
+        write_changed(&folder.join("lib.rs"), "//! Nothing.\n")
+    };
+    written().map_err(|error| BuildError::FlagsNotAsked {
+        folder: folder.clone(),
+        error,
+    })?;
+    let mut command = Command::new(program());
+    command
+        .args([
+            "check",
+            "--quiet",
+            "--message-format=json-render-diagnostics",
+        ])
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--target-dir")
+        .arg(&package.target_directory)
+        // Cargo reads the configuration from here.
+        .current_dir(&package.workspace_root);
+    Ok(command)
+}
+
+/// The manifest of the crate `ask_rustflags` builds: a workspace of its own, which the package's does not take in.
+const FLAGS_MANIFEST: &str = "\
+# Written by cargo plugframe, to ask cargo for the flags it gives rustc.
+[package]
+name = \"plugframe-rustflags\"
+version = \"0.0.0\"
+edition = \"2024\"
+publish = false
+
+[lib]
+path = \"lib.rs\"
+
+[workspace]
+";
+
+/// Its build script.
+const FLAGS_SCRIPT: &str = "\
+//! Passes on the flags cargo gives rustc.
+
+fn main() {
+    println!(
+        \"cargo::rustc-env=PLUGFRAME_RUSTFLAGS={}\",
+        std::env::var(\"CARGO_ENCODED_RUSTFLAGS\").unwrap_or_default()
+    );
+}
+";
+
+/// Writes `text` to `file` unless it holds it already, as cargo builds a crate again whose files are newer.
+fn write_changed(file: &Path, text: &str) -> io::Result<()> {
+    if fs::read(file).is_ok_and(|held| held == text.as_bytes()) {
+        return Ok(());
+    }
+    fs::write(file, text)
+}
+
+/// The flags the script of `FLAGS_SCRIPT` passed on, in cargo's `messages`: one for each target cargo builds for.
+/// `None` where they differ.
+fn told_rustflags(messages: &[Value]) -> Option<String> {
+    let mut told = messages
+        .iter()
+        .filter(|message| message["reason"] == "build-script-executed")
+        .filter_map(|message| message["env"].as_array())
+        .flatten()
+        .filter(|variable| variable[0] == "PLUGFRAME_RUSTFLAGS")
+        .filter_map(|variable| variable[1].as_str());
+    let first = told.next().unwrap_or_default();
+    told.all(|other| other == first).then(|| first.to_owned())
+}
+
+/// A folder of this machine the library's sources lie in, and what their paths start with in its place.
+pub(crate) struct SourceFolder {
+    pub(crate) path: PathBuf,
+    name: String,
+}
+
+/// The folders of the package's sources, as `cargo metadata` and cargo's home folder name them, a folder after those it
+/// lies in.
+pub(crate) fn source_folders(
+    package: &Package,
+    build: &Build,
+) -> Result<Vec<SourceFolder>, BuildError> {
+    let metadata = metadata(package, build).map_err(BuildError::Metadata)?;
+    Ok(folders_of(
+        &metadata,
+        &package.workspace_root,
+        cargo_home().as_deref(),
+    ))
+}
+
+/// The folders of the sources `metadata` names, of the workspace at `workspace` and with cargo's home folder at
+/// `cargo_home`: these two as `.` and `cargo`; outside them the target folder, where build scripts write code, as
+/// `target`, a package named by its path as the package's name, and the folder a registry's packages are vendored in as
+/// `vendor`.
+fn folders_of(metadata: &Value, workspace: &Path, cargo_home: Option<&Path>) -> Vec<SourceFolder> {
+    let outside = |path: &Path| {
+        !path.starts_with(workspace) && !cargo_home.is_some_and(|home| path.starts_with(home))
+    };
+    let targets = ["target_directory", "build_directory"]
+        .into_iter()
+        .filter_map(|folder| metadata[folder].as_str())
+        .map(|folder| (Path::new(folder), "target"));
+    let packages = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|package| {
+            let folder = Path::new(package["manifest_path"].as_str()?).parent()?;
+            if package["source"].is_null() {
+                Some((folder, package["name"].as_str()?))
+            } else {
+                Some((folder.parent()?, "vendor"))
+            }
+        });
+    let mut folders: Vec<(&Path, &str)> = targets
+        .chain(packages)
+        .filter(|(path, _)| outside(path))
+        .chain(cargo_home.map(|home| (home, "cargo")))
+        .chain([(workspace, ".")])
+        .collect();
+    // rustc takes the last that matches: that of the innermost folder.
+    folders.sort_by_key(|(path, _)| path.components().count());
+    let mut named: Vec<SourceFolder> = Vec::new();
+    for (path, name) in folders {
+        if named.iter().all(|folder| folder.path != path) {
+            named.push(SourceFolder {
+                path: path.to_owned(),
+                name: name.to_owned(),
+            });
         }
     }
+    named
 }
 
 /// Cargo's home folder: `CARGO_HOME`, from the current folder if it is relative, or `.cargo` in the user's home
@@ -258,76 +410,14 @@ fn cargo_home() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".cargo"))
 }
 
-/// The flags that write the paths of the sources in cargo's home folder from `cargo` on, and those in the workspace
-/// from `.` on, in place of the folders on the machine that builds: the latter last, which rustc takes where both
-/// match.
-fn remaps(workspace: &Path, cargo_home: Option<&Path>) -> Vec<String> {
-    cargo_home
-        .map(|home| (home, "cargo"))
-        .into_iter()
-        .chain([(workspace, ".")])
-        .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.to_string_lossy()))
+/// The flags that write the paths of the sources in `folders` from each folder's name on, in place of the folder.
+fn remaps(folders: &[SourceFolder]) -> Vec<String> {
+    folders
+        .iter()
+        .map(|SourceFolder { path, name }| {
+            format!("--remap-path-prefix={}={name}", path.to_string_lossy())
+        })
         .collect()
-}
-
-/// How the build is given flags of rustc's besides those the user gives.
-#[derive(Debug, PartialEq)]
-enum Rustflags {
-    /// `CARGO_ENCODED_RUSTFLAGS` as it is to be: the others, then the user's flags of it or of `RUSTFLAGS`, either of
-    /// which takes the place of every flag the configuration gives. The user's come last, so that rustc takes a remap
-    /// of the user's over the others where both match.
-    Encoded(OsString),
-    /// `CARGO_BUILD_RUSTFLAGS` as it is to be: the user's, then the others, split at spaces, which cargo puts after
-    /// the configuration's `build.rustflags`, whether it gives them as an array or as a string.
-    Build(OsString),
-    /// A `--config` that gives the others as `build.rustflags`, for flags with spaces in them: cargo puts them after
-    /// those of the configuration, and refuses a configuration that gives `build.rustflags` as a string.
-    Config(String),
-}
-
-/// How the build is given `flags` beside the user's `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS` and
-/// `CARGO_BUILD_RUSTFLAGS`, of which cargo reads the first it is given. A configuration that sets
-/// `target.<triple>.rustflags` takes the place of `build.rustflags`, and of the latter two's flags.
-fn with_rustflags(
-    encoded: Option<OsString>,
-    plain: Option<OsString>,
-    build: Option<OsString>,
-    flags: &[String],
-) -> Rustflags {
-    let given = match (encoded, plain) {
-        (Some(encoded), _) => encoded,
-        (None, Some(plain)) => {
-            let plain = plain.to_string_lossy().into_owned();
-            plain
-                .split(' ')
-                .filter(|flag| !flag.is_empty())
-                .collect::<Vec<_>>()
-                .join(ENCODED_SEPARATOR)
-                .into()
-        }
-        (None, None) if flags.iter().any(|flag| flag.contains(char::is_whitespace)) => {
-            let quoted: Vec<String> = flags.iter().map(|flag| toml_string(flag)).collect();
-            return Rustflags::Config(format!("build.rustflags=[{}]", quoted.join(", ")));
-        }
-        (None, None) => {
-            let mut all = build.unwrap_or_default();
-            for flag in flags {
-                if !all.is_empty() {
-                    all.push(" ");
-                }
-                all.push(flag);
-            }
-            return Rustflags::Build(all);
-        }
-    };
-    let mut all = OsString::from(flags.join(ENCODED_SEPARATOR));
-    if !given.is_empty() {
-        if !all.is_empty() {
-            all.push(ENCODED_SEPARATOR);
-        }
-        all.push(given);
-    }
-    Rustflags::Encoded(all)
 }
 
 /// `text` as a TOML basic string.
@@ -349,62 +439,99 @@ pub(crate) fn toml_string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use serde_json::json;
 
     use super::*;
     use crate::glue::tests::write_package;
 
-    const FLAGS: [&str; 2] = ["--remap-path-prefix=/h=cargo", "--remap-path-prefix=/w=."];
-
-    fn flags() -> Vec<String> {
-        FLAGS.map(str::to_owned).to_vec()
+    /// The remaps of a workspace at `/w/plugin`, with cargo's home folder at `/h` and what `metadata` names.
+    fn remapped(metadata: &Value) -> Vec<String> {
+        remaps(&folders_of(
+            metadata,
+            Path::new("/w/plugin"),
+            Some(Path::new("/h")),
+        ))
     }
 
     #[test]
-    fn the_sources_paths_are_written_from_cargo_and_the_workspace_on() {
+    fn the_sources_paths_are_written_from_their_folders_names_on() {
+        let package = |name: &str, source: Option<&str>, folder: &str| json!({ "name": name, "source": source, "manifest_path": format!("{folder}/Cargo.toml") });
         assert_eq!(
-            remaps(Path::new("/w"), Some(Path::new("/h"))),
-            flags(),
-            "the workspace's last, which rustc takes where both match"
+            remapped(&json!({
+                "target_directory": "/w/plugin/target",
+                "build_directory": "/w/plugin/target",
+                "packages": [
+                    package("plugin", None, "/w/plugin"),
+                    package("log", Some("registry"), "/h/registry/src/log-0.4.0"),
+                ],
+            })),
+            [
+                "--remap-path-prefix=/h=cargo",
+                "--remap-path-prefix=/w/plugin=."
+            ],
+            "what lies in the two folders has no remap of its own"
         );
-        assert_eq!(remaps(Path::new("/w"), None), ["--remap-path-prefix=/w=."]);
+        assert_eq!(
+            remapped(&json!({
+                "target_directory": "/t",
+                "build_directory": "/b",
+                "packages": [
+                    package("product", None, "/w"),
+                    package("dsp", None, "/w/shared/dsp"),
+                    package("log", Some("registry"), "/v/log"),
+                    package("libm", Some("registry"), "/v/libm"),
+                ],
+            })),
+            [
+                "--remap-path-prefix=/t=target",
+                "--remap-path-prefix=/b=target",
+                "--remap-path-prefix=/w=product",
+                "--remap-path-prefix=/v=vendor",
+                "--remap-path-prefix=/h=cargo",
+                "--remap-path-prefix=/w/plugin=.",
+                "--remap-path-prefix=/w/shared/dsp=dsp",
+            ],
+            "a folder after the one it lies in, as rustc takes the last that matches"
+        );
     }
 
     #[test]
-    fn the_flags_go_where_cargo_reads_them_before_the_user_s_remaps() {
+    fn the_user_s_flags_are_the_ones_cargo_takes_of_the_workspace_s_configuration() {
+        let workspace = tempfile::tempdir().expect("the test's temporary folder can be written");
+        let mut package = crate::package::tests::package(None, None);
+        package.workspace_root = workspace.path().to_owned();
+        package.target_directory = workspace.path().join("target");
+        let configuration = workspace.path().join(".cargo");
+        fs::create_dir(&configuration).expect("the test's temporary folder can be written");
+        let flags = |text: &str| {
+            fs::write(configuration.join("config.toml"), text)
+                .expect("the test's temporary folder can be written");
+            let mut command = ask_rustflags(&package).expect("the crate that asks can be written");
+            // Without the flags the tests are built with, which take the place of the configuration's.
+            command
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .env_remove("RUSTFLAGS");
+            let messages = messages(&mut command).expect("cargo builds the crate that asks");
+            told_rustflags(&messages).expect("cargo builds for one target")
+        };
+        let build = "[build]\nrustflags = [\"--cfg\", \"from_build\"]\n";
+        assert!(flags(build).contains("--cfg\u{1f}from_build"));
+        let target = flags(&format!(
+            "{build}[target.'cfg(all())']\nrustflags = [\"--cfg=from_target=\\\"a b\\\"\"]\n"
+        ));
+        assert!(target.contains("--cfg=from_target=\"a b\""), "{target}");
+        assert!(!target.contains("from_build"), "{target}");
+    }
+
+    #[test]
+    fn the_flags_of_several_targets_are_known_where_they_are_the_same() {
+        let told = |flags: &str| json!({ "reason": "build-script-executed", "env": [["PLUGFRAME_RUSTFLAGS", flags]] });
+        let other = json!({ "reason": "build-finished", "success": true });
         assert_eq!(
-            with_rustflags(None, None, None, &flags()),
-            Rustflags::Build(FLAGS.join(" ").into())
+            told_rustflags(&[told("-Ca"), told("-Ca"), other]).as_deref(),
+            Some("-Ca")
         );
-        assert_eq!(
-            with_rustflags(None, None, Some("-Cdebuginfo=1".into()), &flags()),
-            Rustflags::Build(format!("-Cdebuginfo=1 {}", FLAGS.join(" ")).into()),
-            "the user's CARGO_BUILD_RUSTFLAGS kept"
-        );
-        assert_eq!(
-            with_rustflags(None, None, None, &["--remap-path-prefix=/a b=.".to_owned()]),
-            Rustflags::Config(r#"build.rustflags=["--remap-path-prefix=/a b=."]"#.to_owned()),
-            "a flag with a space, which CARGO_BUILD_RUSTFLAGS would split"
-        );
-        let encoded = |flags: &[&str]| Rustflags::Encoded(flags.join("\u{1f}").into());
-        assert_eq!(
-            with_rustflags(None, Some(" -C  target-cpu=native ".into()), None, &flags()),
-            encoded(&[FLAGS[0], FLAGS[1], "-C", "target-cpu=native"])
-        );
-        assert_eq!(
-            with_rustflags(
-                Some("-Cdebuginfo=1\u{1f}-C\u{1f}a b".into()),
-                Some("-Cignored".into()),
-                None,
-                &flags()
-            ),
-            encoded(&[FLAGS[0], FLAGS[1], "-Cdebuginfo=1", "-C", "a b"]),
-            "the encoded flags are cargo's, the plain ones not"
-        );
-        assert_eq!(
-            with_rustflags(Some("".into()), None, None, &flags()),
-            encoded(&FLAGS)
-        );
+        assert_eq!(told_rustflags(&[told("-Ca"), told("")]), None);
     }
 
     #[test]

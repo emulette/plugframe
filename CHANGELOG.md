@@ -11,13 +11,17 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Plugin::LOG_CRATE` lets a plugin use `Some(env!("CARGO_CRATE_NAME"))` for its log target
   without using the plugin's full Rust type name at startup.
+- `cargo plugframe bundle`, `au` and `aax` list in a note the folders of the building machine a release binary still names, as by `env!("CARGO_MANIFEST_DIR")`.
 
 ### Changed
 
+- `cargo plugframe bundle --release` takes the local symbols out of the VST3 and CLAP binaries on macOS and Linux, and on Linux the debug information; to read a crash report, keep the library in `target/release`.
 - The templates set `Plugin::LOG_CRATE`; add it to a plugin made from them to keep its type's name out of the binaries.
 
 ### Fixed
 
+- `cargo plugframe` takes the building machine's folders out of the binaries also where a cargo configuration sets `target.<triple>.rustflags`, with which all of them stayed.
+- `cargo plugframe` takes the folders of path dependencies, vendored packages and a target folder outside the workspace out of the binaries too.
 - AU and AAX: on macOS the binaries no longer carry the code of the other formats and of hot reload, which made them nearly twice as large.
 
 ## [0.4.4] - 2027-01-01

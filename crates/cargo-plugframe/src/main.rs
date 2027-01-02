@@ -94,7 +94,13 @@ fn run() -> Result<(), Error> {
                 module = bundle::module(&library)?;
             }
             for format in formats {
-                bundle::write(&package, format, &library, module.as_ref())?;
+                bundle::write(
+                    &package,
+                    &arguments.build,
+                    format,
+                    &library,
+                    module.as_ref(),
+                )?;
             }
         }
         "presets" => presets::write(&package, &arguments.build)?,

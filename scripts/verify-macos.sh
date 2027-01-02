@@ -23,7 +23,7 @@ check() {
 # The binaries of a plugin's bundles as `cargo plugframe` builds them: the VST3 and CLAP binary exports the formats'
 # entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and none holds the path of
 # the workspace, of cargo's home folder or of the AAX SDK: no string of a development build's, nor the install name of
-# its VST3 and CLAP binary, and no byte of a release build's.
+# its VST3 and CLAP binary, and no byte of a release build's, which has no local symbols either.
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 # The folders whose paths no binary is to hold, as rustc and CMake are given them and with their links followed.
 set -- "$root" "$(cd "$(dirname "$0")/.." && pwd)" "$cargo_home" "$(cd "$cargo_home" && pwd -P)"
@@ -65,7 +65,14 @@ no_bytes_of_paths() {
         exit 1
     fi
 }
-# `$1` is the bundles' name and `$2` the check of their paths. The AAX is left out where it was not built.
+shipped() {
+    no_bytes_of_paths "$1"
+    if nm "$file" | grep -q ' [a-z] '; then
+        echo "$file has local symbols" >&2
+        exit 1
+    fi
+}
+# `$1` is the bundles' name and `$2` the check of what their binaries hold more. The AAX is left out where it was not built.
 hygienic() {
     name=$1
     echo "> the exports and paths of $name's binaries"
@@ -145,7 +152,7 @@ check "target/bundles/plugframe Gain.component"
 if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --release --package plugframe-example-gain
 fi
-hygienic "plugframe Gain" no_bytes_of_paths
+hygienic "plugframe Gain" shipped
 run cargo test --workspace --locked
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 export RUSTDOCFLAGS='-D warnings'

@@ -53,6 +53,14 @@ no_bytes_of_paths() {
         exit 1
     fi
 }
+# A release build's library has the symbols of its exports alone, which `nm` lists with `-D`.
+shipped() {
+    no_bytes_of_paths "$1"
+    if [ -n "$(nm "$1" 2>/dev/null)" ]; then
+        echo "$1 has local symbols" >&2
+        exit 1
+    fi
+}
 # Calls `$1` with the package, the bundles' name and the words of each line of scripts/packages.txt.
 each_package() {
     while IFS=: read -r package name words <&3; do
@@ -94,7 +102,7 @@ each_package presets
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 check "target/bundles/plugframe Gain.vst3"
 check "target/bundles/plugframe Gain.clap"
-hygienic "plugframe Gain" no_bytes_of_paths
+hygienic "plugframe Gain" shipped
 run cargo test --workspace --locked
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 export RUSTDOCFLAGS='-D warnings'

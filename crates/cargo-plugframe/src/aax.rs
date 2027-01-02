@@ -565,6 +565,7 @@ pub(crate) fn build(
         .and_then(|()| fs::write(resources.join(NOTICE), notice))
         .map_err(AaxError::NoticeNotCopied)?;
     bundle::copy_resources(package, &resources)?;
+    bundle::note_folders(package, build, &binary, &bundle)?;
     Ok(())
 }
 

@@ -96,6 +96,17 @@ const TOOLS: &[Tool] = &[
         optional: false,
     },
     Tool {
+        name: "strip",
+        systems: &[LINUX],
+        uses: &[
+            (Part::Vst3, "bundle --release"),
+            (Part::Clap, "bundle --release"),
+        ],
+        look: Look::Program(&["strip"]),
+        get: "install binutils with the system's package manager",
+        optional: true,
+    },
+    Tool {
         name: "a C++ compiler",
         systems: &[LINUX],
         uses: &[(Part::Vst3, "validate's first run")],
@@ -385,6 +396,7 @@ mod tests {
             needed(LINUX, &[Part::Vst3]),
             [
                 "the linker cc",
+                "strip",
                 "a C++ compiler",
                 "CMake",
                 "Make",
@@ -393,7 +405,10 @@ mod tests {
                 "unzip"
             ]
         );
-        assert_eq!(needed(LINUX, &[Part::Clap]), ["the linker cc", "Git"]);
+        assert_eq!(
+            needed(LINUX, &[Part::Clap]),
+            ["the linker cc", "strip", "Git"]
+        );
     }
 
     #[test]

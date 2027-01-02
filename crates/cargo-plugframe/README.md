@@ -34,21 +34,25 @@ What the bundles hold of the build:
   which `plugframe-glue` leaves its C ABI and `export!`'s functions out, as the bundles take nothing of them; the glue
   and the plugin's crate build again as `bundle` and `au` take turns. On macOS the library is named by the bundle's
   name, not by the path cargo built it at.
-- The AU exports its factory alone and the AAX on macOS the ACF entry points alone. Built with `--release`, their
-  binaries have no local symbols: `au` and `aax` take them out with `strip -x`, `au` before signing ad hoc, as cargo's
-  `strip` does not reach a library CMake links. A development build keeps the symbols, and its debug map, for a
-  debugger. On macOS, `aax` sets `LSMinimumSystemVersion` in the bundle's `Info.plist` to the linked binary's
-  deployment target. The AAX is not signed: PACE signing is the distributor's.
-- The paths of the sources the binaries hold start at `.` for the workspace's and at `cargo` for those in cargo's home
-  folder, in place of the folders of the machine that builds: all of them in a release build, and in a development
-  build those the code names, as a panic's location does, its debug information left as it is for a debugger
-  (`--remap-path-scope=macro`, which a `--remap-path-scope` of the user's environment variables takes the place of; one
-  in a configuration file makes rustc refuse the two). The
-  `--remap-path-prefix` flags go before the user's `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` where either is set, so
-  that a remap of the user's of a folder inside these wins. Otherwise they go after the configuration's
-  `build.rustflags`, as `CARGO_BUILD_RUSTFLAGS`, or, where a path has a space, as `--config build.rustflags`, which
-  cargo refuses beside a `build.rustflags` given as a string. A configuration's `target.<triple>.rustflags` takes the
-  place of `build.rustflags`, and of these with it.
+- The AU exports its factory alone and the AAX on macOS the ACF entry points alone, and the linker leaves out what these
+  do not reach, as the other formats' adapters. On macOS, `aax` sets `LSMinimumSystemVersion` in the bundle's
+  `Info.plist` to the linked binary's deployment target. The AAX is not signed: PACE signing is the distributor's.
+- Built with `--release`, the binaries have no local symbols, which name the plugin's own functions: on macOS `strip -x`
+  takes them out before the bundle is signed ad hoc, and on Linux `strip --strip-unneeded`, the debug information with
+  them; where that does not run, as on a library built for another processor, a note says so. The library in cargo's
+  target folder keeps what the profile gives it: keep it to read a crash report by. Windows has the symbols in a `.pdb`
+  there, which no bundle holds. A development build keeps its symbols, and its debug map, for a debugger.
+- The paths of the sources the binaries hold name none of the folders of the machine that builds: they start at `.` for
+  the workspace's, at `cargo` for those in cargo's home folder, and, outside these two, at the package's name for a
+  package named by its path, at `target` for what build scripts write in the target folder and at `vendor` for vendored
+  packages. So do all of them in a release build, and in a development build those the code names, as a panic's location
+  does, its debug information left as it is for a debugger (`--remap-path-scope=macro`, which a `--remap-path-scope` of
+  the user's takes the place of). The `--remap-path-prefix` flags go in `CARGO_ENCODED_RUSTFLAGS`, before the flags
+  cargo gives rustc otherwise, whether of the environment or of a configuration's `build.rustflags` or
+  `target.<triple>.rustflags`, so that a remap of the user's wins; a crate built in `target/plugframe-rustflags` tells
+  which these are. Where cargo builds for several targets whose flags differ, the paths stay, as a note says. The remaps
+  do not reach `env!("CARGO_MANIFEST_DIR")` in the plugin's code, nor `__FILE__` in C a build script compiles: a note
+  after a release build lists the folders its binary still names.
 - The VST3 has what hosts read without loading the plugin: `Contents/Resources/moduleinfo.json`, the plugin's classes,
   its vendor and the classes it takes the place of, and beside it the pictures of `vst3.snapshots`. For it, `bundle`
   runs the plugin's code on the machine that builds: it opens the library cargo built and asks its VST3 factory, making

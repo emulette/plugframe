@@ -726,6 +726,13 @@ impl StdError for DescriptionError {
 #[derive(Debug)]
 pub(crate) enum BuildError {
     Cargo(StepError),
+    /// The workspace whose sources' folders were not told.
+    Metadata(MetadataError),
+    /// The crate that asks cargo for the flags it gives rustc.
+    FlagsNotAsked {
+        folder: PathBuf,
+        error: io::Error,
+    },
     /// The file cargo did not build, for a crate type the library does not name.
     NoLibrary(String),
     /// The dynamic library cargo did not build beside the static one.
@@ -760,7 +767,8 @@ pub(crate) enum BuildError {
     },
     #[cfg(target_os = "macos")]
     LibraryNotNamed(StepError),
-    #[cfg(target_os = "macos")]
+    /// On Linux, told in a note.
+    #[cfg(unix)]
     NotStripped(StepError),
     #[cfg(target_os = "macos")]
     NotSigned(StepError),
@@ -780,6 +788,12 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Cargo(error) => write!(f, "cargo build failed: {error}"),
+            Self::Metadata(error) => error.fmt(f),
+            Self::FlagsNotAsked { folder, error } => write!(
+                f,
+                "the crate that asks cargo for its rustflags could not be written in the target folder: {}: {error}",
+                folder.display()
+            ),
             Self::NoLibrary(name) => write!(
                 f,
                 "cargo built the package without the library its crate types name: make it a cdylib and a staticlib: {name}"
@@ -835,7 +849,7 @@ impl fmt::Display for BuildError {
                 f,
                 "install_name_tool did not name the bundle's dynamic library: {error}"
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             Self::NotStripped(error) => write!(
                 f,
                 "strip did not take the local symbols out of the bundle's binary: {error}"
@@ -850,11 +864,14 @@ impl StdError for BuildError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
             Self::Cargo(error) => Some(error),
+            // The message is the error's own.
+            Self::Metadata(error) => error.source(),
             #[cfg(target_os = "macos")]
-            Self::LibraryNotNamed(error) | Self::NotStripped(error) | Self::NotSigned(error) => {
-                Some(error)
-            }
-            Self::ShellNotWritten { error, .. }
+            Self::LibraryNotNamed(error) | Self::NotSigned(error) => Some(error),
+            #[cfg(unix)]
+            Self::NotStripped(error) => Some(error),
+            Self::FlagsNotAsked { error, .. }
+            | Self::ShellNotWritten { error, .. }
             | Self::StaleBuildNotRemoved(error)
             | Self::BundleNotWritten { error, .. }
             | Self::OldBundleNotRemoved(error)
