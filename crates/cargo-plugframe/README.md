@@ -1,9 +1,9 @@
 # cargo-plugframe
 
-`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.4/README.md) plugin's bundles and runs the format validators on them.
+`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.5/README.md) plugin's bundles and runs the format validators on them.
 
 ```sh
-cargo install --locked cargo-plugframe --version 0.4.4
+cargo install --locked cargo-plugframe --version 0.4.5
 ```
 
 ```text
@@ -265,7 +265,7 @@ commands need it, and those fail without it. It looks for the AAX SDK where `aax
 The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
 Developer ID, Authenticode, PACE signing and notarization are up to you.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.4.4/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.4/template/README.md)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.4.5/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.5/template/README.md)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-MIT),
 at your option.

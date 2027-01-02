@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.5] - 2027-01-02
+
 ### Added
 
 - `Plugin::LOG_CRATE` lets a plugin use `Some(env!("CARGO_CRATE_NAME"))` for its log target
@@ -942,7 +944,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/emulette/plugframe/releases/tag/v0.4.5
 [0.4.4]: https://github.com/emulette/plugframe/releases/tag/v0.4.4
 [0.4.3]: https://github.com/emulette/plugframe/releases/tag/v0.4.3
 [0.4.2]: https://github.com/emulette/plugframe/releases/tag/v0.4.2

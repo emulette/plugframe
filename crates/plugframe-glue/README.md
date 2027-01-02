@@ -1,6 +1,6 @@
 # plugframe-glue
 
-Builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.4/README.md) plugin as an Audio Unit v2 on macOS and an AAX plugin on macOS and Windows: an
+Builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.4.5/README.md) plugin as an Audio Unit v2 on macOS and an AAX plugin on macOS and Windows: an
 insert, and, where the manifest gives an effect AudioSuite or analysis ids, an AudioSuite plugin that processes, and
 for a plugin with an `Analysis` analyses the clip when the user presses Analyze.
 
@@ -35,7 +35,7 @@ same version: the glue's C ABI changes between releases.
   start or its end. Setting the whole table with an invalid mapping fails and keeps the current table. A project keeps
   the mappings, and a preset loaded as `StateKind::Preset` leaves them as they are.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.4.4/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.4/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.4.4/plugframe_glue/)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.4.5/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.4.5/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.4.5/plugframe_glue/)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-MIT),
 at your option.

@@ -12,11 +12,11 @@ You write the plugin once, in one crate. plugframe exports it as VST3 and CLAP o
 Unit for Logic Pro, and as AAX for Pro Tools, where an effect can also run as an AudioSuite plugin. `cargo plugframe` builds
 the bundles.
 
-[API docs](https://docs.rs/plugframe/0.4.4/plugframe/) ·
-[Start guide](https://github.com/emulette/plugframe/blob/v0.4.4/template/README.md) ·
-[Examples](https://github.com/emulette/plugframe/tree/v0.4.4/examples) ·
-[Changelog](https://github.com/emulette/plugframe/blob/v0.4.4/CHANGELOG.md) ·
-[llms.txt](https://raw.githubusercontent.com/emulette/plugframe/v0.4.4/llms.txt)
+[API docs](https://docs.rs/plugframe/0.4.5/plugframe/) ·
+[Start guide](https://github.com/emulette/plugframe/blob/v0.4.5/template/README.md) ·
+[Examples](https://github.com/emulette/plugframe/tree/v0.4.5/examples) ·
+[Changelog](https://github.com/emulette/plugframe/blob/v0.4.5/CHANGELOG.md) ·
+[llms.txt](https://raw.githubusercontent.com/emulette/plugframe/v0.4.5/llms.txt)
 
 ## Formats
 
@@ -50,7 +50,7 @@ it is to be played, by the orchestral articulations MIDI 2.0 defines: from VST3 
 has, and in the MIDI 2.0 of CLAP and AU hosts. VST3, AU and AAX take every layout, and CLAP every one but those with
 wide speakers, 9.0.4 to 9.1.6. Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
 transport stands for them) are not supported. plugframe is young, and its API still changes between releases; the
-[changelog](https://github.com/emulette/plugframe/blob/v0.4.4/CHANGELOG.md) lists every change.
+[changelog](https://github.com/emulette/plugframe/blob/v0.4.5/CHANGELOG.md) lists every change.
 
 Each format takes the kinds its own way:
 
@@ -68,7 +68,7 @@ What the formats and hosts leave out:
   modulatable (`Parameter::with_modulation`) takes a whole parameter's modulation, but REAPER 7.86 sends its parameter
   modulation as changes of the value, which stays where the last left it once the modulation ends.
 - VST3: a host that ignores VST3's hidden flag lists the parameters that carry its controllers, pressure and pitch bend
-  with the plugin's own; [plugframe-vst3's documentation](https://docs.rs/plugframe-vst3/0.4.4/plugframe_vst3/) has their ids.
+  with the plugin's own; [plugframe-vst3's documentation](https://docs.rs/plugframe-vst3/0.4.5/plugframe_vst3/) has their ids.
 - AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes from
   a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and later.
   A plugin that takes or sends notes and MIDI runs in no multi-mono, except an effect that takes them, sends none and
@@ -100,7 +100,7 @@ What the formats and hosts leave out:
   the draft extensions `octave-number` and `project-location` tell which octave they write middle C with and where in
   the project the instance is.
 - Keys: a host may keep a key before a plugin's editor has it, as REAPER on macOS keeps Esc and the space bar from a
-  CLAP or AU editor; [`Frame::take_keys`](https://docs.rs/plugframe-ui/0.4.4/plugframe_ui/struct.Frame.html#method.take_keys)
+  CLAP or AU editor; [`Frame::take_keys`](https://docs.rs/plugframe-ui/0.4.5/plugframe_ui/struct.Frame.html#method.take_keys)
   says what the user can set.
 - Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
   output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host
@@ -129,8 +129,8 @@ Hosts ask for surround layouts their own way:
 Build the example gain from a clone of the repository:
 
 ```sh
-cargo install --locked cargo-plugframe --version 0.4.4
-git clone --branch v0.4.4 https://github.com/emulette/plugframe
+cargo install --locked cargo-plugframe --version 0.4.5
+git clone --branch v0.4.5 https://github.com/emulette/plugframe
 cd plugframe
 cargo plugframe bundle --release -p plugframe-example-gain
 cargo plugframe au --release -p plugframe-example-gain      # macOS only
@@ -141,9 +141,9 @@ The bundles are in `target/bundles/`: `plugframe Gain.vst3`, `plugframe Gain.cla
 bundle it has loaded, which may crash it. On macOS they are signed ad hoc, so they load on the machine that built them.
 
 To start a plugin of your own, copy `template/` out of the clone and follow its
-[start guide](https://github.com/emulette/plugframe/blob/v0.4.4/template/README.md). It walks you through making the names, ids and codes yours, building every
+[start guide](https://github.com/emulette/plugframe/blob/v0.4.5/template/README.md). It walks you through making the names, ids and codes yours, building every
 format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
-[its guide](https://github.com/emulette/plugframe/blob/v0.4.4/template-instrument/README.md).
+[its guide](https://github.com/emulette/plugframe/blob/v0.4.5/template-instrument/README.md).
 
 You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode's command
 line tools on macOS, Visual Studio's C++ tools on Windows, or a C++ compiler, Make, unzip and curl on Linux, and the
@@ -153,7 +153,7 @@ which plugframe does not include.
 ## A plugin
 
 A plugin is one library crate. This is most of the template, a gain with an editor; the whole file is
-[`template/src/lib.rs`](https://github.com/emulette/plugframe/blob/v0.4.4/template/src/lib.rs), and the [gain's how-to](https://github.com/emulette/plugframe/blob/v0.4.4/examples/gain/README.md) explains it
+[`template/src/lib.rs`](https://github.com/emulette/plugframe/blob/v0.4.5/template/src/lib.rs), and the [gain's how-to](https://github.com/emulette/plugframe/blob/v0.4.5/examples/gain/README.md) explains it
 line by line.
 
 ```rust
@@ -225,7 +225,7 @@ bundle-id = "com.example.my-effect"
 ```
 
 The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[package.metadata.plugframe.aax]`; the
-[start guide](https://github.com/emulette/plugframe/blob/v0.4.4/template/README.md) lists them.
+[start guide](https://github.com/emulette/plugframe/blob/v0.4.5/template/README.md) lists them.
 
 ## Features
 
@@ -267,7 +267,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **The transport.** Each block has what the host says of its timeline: whether it plays, records or loops, the tempo,
   the time signature, the position in samples, seconds, quarter notes and bars, and, from the formats that have them,
   the timecode, the film count, the selection, the click, the key signature, the chord and a count of samples that a
-  loop does not turn back ([`Transport`](https://docs.rs/plugframe/0.4.4/plugframe/struct.Transport.html) says which). A
+  loop does not turn back ([`Transport`](https://docs.rs/plugframe/0.4.5/plugframe/struct.Transport.html) says which). A
   play button of the editor's asks the host to play and stop, in Pro Tools and the VST3 and CLAP hosts that take it.
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master. In Pro Tools the instances of a multi-mono insert, one for each
@@ -300,7 +300,7 @@ cargo plugframe doctor                           # the tools these commands need
 In a workspace with more than one plugin, name it with `-p <package>` after the command. While you work on a plugin,
 `--hot-reload` builds bundles that load the plugin's library as `cargo build` writes it, and swap the plugin in the host
 for each new build, its state kept, without reloading the plugin or the session. The first `validate` fetches
-and builds the validators, so it takes a while. The [cargo-plugframe README](https://github.com/emulette/plugframe/blob/v0.4.4/crates/cargo-plugframe/README.md)
+and builds the validators, so it takes a while. The [cargo-plugframe README](https://github.com/emulette/plugframe/blob/v0.4.5/crates/cargo-plugframe/README.md)
 lists every flag and manifest key.
 
 ## Pro Tools (AAX)
@@ -317,15 +317,15 @@ Each example has a how-to beside its code.
 
 | Example | What it shows |
 |---|---|
-| [gain](https://github.com/emulette/plugframe/blob/v0.4.4/examples/gain/README.md) | The first plugin to read: a parameter, a ramp, the bypass, an editor, every format |
-| [meter](https://github.com/emulette/plugframe/blob/v0.4.4/examples/meter/README.md) | A level meter: work on a worker thread, an editor that redraws when its data changes |
-| [lookahead](https://github.com/emulette/plugframe/blob/v0.4.4/examples/lookahead/README.md) | A lookahead limiter: latency up to 85 ms that the user changes, a tail, a processing AudioSuite plugin |
-| [ducker](https://github.com/emulette/plugframe/blob/v0.4.4/examples/ducker/README.md) | A ducker driven by a key (sidechain) input, on an insert and in AudioSuite |
-| [presets](https://github.com/emulette/plugframe/blob/v0.4.4/examples/presets/README.md) | A saturator with factory presets, the user's default, user presets and A/B |
-| [analysis](https://github.com/emulette/plugframe/blob/v0.4.4/examples/analysis/README.md) | An analysis AudioSuite plugin that measures the clips selected in Pro Tools |
-| [window](https://github.com/emulette/plugframe/blob/v0.4.4/examples/window/README.md) | The plugin's editor in an app window of its own |
-| [synth](https://github.com/emulette/plugframe/blob/v0.4.4/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend, the sustain pedal and note expressions |
-| [chords](https://github.com/emulette/plugframe/blob/v0.4.4/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
+| [gain](https://github.com/emulette/plugframe/blob/v0.4.5/examples/gain/README.md) | The first plugin to read: a parameter, a ramp, the bypass, an editor, every format |
+| [meter](https://github.com/emulette/plugframe/blob/v0.4.5/examples/meter/README.md) | A level meter: work on a worker thread, an editor that redraws when its data changes |
+| [lookahead](https://github.com/emulette/plugframe/blob/v0.4.5/examples/lookahead/README.md) | A lookahead limiter: latency up to 85 ms that the user changes, a tail, a processing AudioSuite plugin |
+| [ducker](https://github.com/emulette/plugframe/blob/v0.4.5/examples/ducker/README.md) | A ducker driven by a key (sidechain) input, on an insert and in AudioSuite |
+| [presets](https://github.com/emulette/plugframe/blob/v0.4.5/examples/presets/README.md) | A saturator with factory presets, the user's default, user presets and A/B |
+| [analysis](https://github.com/emulette/plugframe/blob/v0.4.5/examples/analysis/README.md) | An analysis AudioSuite plugin that measures the clips selected in Pro Tools |
+| [window](https://github.com/emulette/plugframe/blob/v0.4.5/examples/window/README.md) | The plugin's editor in an app window of its own |
+| [synth](https://github.com/emulette/plugframe/blob/v0.4.5/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend, the sustain pedal and note expressions |
+| [chords](https://github.com/emulette/plugframe/blob/v0.4.5/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
 
 ## Crates
 
@@ -354,11 +354,11 @@ your dependencies lists `plugframe-ui`'s license alone, so add the copy's, which
 
 ## Contributing
 
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](https://github.com/emulette/plugframe/blob/v0.4.4/CONTRIBUTING.md) first.
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](https://github.com/emulette/plugframe/blob/v0.4.5/CONTRIBUTING.md) first.
 
 ## License
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.4/LICENSE-MIT), at your
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.4.5/LICENSE-MIT), at your
 option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as
