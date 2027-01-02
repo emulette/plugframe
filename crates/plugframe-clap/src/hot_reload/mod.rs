@@ -2356,6 +2356,7 @@ mod tests {
                 &READING_HOST,
                 c"dev.plugframe.test.build".as_ptr(),
             );
+            assert!(!plugin.is_null());
             assert!(plugin_init(plugin));
             plugin
         }

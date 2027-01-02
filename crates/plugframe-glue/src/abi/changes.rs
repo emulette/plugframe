@@ -308,6 +308,7 @@ mod tests {
         // state's bytes after their last use.
         unsafe {
             let plugin = new::<Ranged>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
             let save = || {
                 let bytes = plugframe_save(plugin, false);
                 let state = std::slice::from_raw_parts(bytes.data, bytes.len).to_vec();

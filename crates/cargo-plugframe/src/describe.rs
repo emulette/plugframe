@@ -128,9 +128,10 @@ unsafe fn described(factory: NonNull<Object>, what: What) -> Option<Vec<u8>> {
     unsafe {
         let factory = factory.as_ptr();
         let result = ((*(*factory).vtbl).query_interface)(factory, &DESCRIBE, &raw mut object);
-        if result != OK || object.is_null() {
+        if result != OK {
             return None;
         }
+        let object = NonNull::new(object)?.as_ptr();
         let vtbl = (*object).vtbl.cast::<DescribeVtbl>();
         let result = ((*vtbl).describe)(object, what as u32, keep, (&raw mut json).cast());
         ((*vtbl).base.release)(object);
