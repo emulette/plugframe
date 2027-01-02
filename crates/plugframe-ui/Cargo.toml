@@ -151,7 +151,7 @@ baseview = { version = "0.4.2", features = ["opengl"] }
 egui_glow = "0.38.0"
 libc = "0.2.186"
 percent-encoding = "2.3.2"
-x11rb = { version = "0.13.2", default-features = false, features = [
+x11rb = { version = "0.14.0", default-features = false, features = [
     "randr",
     "resource_manager",
     "xkb",
@@ -164,7 +164,7 @@ zbus = { version = "5.19.0", default-features = false, features = [
 
 # The keys and the pointer the tests work the editor with.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = { version = "0.13.2", default-features = false, features = ["xtest"] }
+x11rb = { version = "0.14.0", default-features = false, features = ["xtest"] }
 
 # Win32 and Direct3D 11, for the editor on Windows.
 [target.'cfg(windows)'.dependencies]
