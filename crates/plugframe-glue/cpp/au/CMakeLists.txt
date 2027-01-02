@@ -116,6 +116,8 @@ target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER} PF_UNIT
 
 # Hosts call only the factory the registry names; the Rust library's own entry points stay inside the bundle.
 target_link_options(PlugframeAU PRIVATE "LINKER:-exported_symbol,_PF_AUFactory")
+# What no export reaches is left out, as the other formats' adapters, whose entry points the Rust library holds too.
+target_link_options(PlugframeAU PRIVATE "LINKER:-dead_strip")
 
 target_link_libraries(PlugframeAU PRIVATE
 	${PF_RUST_LIBRARY}

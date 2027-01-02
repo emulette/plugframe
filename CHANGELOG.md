@@ -16,6 +16,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The templates set `Plugin::LOG_CRATE`; add it to a plugin made from them to keep its type's name out of the binaries.
 
+### Fixed
+
+- AU and AAX: on macOS the binaries no longer carry the code of the other formats and of hot reload, which made them nearly twice as large.
+
 ## [0.4.4] - 2027-01-01
 
 ### Fixed

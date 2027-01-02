@@ -174,6 +174,9 @@ if(APPLE)
 	              ACFGetSDKVersion)
 		target_link_options(PlugframeAAX PRIVATE "LINKER:-exported_symbol,_${entry}")
 	endforeach()
+	# What no export reaches is left out, as the other formats' adapters, whose entry points the Rust library holds too.
+	# MSVC's linker does so by itself in a release configuration.
+	target_link_options(PlugframeAAX PRIVATE "LINKER:-dead_strip")
 endif()
 target_link_libraries(PlugframeAAX PRIVATE
 	AAX_SDK::AAX_CMonolithicParameters
