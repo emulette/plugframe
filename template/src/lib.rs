@@ -45,6 +45,8 @@ impl Plugin for MyEffect {
     const VENDOR: &'static str = "Example";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    /// The crate whose lines the log keeps: this one, named so that the binaries do not hold the type's full name for it.
+    const LOG_CRATE: Option<&'static str> = Some(env!("CARGO_CRATE_NAME"));
 
     type Processor = MyEffectProcessor;
 

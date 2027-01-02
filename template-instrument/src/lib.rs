@@ -58,6 +58,8 @@ impl Plugin for MyInstrument {
     const VENDOR: &'static str = "Example";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    /// The crate whose lines the log keeps: this one, named so that the binaries do not hold the type's full name for it.
+    const LOG_CRATE: Option<&'static str> = Some(env!("CARGO_CRATE_NAME"));
     /// A stereo output and no input: an instrument. List more outputs to take more, as `Buses::instrument(Layout::Mono)`,
     /// each with an AAX `insert` id in the manifest.
     const BUSES: &'static [Buses] = &[Buses::instrument(Layout::Stereo)];
