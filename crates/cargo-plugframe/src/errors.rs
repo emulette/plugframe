@@ -765,6 +765,18 @@ pub(crate) enum BuildError {
         file: PathBuf,
         error: io::Error,
     },
+    /// The symbols of a release build, which a crash report is read by.
+    #[cfg(windows)]
+    SymbolsNotKept {
+        file: PathBuf,
+        error: io::Error,
+    },
+    /// The version resource of a bundle's binary.
+    #[cfg(windows)]
+    VersionNotWritten {
+        binary: PathBuf,
+        error: io::Error,
+    },
     #[cfg(target_os = "macos")]
     LibraryNotNamed(StepError),
     /// On Linux, told in a note.
@@ -844,6 +856,18 @@ impl fmt::Display for BuildError {
                 file.display(),
                 not_added(error)
             ),
+            #[cfg(windows)]
+            Self::SymbolsNotKept { file, error } => write!(
+                f,
+                "the symbols to read a crash report by could not be kept: {}: {error}",
+                file.display()
+            ),
+            #[cfg(windows)]
+            Self::VersionNotWritten { binary, error } => write!(
+                f,
+                "the name and the version Windows shows could not be written into the bundle's binary: {}: {error}",
+                binary.display()
+            ),
             #[cfg(target_os = "macos")]
             Self::LibraryNotNamed(error) => write!(
                 f,
@@ -870,6 +894,10 @@ impl StdError for BuildError {
             Self::LibraryNotNamed(error) | Self::NotSigned(error) => Some(error),
             #[cfg(unix)]
             Self::NotStripped(error) => Some(error),
+            #[cfg(windows)]
+            Self::SymbolsNotKept { error, .. } | Self::VersionNotWritten { error, .. } => {
+                Some(error)
+            }
             Self::FlagsNotAsked { error, .. }
             | Self::ShellNotWritten { error, .. }
             | Self::StaleBuildNotRemoved(error)

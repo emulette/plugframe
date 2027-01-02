@@ -32,7 +32,7 @@ cargo install --locked plughost-cli --version 0.7.1
 
 ## 2. Make a project from the template
 
-Copy this folder out of plugframe's repository, hidden `.github` folder included:
+Copy this folder out of plugframe's repository, hidden `.cargo` and `.github` folders included:
 
 ```sh
 cp -R plugframe/template my-effect
@@ -95,9 +95,12 @@ cargo plugframe au --release        # macOS: target/bundles/<name>.component
 cargo plugframe aax --release --aax-sdk <folder>    # macOS, Windows: <name>.aaxplugin; or set AAX_SDK_DIR
 ```
 
-Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the VST3, CLAP
-and AU are signed ad hoc, so they load on the machine that built them. Signing for distribution and notarization are
-yours, and so is the AAX's, which plugframe's README describes under [Pro Tools](../README.md#pro-tools-aax).
+Without `--release` the plugin is built for debugging, which is too slow to use in a session. On Windows
+[`.cargo/config.toml`](.cargo/config.toml) has the C runtime linked into the plugin, so that it loads on machines without
+Microsoft's Visual C++ Redistributable; a `RUSTFLAGS` in the environment takes the place of that setting. On macOS the
+VST3, CLAP and AU are signed ad hoc, so they load on the machine that built them. Signing for distribution and
+notarization are yours, and so is the AAX's, which plugframe's README describes under
+[Pro Tools](../README.md#pro-tools-aax).
 
 ## 6. Check what you built
 

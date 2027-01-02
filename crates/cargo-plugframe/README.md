@@ -40,8 +40,11 @@ What the bundles hold of the build:
 - Built with `--release`, the binaries have no local symbols, which name the plugin's own functions: on macOS `strip -x`
   takes them out before the bundle is signed ad hoc, and on Linux `strip --strip-unneeded`, the debug information with
   them; where that does not run, as on a library built for another processor, a note says so. The library in cargo's
-  target folder keeps what the profile gives it: keep it to read a crash report by. Windows has the symbols in a `.pdb`
-  there, which no bundle holds. A development build keeps its symbols, and its debug map, for a debugger.
+  target folder keeps what the profile gives it: keep it to read a crash report by. Windows has the symbols in a `.pdb`,
+  which no bundle holds: `bundle --release` keeps that of the VST3 and CLAP in `target/symbols/bundle`, and
+  `aax --release` that of the AAX in `target/symbols/aax`. Keep these with each release you give out, as a `.pdb` reads
+  only the binary it was linked with, and the next build takes its place. A development build keeps its symbols, and its
+  debug map, for a debugger.
 - The paths of the sources the binaries hold name none of the folders of the machine that builds: they start at `.` for
   the workspace's, at `cargo` for those in cargo's home folder, and, outside these two, at the package's name for a
   package named by its path, at `target` for what build scripts write in the target folder and at `vendor` for vendored
@@ -53,6 +56,13 @@ What the bundles hold of the build:
   which these are. Where cargo builds for several targets whose flags differ, the paths stay, as a note says. The remaps
   do not reach `env!("CARGO_MANIFEST_DIR")` in the plugin's code, nor `__FILE__` in C a build script compiles: a note
   after a release build lists the folders its binary still names.
+- On Windows the binaries need the DLLs of Microsoft's Visual C++ Redistributable, without which no host loads them:
+  have the plugin's installer bring it, or build with the C runtime in the binaries, as the templates'
+  `.cargo/config.toml` does with `rustflags = ["-C", "target-feature=+crt-static"]` for `x86_64-pc-windows-msvc`. `aax`
+  builds the C++ with the runtime the package's library has.
+- On Windows the binaries say in their properties' Details, which installers and crash reports read too, the bundle's
+  name and version, the vendor and the copyright. The vendor is the VST3 class's, `Plugin::VENDOR`, and without a VST3
+  that of the manifest's `aax` or `au` table. A version resource the plugin's own build links in stays as it is.
 - The VST3 has what hosts read without loading the plugin: `Contents/Resources/moduleinfo.json`, the plugin's classes,
   its vendor and the classes it takes the place of, and beside it the pictures of `vst3.snapshots`. For it, `bundle`
   runs the plugin's code on the machine that builds: it opens the library cargo built and asks its VST3 factory, making
@@ -136,7 +146,7 @@ In `[package.metadata.plugframe]`:
 | `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier. `au` and `aax` refuse a name with `;`, `${...}` or `@...@`, which CMake reads as something else, and on macOS `aax` refuses one with `&`, `'`, `(`, `)`, `$` or a backtick, on which the AAX SDK's build breaks, and a target folder with one of those or ``; \| < > " # % \`` in its path |
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit, unless `au.kind` gives another |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default. `bundle` and `validate` refuse an empty list, which a package may have that makes an AU or an AAX plugin alone |
-| `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
+| `copyright` | The copyright the bundles show: on macOS in their `Info.plist`, and on Windows in the binaries' version resource. The AAX shows `aax.vendor` where the manifest gives none |
 | `resources` | Files every bundle but the Windows and Linux CLAP files, which are one file each, carries, such as third-party notices |
 
 In `[package.metadata.plugframe.vst3]`:

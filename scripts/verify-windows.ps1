@@ -46,6 +46,19 @@ function Assert-NoPaths {
     }
 }
 
+# The symbols kept of a release build are the binary's: the .pdb it names by its GUID.
+function Assert-Symbols {
+    param([string]$Binary, [string]$Symbols)
+    Write-Output "> the symbols of $Binary"
+    $latin = [Text.Encoding]::Latin1
+    $held = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $root $Binary)))
+    # A CodeView record: RSDS, the GUID's 16 bytes, the age's 4 and the file's name.
+    if ($held -notmatch '(?s)RSDS(.{16}).{4}[^\0]+\.pdb\0') { throw "$Binary names no .pdb" }
+    $guid = $Matches[1]
+    $kept = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $root $Symbols)))
+    if (-not $kept.Contains($guid, [StringComparison]::Ordinal)) { throw "$Symbols is not of $Binary" }
+}
+
 Push-Location $root
 $configuredTarget = $env:CARGO_TARGET_DIR
 try {
@@ -90,7 +103,10 @@ try {
         $aax = 'target/bundles/plugframe Gain.aaxplugin/Contents/x64/plugframe Gain.aaxplugin'
         Assert-Exports $aax $aaxExports
         Assert-NoPaths $aax
+        Assert-Symbols $aax 'target/symbols/aax/plugframe Gain.pdb'
     }
+    # After the AAX build, which has cargo write another .pdb in place of the one of these bundles.
+    Assert-Symbols 'target/bundles/plugframe Gain.clap' 'target/symbols/bundle/plugframe_example_gain.pdb'
     Invoke-Step 'cargo' @('test', '--workspace', '--locked')
     Invoke-Step 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
 }

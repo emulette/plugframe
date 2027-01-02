@@ -24,6 +24,8 @@ mod module_info;
 mod package;
 mod pluginval;
 mod presets;
+#[cfg(windows)]
+mod version_info;
 mod vst3_validator;
 
 use std::env;
@@ -93,6 +95,13 @@ fn run() -> Result<(), Error> {
             } else if formats.iter().any(|format| matches!(format, Format::Vst3)) {
                 module = bundle::module(&library)?;
             }
+            #[cfg(windows)]
+            bundle::keep_symbols(
+                &package,
+                &arguments.build,
+                "bundle",
+                &library.with_extension("pdb"),
+            )?;
             for format in formats {
                 bundle::write(
                     &package,

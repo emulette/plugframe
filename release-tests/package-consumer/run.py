@@ -90,6 +90,8 @@ def make_project(template: str, requirement: str, unpacked: Path) -> Path:
     `requirement`."""
     project = WORK / template
     shutil.copytree(ROOT / template / "src", project / "src")
+    # The effect template's, which the instrument template's guide has copied too.
+    shutil.copytree(ROOT / "template" / ".cargo", project / ".cargo")
     manifest = consumer_manifest((ROOT / template / "Cargo.toml").read_text(encoding="utf-8"), requirement, unpacked)
     (project / "Cargo.toml").write_text(manifest, encoding="utf-8")
     return project

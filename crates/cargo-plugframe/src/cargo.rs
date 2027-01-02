@@ -19,6 +19,11 @@ const BUNDLE: &str = "PLUGFRAME_BUNDLE";
 /// What has rustc write the paths `remaps` names in place of the folders' only where the code names them.
 const MACRO_SCOPE: &str = "--remap-path-scope=macro";
 
+/// What the script of `FLAGS_SCRIPT` passes on: the flags cargo gives rustc, and the target features they make.
+const TOLD_FLAGS: &str = "PLUGFRAME_RUSTFLAGS";
+#[cfg(windows)]
+const TOLD_FEATURES: &str = "PLUGFRAME_TARGET_FEATURES";
+
 /// The separator of the flags `CARGO_ENCODED_RUSTFLAGS` holds.
 const ENCODED_SEPARATOR: &str = "\u{1f}";
 
@@ -247,7 +252,23 @@ fn with_remaps(command: &mut Command, package: &Package, build: &Build) -> Resul
 /// The flags `ask_rustflags` has cargo say. `None` where cargo builds for several targets whose flags differ, as
 /// `CARGO_ENCODED_RUSTFLAGS` gives all of them the same.
 fn user_rustflags(package: &Package) -> Result<Option<String>, BuildError> {
-    Ok(told_rustflags(&messages(&mut ask_rustflags(package)?)?))
+    let messages = messages(&mut ask_rustflags(package)?)?;
+    Ok(told(&messages, TOLD_FLAGS))
+}
+
+/// Whether the package's library is built with the C runtime in it, as `-C target-feature=+crt-static` asks, in place of
+/// the Visual C++ Redistributable's.
+#[cfg(windows)]
+pub(crate) fn has_static_runtime(package: &Package) -> Result<bool, BuildError> {
+    let messages = messages(&mut ask_rustflags(package)?)?;
+    Ok(is_runtime_static(&messages))
+}
+
+/// Whether the features the script of `FLAGS_SCRIPT` passed on, in cargo's `messages`, have the C runtime in the library.
+#[cfg(windows)]
+fn is_runtime_static(messages: &[Value]) -> bool {
+    told(messages, TOLD_FEATURES)
+        .is_some_and(|features| features.split(',').any(|feature| feature == "crt-static"))
 }
 
 /// The command that has cargo say the flags it gives rustc for the package, apart by `ENCODED_SEPARATOR`: of the
@@ -302,12 +323,16 @@ path = \"lib.rs\"
 
 /// Its build script.
 const FLAGS_SCRIPT: &str = "\
-//! Passes on the flags cargo gives rustc.
+//! Passes on the flags cargo gives rustc, and the target features they make.
 
 fn main() {
     println!(
         \"cargo::rustc-env=PLUGFRAME_RUSTFLAGS={}\",
         std::env::var(\"CARGO_ENCODED_RUSTFLAGS\").unwrap_or_default()
+    );
+    println!(
+        \"cargo::rustc-env=PLUGFRAME_TARGET_FEATURES={}\",
+        std::env::var(\"CARGO_CFG_TARGET_FEATURE\").unwrap_or_default()
     );
 }
 ";
@@ -320,15 +345,15 @@ fn write_changed(file: &Path, text: &str) -> io::Result<()> {
     fs::write(file, text)
 }
 
-/// The flags the script of `FLAGS_SCRIPT` passed on, in cargo's `messages`: one for each target cargo builds for.
+/// What the script of `FLAGS_SCRIPT` passed on as `name`, in cargo's `messages`: one for each target cargo builds for.
 /// `None` where they differ.
-fn told_rustflags(messages: &[Value]) -> Option<String> {
+fn told(messages: &[Value], name: &str) -> Option<String> {
     let mut told = messages
         .iter()
         .filter(|message| message["reason"] == "build-script-executed")
         .filter_map(|message| message["env"].as_array())
         .flatten()
-        .filter(|variable| variable[0] == "PLUGFRAME_RUSTFLAGS")
+        .filter(|variable| variable[0] == name)
         .filter_map(|variable| variable[1].as_str());
     let first = told.next().unwrap_or_default();
     told.all(|other| other == first).then(|| first.to_owned())
@@ -512,7 +537,9 @@ mod tests {
                 .env_remove("CARGO_ENCODED_RUSTFLAGS")
                 .env_remove("RUSTFLAGS");
             let messages = messages(&mut command).expect("cargo builds the crate that asks");
-            told_rustflags(&messages).expect("cargo builds for one target")
+            #[cfg(windows)]
+            assert_eq!(is_runtime_static(&messages), text.contains("+crt-static"));
+            told(&messages, TOLD_FLAGS).expect("cargo builds for one target")
         };
         let build = "[build]\nrustflags = [\"--cfg\", \"from_build\"]\n";
         assert!(flags(build).contains("--cfg\u{1f}from_build"));
@@ -521,17 +548,19 @@ mod tests {
         ));
         assert!(target.contains("--cfg=from_target=\"a b\""), "{target}");
         assert!(!target.contains("from_build"), "{target}");
+        #[cfg(windows)]
+        flags("[target.'cfg(windows)']\nrustflags = [\"-Ctarget-feature=+crt-static\"]\n");
     }
 
     #[test]
     fn the_flags_of_several_targets_are_known_where_they_are_the_same() {
-        let told = |flags: &str| json!({ "reason": "build-script-executed", "env": [["PLUGFRAME_RUSTFLAGS", flags]] });
+        let build = |flags: &str| json!({ "reason": "build-script-executed", "env": [["PLUGFRAME_RUSTFLAGS", flags]] });
         let other = json!({ "reason": "build-finished", "success": true });
         assert_eq!(
-            told_rustflags(&[told("-Ca"), told("-Ca"), other]).as_deref(),
+            told(&[build("-Ca"), build("-Ca"), other], TOLD_FLAGS).as_deref(),
             Some("-Ca")
         );
-        assert_eq!(told_rustflags(&[told("-Ca"), told("")]), None);
+        assert_eq!(told(&[build("-Ca"), build("")], TOLD_FLAGS), None);
     }
 
     #[test]

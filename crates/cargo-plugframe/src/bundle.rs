@@ -218,6 +218,13 @@ pub(crate) fn write(
             lay_out(package, format, next, library).map_err(|error| failed(&bundle, error))?;
         #[cfg(target_os = "macos")]
         name_library(&binary, &package.bundle_name)?;
+        #[cfg(windows)]
+        crate::version_info::write(
+            package,
+            vendor(package, module),
+            package.copyright.as_deref(),
+            &binary,
+        )?;
         strip_locals(&binary, build)?;
         note_folders(package, build, &binary, &bundle)?;
         if let Some(resources) = resources(format, next) {
@@ -225,6 +232,41 @@ pub(crate) fn write(
         }
         sign(next)
     })
+}
+
+/// The plugin's vendor: as the plugin itself says it in `module`, or as the manifest's `aax` or `au` table does.
+#[cfg(windows)]
+fn vendor<'a>(package: &'a Package, module: Option<&'a Value>) -> Option<&'a str> {
+    module
+        .and_then(|module| module["Factory Info"]["Vendor"].as_str())
+        .or_else(|| package.aax.as_ref().map(|aax| aax.vendor.as_str()))
+        .or_else(|| package.au.as_ref().map(|au| au.vendor.as_str()))
+}
+
+/// Keeps the `.pdb` at `built`, the symbols of a release build's binary, in `target/symbols/<command>`, in place of the
+/// one of the build before, which is of another binary: cargo's own is the last build's, whichever command ran it, and
+/// matches the binary of no other. None is kept of a build that made none, as with `strip = "symbols"`.
+#[cfg(windows)]
+pub(crate) fn keep_symbols(
+    package: &Package,
+    build: &Build,
+    command: &str,
+    built: &Path,
+) -> Result<(), BuildError> {
+    if !build.release || build.hot_reload {
+        return Ok(());
+    }
+    let folder = package.target_directory.join("symbols").join(command);
+    let kept = folder.join(built.file_name().unwrap_or_default());
+    let copied = if built.exists() {
+        fs::create_dir_all(&folder).and_then(|()| fs::copy(built, &kept).map(drop))
+    } else {
+        fs::remove_file(&kept).or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(()),
+            _ => Err(error),
+        })
+    };
+    copied.map_err(|error| BuildError::SymbolsNotKept { file: kept, error })
 }
 
 /// Fills `folder`, the resources of the package's bundle of `format`: the manifest's, and the module info of `module`
@@ -471,11 +513,22 @@ fn named_folders<'a>(bytes: &[u8], folders: impl Iterator<Item = &'a Path>) -> V
         })
         .map(|folder| folder.to_string_lossy().into_owned())
         .filter(|folder| {
-            bytes
-                .windows(folder.len())
-                .any(|window| window == folder.as_bytes())
+            bytes.windows(folder.len()).any(|window| {
+                window
+                    .iter()
+                    .zip(folder.as_bytes())
+                    .all(|(&one, &other)| is_same_in_a_path(one, other))
+            })
         })
         .collect()
+}
+
+/// Whether two bytes of a path are the same to the system: Windows takes either separator, and a letter in either case.
+fn is_same_in_a_path(one: u8, other: u8) -> bool {
+    one == other
+        || cfg!(windows)
+            && (one.eq_ignore_ascii_case(&other)
+                || [one, other].iter().all(|byte| b"/\\".contains(byte)))
 }
 
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.
@@ -652,6 +705,13 @@ mod tests {
             ["/Users/me/plugin"]
         );
         assert!(named(b"cargo/registry/src/log/src/lib.rs").is_empty());
+        // As CMake and a drive's letter spell it.
+        let folders = [r"C:\Users\me\plugin"];
+        let named = named_folders(
+            b"\0c:/users/me/plugin\\assets\xff",
+            folders.iter().map(Path::new),
+        );
+        assert_eq!(!named.is_empty(), cfg!(windows));
     }
 
     #[test]

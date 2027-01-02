@@ -25,7 +25,7 @@ pub(crate) struct Package {
     pub(crate) target_directory: PathBuf,
     /// The VST3 and CLAP formats `bundle` and `validate` make, by name; `None` for both.
     pub(crate) formats: Option<Vec<String>>,
-    /// The copyright the macOS bundles show.
+    /// The copyright the bundles show on macOS and Windows.
     pub(crate) copyright: Option<String>,
     /// Files every bundle carries in its resources, as third-party notices, from the package's folder.
     pub(crate) resources: Vec<PathBuf>,

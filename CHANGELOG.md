@@ -12,16 +12,21 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::LOG_CRATE` lets a plugin use `Some(env!("CARGO_CRATE_NAME"))` for its log target
   without using the plugin's full Rust type name at startup.
 - `cargo plugframe bundle`, `au` and `aax` list in a note the folders of the building machine a release binary still names, as by `env!("CARGO_MANIFEST_DIR")`.
+- On Windows the VST3, CLAP and AAX binaries show the plugin's name, version, vendor and copyright in their properties; a version resource the plugin's own build links in stays.
+- On Windows `cargo plugframe bundle --release` and `aax --release` keep the symbols to read a crash report by in `target/symbols/bundle` and `target/symbols/aax`: the AAX had none, and building it took the place of the VST3's and CLAP's.
 
 ### Changed
 
 - `cargo plugframe bundle --release` takes the local symbols out of the VST3 and CLAP binaries on macOS and Linux, and on Linux the debug information; to read a crash report, keep the library in `target/release`.
 - The templates set `Plugin::LOG_CRATE`; add it to a plugin made from them to keep its type's name out of the binaries.
+- The templates link the C runtime into the plugin on Windows, so that it loads without Microsoft's Visual C++ Redistributable; to have that in a plugin made from them, copy `template/.cargo/config.toml` into its project.
 
 ### Fixed
 
 - `cargo plugframe` takes the building machine's folders out of the binaries also where a cargo configuration sets `target.<triple>.rustflags`, with which all of them stayed.
 - `cargo plugframe` takes the folders of path dependencies, vendored packages and a target folder outside the workspace out of the binaries too.
+- AAX: on Windows a plugin built with `-C target-feature=+crt-static` no longer needs the Visual C++ Redistributable, as its VST3 and CLAP do not.
+- On Windows the note of the folders a release binary still names finds them also where they are written with `/` or in another case.
 - AU and AAX: on macOS the binaries no longer carry the code of the other formats and of hot reload, which made them nearly twice as large.
 
 ## [0.4.4] - 2027-01-01

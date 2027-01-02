@@ -1,0 +1,5 @@
+# The C runtime is linked into the plugin: without this, a Windows machine that lacks Microsoft's Visual C++
+# Redistributable cannot load it, and the DAW leaves it out of its list. To have the plugin's installer bring the
+# Redistributable instead, remove this.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -15,11 +15,12 @@ an instrument too; this one says what differs.
 
 ## Make a project from the template
 
-Copy this folder out of plugframe's repository, and the effect template's hidden `.github` folder, its CI, into it:
+Copy this folder out of plugframe's repository, and the effect template's hidden `.cargo` and `.github` folders, its
+build settings and its CI, into it:
 
 ```sh
 cp -R plugframe/template-instrument my-instrument
-cp -R plugframe/template/.github my-instrument/
+cp -R plugframe/template/.cargo plugframe/template/.github my-instrument/
 ```
 
 Then change the manifest, the names, the ids and the codes as steps 2 and 3 of that guide say.

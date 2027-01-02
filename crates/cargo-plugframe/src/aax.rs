@@ -28,6 +28,28 @@ const ARCHITECTURE: [&str; 2] = ["-A", "x64"];
 #[cfg(target_os = "linux")]
 const ARCHITECTURE: [&str; 0] = [];
 
+/// The folder of the CMake build the glue has the plugin's `.pdb` written in.
+#[cfg(windows)]
+const SYMBOLS: &str = "symbols";
+
+/// The C runtime the C++ is built with: the one the package's library is, as the two are linked into one binary, which
+/// else would need the Visual C++ Redistributable though the library does not.
+#[cfg(windows)]
+fn runtime(package: &Package) -> Result<[&'static str; 1], BuildError> {
+    Ok([if cargo::has_static_runtime(package)? {
+        "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+    } else {
+        "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL"
+    }])
+}
+
+/// None to choose: the system has one.
+#[cfg(not(windows))]
+#[expect(clippy::unnecessary_wraps, reason = "Windows' may fail")]
+fn runtime(_package: &Package) -> Result<[&'static str; 0], BuildError> {
+    Ok([])
+}
+
 /// The SDK's name for the category the manifest names: an instrument's are the generators', and a MIDI effect's the
 /// MIDI effects', which its glue adds to any.
 fn category(name: &str) -> Option<&'static str> {
@@ -544,6 +566,7 @@ pub(crate) fn build(
                 "AAX_SDK_PLUGIN_OUTPUT_DIRECTORY",
                 &bundles.to_string_lossy(),
             ))
+            .args(runtime(package)?)
             .args(ARCHITECTURE)
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
     )
@@ -552,6 +575,15 @@ pub(crate) fn build(
     let binary = binary(package, &bundle);
     let resources = bundle.join("Contents/Resources");
     link(&cmake_build, &binary, &resources)?;
+    #[cfg(windows)]
+    {
+        let symbols = cmake_build
+            .join(SYMBOLS)
+            .join(format!("{}.pdb", package.bundle_name));
+        bundle::keep_symbols(package, build, "aax", &symbols)?;
+        let copyright = package.copyright.as_deref().unwrap_or(&aax.vendor);
+        crate::version_info::write(package, Some(&aax.vendor), Some(copyright), &binary)?;
+    }
     #[cfg(target_os = "macos")]
     {
         bundle::strip_locals(&binary, build)?;

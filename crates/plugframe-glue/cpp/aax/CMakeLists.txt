@@ -177,6 +177,13 @@ if(APPLE)
 	# What no export reaches is left out, as the other formats' adapters, whose entry points the Rust library holds too.
 	# MSVC's linker does so by itself in a release configuration.
 	target_link_options(PlugframeAAX PRIVATE "LINKER:-dead_strip")
+elseif(MSVC)
+	# The symbols a crash report is read by, in a .pdb outside the bundle, which the binary names without its folder.
+	# /DEBUG turns off what a release link leaves out by default, so that is asked for again. The name is given, as CMake
+	# writes the percent signs of the linker's own %_PDB% twice for Visual Studio. The generator expression keeps Visual
+	# Studio from adding a folder of the configuration's name.
+	target_link_options(PlugframeAAX PRIVATE /DEBUG /OPT:REF /OPT:ICF "/PDBALTPATH:${PF_NAME}.pdb")
+	set_target_properties(PlugframeAAX PROPERTIES PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/symbols>")
 endif()
 target_link_libraries(PlugframeAAX PRIVATE
 	AAX_SDK::AAX_CMonolithicParameters
